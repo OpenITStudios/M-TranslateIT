@@ -240,7 +240,7 @@
       <div class="min-w-0">
         <h2 class="m-0 text-[17px] font-semibold">Transcript</h2>
         <p class="mb-0 mt-1 text-[12px] leading-5 text-[var(--ti-text-muted)]">
-          {session.entry_count} phrase{session.entry_count === 1 ? "" : "s"} · {archiveNeedsReview ? "Needs review · Stored locally" : "Saved locally"}
+          {session.entry_count} phrase{session.entry_count === 1 ? "" : "s"} · Saved locally
         </p>
       </div>
       <div class="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2">
@@ -281,7 +281,7 @@
     </div>
     {#if snapshot && query.trim()}
       <p class="mx-auto mb-0 mt-2 max-w-[1100px] text-[12px] leading-5 text-[var(--ti-text-muted)]" role="status">
-        {visibleTurns.length} of {snapshot.turns.length} loaded phrases match.
+        {visibleTurns.length} of {snapshot.turns.length} loaded phrases
       </p>
     {/if}
   </header>
@@ -293,13 +293,13 @@
         <AlertTriangle size={16} class="mt-0.5 shrink-0" aria-hidden="true"/>
         <div class="min-w-0">
           <strong class="block text-[13px] font-semibold">Archive needs review</strong>
-          <p class="mb-0 mt-1 text-[12px] leading-5">Some entries may be missing because finalization could not be verified.</p>
+          <p class="mb-0 mt-1 text-[12px] leading-5">Some entries may be missing. Archive finalization is unverified.</p>
         </div>
       </div>
     {/if}
     {#if snapshot && previewLimited}
-      <p class="m-0 rounded-[var(--ti-radius-sm)] bg-[var(--ti-sidebar)] px-3 py-2 text-[12px] leading-5 text-[var(--ti-text-muted)]" role="status">
-        Showing {snapshot.turns.length} of {session.entry_count} saved phrases. Search and copy use the loaded preview (up to 240 phrases). Export HTML includes all available archived entries.
+      <p class="m-0 text-[12px] leading-5 text-[var(--ti-text-muted)]" role="status">
+        Showing {snapshot.turns.length}{session.entry_count > snapshot.turns.length ? ` of ${session.entry_count}` : ""} phrases. Search and copy use this preview. Export HTML includes all available entries.
       </p>
     {/if}
     {#if htmlPreview}

@@ -84,13 +84,13 @@
   );
   const deviceGroups = $derived([
     {
-      kind: "microphone" as const, label: "Your Microphone",
+      kind: "microphone" as const, label: "Microphone",
       selected: settings.audio.input_device_id,
       items: deviceReport?.input_devices ?? [],
       ambiguous: deviceReport?.ambiguous_input_names ?? [],
     },
     {
-      kind: "meeting-sound" as const, label: "Incoming Meeting Audio",
+      kind: "meeting-sound" as const, label: "Meeting Audio",
       selected: settings.audio.output_device_id,
       items: deviceReport?.output_devices ?? [],
       ambiguous: deviceReport?.ambiguous_output_names ?? [],

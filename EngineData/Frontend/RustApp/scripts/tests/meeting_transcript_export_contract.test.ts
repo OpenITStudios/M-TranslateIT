@@ -86,10 +86,12 @@ test("saved reader keeps one toolbar outside the transcript scroll region", () =
   const preview = ui.indexOf('{#if htmlPreview}', scroll);
   assert.ok(toolbar > 0 && scroll > toolbar && preview > scroll);
   assert.equal((ui.match(/onclick=\{\(\) => void exportHtml\(\)\}/g) ?? []).length, 1);
-  assert.match(ui, /Search and copy use the loaded preview \(up to 240 phrases\)/);
+  assert.match(ui, /Search and copy use this preview\. Export HTML includes all available entries/);
+  assert.match(ui, /title="Search loaded phrases only \(up to 240\)"/);
   assert.match(ui, /session\.entry_count > snapshot\.turns\.length/);
   assert.match(ui, /!session\.complete \|\| session\.storage_warning/);
-  assert.match(ui, /archiveNeedsReview \? "Needs review · Stored locally" : "Saved locally"/);
+  assert.match(ui, /phrase\{session\.entry_count === 1 \? "" : "s"\} · Saved locally/);
+  assert.match(ui, /\{#if archiveNeedsReview\}/);
   assert.match(ui, /\{#if snapshot && query\.trim\(\)\}/);
   assert.match(ui, /\{#if snapshot && previewLimited\}/);
   assert.match(ui, /query\.trim\(\) \? "Copy search results" : "Copy loaded phrases"/);

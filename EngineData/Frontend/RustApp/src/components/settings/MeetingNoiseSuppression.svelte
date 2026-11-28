@@ -42,11 +42,11 @@
   }
 </script>
 
-<div class="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
+<div class="flex flex-wrap items-center justify-between gap-4 py-3">
   <div class="min-w-0 flex-1">
     <span class="block text-[14px] font-semibold">Noise suppression</span>
     <p class="mb-0 mt-1 text-[12.5px] leading-5 text-[var(--ti-text-muted)]">
-      Auto reduces faint background noise before speech recognition. It does not remove all noise or change your call audio directly.
+      Reduces faint noise before speech recognition, not call audio.
     </p>
   </div>
   <select
