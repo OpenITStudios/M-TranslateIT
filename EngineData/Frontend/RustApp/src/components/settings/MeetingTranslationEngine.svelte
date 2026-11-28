@@ -62,14 +62,13 @@
 </script>
 
 {#if needsReconfirmation || settings.translation_engine === "codex"}
-  <div class="flex flex-wrap items-start justify-between gap-5 border-t border-[var(--ti-border)] px-5 py-4">
+  <div class="flex flex-wrap items-start justify-between gap-4 rounded-[var(--ti-radius-md)] border border-[var(--ti-warning-border)] bg-[var(--ti-warning-surface)] px-5 py-4">
     <div class="min-w-0 flex-1">
-      <span class="ti-field-label">Translation engine recovery</span>
-      <strong class="mt-1.5 block text-[13px] font-semibold leading-5">Local · offline</strong>
+      <strong class="block text-[14px] font-semibold text-[var(--ti-warning)]">Action needed · Translation engine</strong>
       <p class="mb-0 mt-2 text-[13px] leading-5 text-[var(--ti-text-muted)]" role="alert">
         {needsReconfirmation
-          ? "Saved engine settings could not be verified. Confirm Local before starting Meeting translation. Preferences that could not be recovered from a damaged file may reset to defaults."
-          : "Your saved Codex Voice preference is retired. Switch to Local to use offline translation. Original Microphone remains available."}
+          ? "Confirm the Local engine before starting translation. Saved settings could not be verified; unrecoverable preferences may reset to defaults."
+          : "Codex Voice is no longer supported. Switch to Local for offline translation. Original Microphone remains available."}
       </p>
       <button type="button" class="ti-button ti-button-secondary mt-3"
         disabled={locked || saving} onclick={() => void chooseEngine("local")}>

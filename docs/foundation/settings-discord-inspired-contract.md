@@ -31,7 +31,7 @@ C. Virtual Microphone / Call Routing — verify selected virtual endpoint, check
 D. Monitoring Output — proposed; requires separate native capability validation.
 E. Input profile, input/output volume, level meter, Push to Talk — proposed only; require backend audit and native tests.
 
-Current UI uses one device group with Refresh devices and Test microphone, a separate virtual routing group, visible required Local engine recovery, and a collapsed Noise suppression section. Never conflate physical microphone, incoming meeting capture, virtual translated output and monitoring speaker. Changing devices while an audio resource is owned remains locked as currently implemented. Show the reason and recovery action.
+Current UI uses three task-based groups: Devices (Your Microphone, contextual Test microphone, Incoming Meeting Audio, and Refresh devices), Call Setup (Virtual Microphone, readiness in Windows, Check virtual microphone and Repair Setup), and collapsed Advanced Audio (Noise suppression). Required Local engine recovery is a separate visible warning before those groups. Normal device discovery does not add a permanent status paragraph. Audio device labels in the sidebar use the same names. Never conflate physical microphone, incoming meeting capture, virtual translated output and monitoring speaker. Changing devices while an audio resource is owned remains locked as currently implemented. Show the reason and recovery action.
 
 ## Keybinds (proposed)
 - Actions: mute, deafen (if native), Push to Talk (if native), show/hide app, floating captions, optional meeting start/stop.

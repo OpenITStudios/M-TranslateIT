@@ -32,7 +32,7 @@
   let query = $state("");
   const visibleTurns = $derived(filterMeetingTurns(snapshot?.turns ?? [], query));
   const archiveNeedsReview = $derived(!session.complete || session.storage_warning);
-  const previewLimited = $derived(Boolean(snapshot && session.entry_count > snapshot.turns.length));
+  const previewLimited = $derived(Boolean(snapshot && (snapshot.truncated || session.entry_count > snapshot.turns.length)));
   let appearance = $state<TranscriptPreferences>({ ...DEFAULT_TRANSCRIPT_PREFERENCES });
   let readRevision = 0;
 
@@ -235,28 +235,28 @@
 </script>
 
 <section class="min-h-0 flex h-full flex-col" aria-label="Saved Meeting channel">
-  <header class="shrink-0 border-b border-[var(--ti-border)] px-5 py-3 sm:px-7">
-    <div class="flex min-w-0 flex-wrap items-center justify-between gap-3" role="group" aria-label="Saved conversation tools">
+  <header class="shrink-0 border-b border-[var(--ti-border)] px-5 py-4 sm:px-7">
+    <div class="mx-auto flex w-full max-w-[1100px] min-w-0 flex-wrap items-center justify-between gap-4" role="group" aria-label="Saved conversation tools">
       <div class="min-w-0">
-        <h2 class="m-0 text-base font-semibold">Transcript</h2>
+        <h2 class="m-0 text-[17px] font-semibold">Transcript</h2>
         <p class="mb-0 mt-1 text-[12px] leading-5 text-[var(--ti-text-muted)]">
-          {session.entry_count} saved phrase{session.entry_count === 1 ? "" : "s"} · {archiveNeedsReview ? "Archive needs review" : "Finalized"} · Stored locally
+          {session.entry_count} phrase{session.entry_count === 1 ? "" : "s"} · {archiveNeedsReview ? "Needs review · Stored locally" : "Saved locally"}
         </p>
       </div>
       <div class="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2">
         <label class="relative min-w-0 flex-1 sm:min-w-[190px] sm:max-w-[320px]">
           <Search size={16} class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--ti-text-soft)]" aria-hidden="true"/>
-          <input class="ti-field min-h-9 w-full pl-10 pr-3 text-[13px]" bind:value={query} aria-label="Search loaded phrases in this Meeting" placeholder="Search loaded phrases..." title="Search the loaded preview, not the entire archive"/>
+          <input class="ti-field min-h-9 w-full pl-10 pr-3 text-[13px]" bind:value={query} aria-label="Search loaded transcript phrases" placeholder="Search transcript..." title="Search loaded phrases only (up to 240)"/>
         </label>
         <button type="button" class="ti-button ti-button-secondary min-h-9 shrink-0 px-3 text-[12px]"
           disabled={exporting || previewReadOnly || session.entry_count === 0} onclick={() => void exportHtml()}
-          aria-label="Export complete saved Meeting as HTML" title="Export all available archived entries without deleting the archive">
+          aria-label="Export all available archived phrases as HTML" title="Export all available archived entries without deleting the archive">
           <Download size={16} aria-hidden="true"/> {exporting ? "Exporting..." : "Export HTML"}
         </button>
         <div class="relative shrink-0">
           <button type="button" bind:this={actionsTrigger} class="ti-sidebar-icon-button"
             aria-label="More conversation actions" aria-controls={actionsOpen ? "ti-saved-conversation-actions" : undefined} aria-expanded={actionsOpen}
-            title="More conversation actions" onclick={() => void toggleActions()}>
+            title="More transcript actions" onclick={() => void toggleActions()}>
             <MoreHorizontal size={18} aria-hidden="true"/>
           </button>
           {#if actionsOpen}
@@ -268,7 +268,7 @@
               </button>
               <button type="button" disabled={previewReadOnly || !visibleTurns.length}
                 onclick={() => { closeActions(true); void copyAll(); }} title="Copy original and translated text for matching loaded phrases">
-                {#if copied}<Check size={14} aria-hidden="true"/>{:else}<Copy size={14} aria-hidden="true"/>{/if} Copy displayed
+                {#if copied}<Check size={14} aria-hidden="true"/>{:else}<Copy size={14} aria-hidden="true"/>{/if} {query.trim() ? "Copy search results" : "Copy loaded phrases"}
               </button>
               <button type="button" disabled={previewBusy || previewReadOnly || session.entry_count === 0}
                 onclick={() => { closeActions(true); void toggleHtmlPreview(); }} aria-label="Preview exported HTML document">
@@ -279,18 +279,27 @@
         </div>
       </div>
     </div>
-    {#if snapshot}
-      <p class="mb-0 mt-2 text-[12px] leading-5 text-[var(--ti-text-muted)]" role="status">
-        {#if query.trim()}{visibleTurns.length} of {snapshot.turns.length} loaded phrases match. {:else}{snapshot.turns.length} phrases loaded. {/if}
-        {#if previewLimited}The preview is partial. {/if}Search and copy use the loaded preview (up to 240 phrases). Export HTML includes all available archived entries.
+    {#if snapshot && query.trim()}
+      <p class="mx-auto mb-0 mt-2 max-w-[1100px] text-[12px] leading-5 text-[var(--ti-text-muted)]" role="status">
+        {visibleTurns.length} of {snapshot.turns.length} loaded phrases match.
       </p>
     {/if}
   </header>
   <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users need focus to scroll this named region.) -->
   <div class="min-h-0 flex-1 overflow-y-auto px-5 py-4 sm:px-7" aria-label="Saved Meeting transcript" role="region" tabindex="0">
+    <div class="mx-auto grid w-full max-w-[1100px] min-w-0 gap-4">
     {#if archiveNeedsReview}
-      <p class="mb-4 mt-0 flex items-start gap-2 text-[12px] leading-5 text-[var(--ti-warning)]" role="status">
-        <AlertTriangle size={15} class="mt-0.5 shrink-0" aria-hidden="true"/> Archive finalization is unverified. Some recognized entries may be missing.
+      <div class="flex items-start gap-3 rounded-[var(--ti-radius-sm)] border border-[var(--ti-warning-border)] bg-[var(--ti-warning-surface)] px-4 py-3 text-[var(--ti-warning)]" role="status">
+        <AlertTriangle size={16} class="mt-0.5 shrink-0" aria-hidden="true"/>
+        <div class="min-w-0">
+          <strong class="block text-[13px] font-semibold">Archive needs review</strong>
+          <p class="mb-0 mt-1 text-[12px] leading-5">Some entries may be missing because finalization could not be verified.</p>
+        </div>
+      </div>
+    {/if}
+    {#if snapshot && previewLimited}
+      <p class="m-0 rounded-[var(--ti-radius-sm)] bg-[var(--ti-sidebar)] px-3 py-2 text-[12px] leading-5 text-[var(--ti-text-muted)]" role="status">
+        Showing {snapshot.turns.length} of {session.entry_count} saved phrases. Search and copy use the loaded preview (up to 240 phrases). Export HTML includes all available archived entries.
       </p>
     {/if}
     {#if htmlPreview}
@@ -326,11 +335,12 @@
           {/each}
         </div>
         {#if visibleTurns.length === 0}
-          <p class="py-8 text-center text-[13px] text-[var(--ti-text-muted)]" role="status">No messages match this search.</p>
+          <p class="py-8 text-center text-[13px] text-[var(--ti-text-muted)]" role="status">No phrases match this search.</p>
         {/if}
       {/if}
     {:else}
       <p class="text-[13px] text-[var(--ti-text-muted)]">Select Refresh to check this Meeting.</p>
     {/if}
+    </div>
   </div>
 </section>

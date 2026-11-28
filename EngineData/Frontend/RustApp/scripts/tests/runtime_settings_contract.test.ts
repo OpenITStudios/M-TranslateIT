@@ -99,9 +99,14 @@ test("Voice & Audio groups device controls and keeps required engine recovery vi
   const routing = ui.indexOf('aria-label="Virtual microphone and calling app routing"');
   const recovery = ui.indexOf("<MeetingTranslationEngine");
   const advanced = ui.indexOf("<details", recovery);
-  assert.ok(devices > 0 && routing > devices && recovery > routing && advanced > recovery);
+  assert.ok(recovery > 0 && devices > recovery && routing > devices && advanced > routing);
+  assert.match(ui, /\{#if engineNeedsReconfirmation \|\| settings\.translation_engine === "codex"\}/);
+  assert.match(ui, /for="settings-microphone"[^>]*>Your Microphone<\/label>/);
+  assert.match(ui, /for="settings-incoming-audio"[^>]*>Incoming Meeting Audio<\/label>/);
+  assert.match(ui, /Ready in Windows/);
+  assert.match(ui, /TranslateIT cannot verify that selection/);
   assert.equal((ui.match(/onclick=\{\(\) => void onMicTest\(\)\}/g) ?? []).length, 1);
-  assert.ok(ui.indexOf("onclick={() => void onMicTest()}") < routing);
+  assert.ok(ui.indexOf("onclick={() => void onMicTest()}") > devices && ui.indexOf("onclick={() => void onMicTest()}") < ui.indexOf('for="settings-incoming-audio"'));
   assert.equal((ui.match(/disabled=\{meetingResourcesLocked \|\| devicesLoading \|\| deviceSaving \|\| !devices\?\.ok\}/g) ?? []).length, 2);
   assert.match(ui, /needsReconfirmation=\{engineNeedsReconfirmation\}/);
   assert.match(ui, /locked=\{meetingResourcesLocked\}/);

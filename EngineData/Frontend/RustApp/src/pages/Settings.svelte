@@ -68,12 +68,12 @@
   const micTestBlockedByMeeting = $derived(snapshot.resources.audio_locked && !micTestOwnsResources);
   const meetingResourceLockMessage = $derived(
     snapshot.resources.owner_kind === "meeting"
-      ? "Stop Translation before changing meeting audio or running Repair Setup."
+      ? "Stop the Meeting before changing audio devices or repairing setup."
       : snapshot.resources.owner_kind === "mic_test"
-        ? "Stop Mic Test before changing meeting audio or running Repair Setup."
+        ? "Stop the microphone test before changing audio devices or repairing setup."
         : snapshot.resources.owner_kind === "voice_recording"
-          ? "Stop My Voice recording before changing meeting audio or running Repair Setup."
-          : "Finish the current audio action before changing meeting audio or running Repair Setup.",
+          ? "Stop My Voice recording before changing audio devices or repairing setup."
+          : "Finish the current audio action before changing audio devices or repairing setup.",
   );
   const routeCheck = $derived(routeLoading ? "checking" : routeReadFailure ? "unavailable" : classifyVirtualMicRoute(routeStatus));
   const virtualMicrophoneReady = $derived(routeCheck === "ready");
@@ -102,7 +102,7 @@
     deviceMessage = "Loading audio devices...";
     try {
       devices = await runtimeProductFacade.loadProductAudioDevices();
-      deviceMessage = devices.ok ? "Choose a device. TranslateIT checks it before saving." : "Audio devices could not be checked. Select Refresh devices to retry.";
+      deviceMessage = devices.ok ? "" : "Audio devices could not be checked. Select Refresh devices to retry.";
     } catch {
       devices = null;
       deviceMessage = "Audio devices could not be checked. Select Refresh devices to retry.";
@@ -219,50 +219,57 @@
 </script>
 
 <section class="min-h-0">
-  <div class="ti-page">
+  <div class={"ti-page " + (tab === "meeting" ? "max-w-[900px]" : "")}>
     <header class="ti-page-header">
       <div>
         <h2 class="ti-page-title">{tab === "meeting" ? "Voice & Audio" : tab === "translation" ? "Meeting & Transcript" : tab === "keybinds" ? "Keybinds" : tab === "saved-data" ? "Saved Data" : tab === "appearance" ? "Appearance" : "Help & Diagnostics"}</h2>
-        <p class="ti-page-copy">{tab === "meeting" ? "Choose your input devices, call routing, and audio preferences." : tab === "translation" ? "Transcript presentation and floating caption preferences." : tab === "keybinds" ? "Review saved keyboard shortcuts. Editing is not available yet." : tab === "saved-data" ? "Review local storage usage without changing or deleting files." : tab === "appearance" ? "Review the current interface defaults." : "Review setup health and recovery options."}</p>
+        <p class="ti-page-copy">{tab === "meeting" ? "Choose your audio devices and set up TranslateIT for calls." : tab === "translation" ? "Transcript presentation and floating caption preferences." : tab === "keybinds" ? "Review saved keyboard shortcuts. Editing is not available yet." : tab === "saved-data" ? "Review local storage usage without changing or deleting files." : tab === "appearance" ? "Review the current interface defaults." : "Review setup health and recovery options."}</p>
       </div>
     </header>
       <div id="settings-category-panel" class="min-w-0" role="region"
         aria-label={tab === "meeting" ? "Voice & Audio settings" : tab === "translation" ? "Meeting & Transcript settings" : tab === "keybinds" ? "Keybind settings" : tab === "saved-data" ? "Saved Data settings" : tab === "appearance" ? "Appearance settings" : "Help and diagnostics"}>
     {#if tab === "meeting"}
-      <article class="ti-panel ti-settings-panel overflow-hidden" aria-label="Voice and audio configuration">
-        <header class="flex flex-wrap items-start justify-between gap-3 pb-4">
-          <div class="min-w-0 flex-1">
-            <h3 class="m-0 text-[17px] font-semibold tracking-[-0.015em]">Microphone &amp; Meeting Sound</h3>
-            <p class="mb-0 mt-1 text-[13px] leading-5 text-[var(--ti-text-muted)]">Choose the devices used to capture your voice and incoming meeting audio.</p>
-          </div>
-          <button type="button" class="ti-button ti-button-secondary min-h-9 shrink-0 px-3 text-[12px]"
-            disabled={devicesLoading || deviceSaving} onclick={() => void loadDevices()}>
-            {devicesLoading ? "Checking devices..." : "Refresh devices"}
-          </button>
-        </header>
-        <div class="flex flex-wrap items-center justify-between gap-3 pb-4" role="group" aria-label="Audio device status and microphone test">
-          <p class="m-0 min-w-0 flex-1 break-words text-[12px] leading-5 text-[var(--ti-text-muted)]" aria-live="polite" aria-atomic="true">
-            {meetingResourcesLocked ? meetingResourceLockMessage : deviceMessage}
-          </p>
-          {#if meetingResourcesLocked}
-            <StatusBadge label="In Use" tone="neutral" />
-          {:else if !snapshot.readiness.meetingReady}
-            <StatusBadge
-              label={snapshot.readiness.level === "unavailable" ? "Unavailable" : snapshot.readiness.level === "checking" ? "Checking" : "Setup Needed"}
-              tone={snapshot.readiness.level === "unavailable" ? "danger" : snapshot.readiness.level === "checking" ? "neutral" : "warning"}
-            />
-          {/if}
-          <button type="button" class="ti-button ti-button-secondary min-h-9 shrink-0 px-3 text-[12px]"
-            disabled={micTestBlockedByMeeting || micTestBusy || setupBusy || deviceSaving} onclick={() => void onMicTest()}>
-            {micTestBusy ? "Working..." : snapshot.readiness.recording || micTestOwnsResources ? "Stop Mic Test" : "Test microphone"}
-          </button>
-        </div>
+      <article class="grid min-w-0 gap-8" aria-label="Voice and audio configuration">
+        {#if engineNeedsReconfirmation || settings.translation_engine === "codex"}
+          <MeetingTranslationEngine
+            {settings}
+            needsReconfirmation={engineNeedsReconfirmation}
+            locked={meetingResourcesLocked}
+            onSettingsChange={onSettingsChange}
+            onNotice={onNotice}
+          />
+        {/if}
 
-        <div class="grid grid-cols-1 gap-5 pb-5 lg:grid-cols-2" aria-busy={devicesLoading || deviceSaving}
-          role="group" aria-label="Microphone input and incoming meeting sound device selection">
-          <label class="grid min-w-0 content-start gap-2">
-            <span class="ti-field-label">Microphone Input</span>
-            <select class="ti-field min-h-10 px-3" disabled={meetingResourcesLocked || devicesLoading || deviceSaving || !devices?.ok} value={currentDevice("microphone")} onchange={(event) => void changeDevice("microphone", selectValue(event))}>
+        {#if meetingResourcesLocked}
+          <p class="m-0 rounded-[var(--ti-radius-sm)] border border-[var(--ti-warning-border)] bg-[var(--ti-warning-surface)] px-4 py-3 text-[13px] leading-5 text-[var(--ti-warning)]" role="status">
+            <strong>Audio in use.</strong> {meetingResourceLockMessage}
+          </p>
+        {:else if !snapshot.readiness.meetingReady && virtualMicrophoneReady && !engineNeedsReconfirmation && settings.translation_engine !== "codex"}
+          <p class="m-0 text-[13px] leading-5 text-[var(--ti-text-muted)]" role="status">
+            <strong>Meeting readiness:</strong> {snapshot.readiness.meetingStatus}
+          </p>
+        {/if}
+
+        <section aria-labelledby="audio-devices-heading">
+          <header class="mb-3 flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h3 id="audio-devices-heading" class="m-0 text-[18px] font-semibold">Devices</h3>
+              <p class="mb-0 mt-1 text-[13px] text-[var(--ti-text-muted)]">Choose what TranslateIT listens to.</p>
+            </div>
+            <button type="button" class="ti-sidebar-icon-button w-auto min-h-9 px-2 text-[12px] font-medium"
+              disabled={devicesLoading || deviceSaving} onclick={() => void loadDevices()}>
+              {devicesLoading ? "Checking devices..." : "Refresh devices"}
+            </button>
+          </header>
+          <div class="divide-y divide-[var(--ti-border)] rounded-[var(--ti-radius-md)] border border-[var(--ti-border)] bg-[var(--ti-sidebar)]" aria-busy={devicesLoading || deviceSaving}
+            role="group" aria-label="Microphone input and incoming meeting sound device selection">
+            <div class="grid min-w-0 items-start gap-3 px-5 py-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)] xl:gap-5">
+              <div class="min-w-0">
+                <label for="settings-microphone" class="block text-[14px] font-semibold">Your Microphone</label>
+                <p class="mb-0 mt-1 text-[12px] leading-5 text-[var(--ti-text-muted)]">The physical microphone you speak into.</p>
+              </div>
+              <div class="grid min-w-0 gap-2">
+                <select id="settings-microphone" class="ti-field min-h-10 px-3" disabled={meetingResourcesLocked || devicesLoading || deviceSaving || !devices?.ok} value={currentDevice("microphone")} onchange={(event) => void changeDevice("microphone", selectValue(event))}>
               <option value="">Windows Default</option>
               {#each devices?.input_devices ?? [] as device (deviceId(device))}
                 <option value={deviceId(device)} disabled={devices?.ambiguous_input_names.includes(device.name) || routeStatus?.selected_input_device === device.name}>{device.name}{devices?.ambiguous_input_names.includes(device.name) ? " · ambiguous" : routeStatus?.selected_input_device === device.name ? " · virtual output (not a spoken mic)" : device.is_default ? " · Windows default" : ""}</option>
@@ -271,12 +278,18 @@
                 <option value={currentDevice("microphone")}>{currentDevice("microphone")} · unavailable</option>
               {/if}
             </select>
-            <small class="text-[13px] leading-5 text-[var(--ti-text-muted)]">Choose your physical microphone, not the virtual microphone.</small>
-          </label>
-
-          <label class="grid min-w-0 content-start gap-2">
-            <span class="ti-field-label">Incoming Meeting Sound</span>
-            <select class="ti-field min-h-10 px-3" disabled={meetingResourcesLocked || devicesLoading || deviceSaving || !devices?.ok} value={currentDevice("meeting-sound")} onchange={(event) => void changeDevice("meeting-sound", selectValue(event))}>
+                <button type="button" class="ti-button ti-button-secondary min-h-9 justify-self-end px-3 text-[12px]"
+                  disabled={micTestBlockedByMeeting || micTestBusy || setupBusy || deviceSaving} onclick={() => void onMicTest()}>
+                  {micTestBusy ? "Working..." : snapshot.readiness.recording || micTestOwnsResources ? "Stop microphone test" : "Test microphone"}
+                </button>
+              </div>
+            </div>
+            <div class="grid min-w-0 items-center gap-3 px-5 py-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)] xl:gap-5">
+              <div class="min-w-0">
+                <label for="settings-incoming-audio" class="block text-[14px] font-semibold">Incoming Meeting Audio</label>
+                <p class="mb-0 mt-1 text-[12px] leading-5 text-[var(--ti-text-muted)]">Optional captions from the headphones or speakers used by your call.</p>
+              </div>
+              <select id="settings-incoming-audio" class="ti-field min-h-10 px-3" disabled={meetingResourcesLocked || devicesLoading || deviceSaving || !devices?.ok} value={currentDevice("meeting-sound")} onchange={(event) => void changeDevice("meeting-sound", selectValue(event))}>
               <option value="">Windows Default</option>
               {#each devices?.output_devices ?? [] as device (deviceId(device))}
                 <option value={deviceId(device)} disabled={devices?.ambiguous_output_names.includes(device.name) || routeStatus?.selected_output_device === device.name}>{device.name}{devices?.ambiguous_output_names.includes(device.name) ? " · ambiguous" : routeStatus?.selected_output_device === device.name ? " · virtual TTS output (not meeting sound)" : device.is_default ? " · Windows default" : ""}</option>
@@ -285,68 +298,72 @@
                 <option value={currentDevice("meeting-sound")}>{currentDevice("meeting-sound")} · unavailable</option>
               {/if}
             </select>
-            <small class="text-[13px] leading-5 text-[var(--ti-text-muted)]">Optional for incoming captions. Choose the headphones or speakers used by your calling app.</small>
-          </label>
-        </div>
-
-        {#if (devices?.ambiguous_input_names.length ?? 0) > 0 || (devices?.ambiguous_output_names.length ?? 0) > 0}
-          <p class="mb-4 mt-0 text-[12px] leading-5 text-[var(--ti-text-muted)]" role="status">
-            Multiple Windows audio endpoints have identical names. Those selections are disabled to prevent accidental routing to the wrong device.
-          </p>
-        {/if}
-
-        <div class="mb-5 flex flex-wrap items-start justify-between gap-4 border-t border-[var(--ti-border)] pt-5" aria-busy={routeLoading}
-          role="group" aria-label="Virtual microphone and calling app routing">
-          <div class="min-w-0 flex-1">
-            <h3 class="m-0 text-[16px] font-semibold">Virtual Microphone / Call Routing</h3>
-            <strong class="mt-1.5 block break-words text-[13px] font-semibold leading-5">{meetingMicrophoneDevice}</strong>
-            <p class="mb-0 mt-1 text-[13px] leading-5 text-[var(--ti-text-muted)]" role={routeCheck === "unavailable" ? "alert" : "status"}>
-              {routeCheck === "unavailable" ? "Couldn't check this Windows audio device. Select Check route."
-                : routeCheck === "checking" ? "Checking the audio device in Windows..."
-                : virtualMicrophoneReady
-                  ? "Select the exact device name above as the microphone input in your calling app. TranslateIT cannot verify which microphone your calling app has selected."
-                  : "The virtual audio route is not ready. Check VB-CABLE or select Repair Setup."}
-            </p>
+            </div>
           </div>
-          {#if !virtualMicrophoneReady}
-            <StatusBadge
-              label={routeCheck === "unavailable" ? "Unable to check" : routeCheck === "checking" ? "Checking" : "Setup Needed"}
-              tone={routeCheck === "unavailable" ? "danger" : routeCheck === "setup_needed" ? "warning" : "neutral"}
-            />
+          {#if !meetingResourcesLocked && deviceMessage}
+            <p class="mb-0 mt-2 text-[12px] leading-5 text-[var(--ti-text-muted)]" aria-live="polite" aria-atomic="true">{deviceMessage}</p>
           {/if}
-          <div class="ti-action-row shrink-0">
-            <button type="button" class="ti-button ti-button-secondary min-h-9 px-3 text-[12px]"
-              bind:this={routeCheckButton} aria-busy={routeLoading}
-              disabled={routeLoading || deviceSaving || setupBusy} onclick={() => void recheckRouteFromButton()}>
-              {routeLoading ? "Checking route..." : "Check route"}
-            </button>
-            <button type="button"
-              class={routeCheck === "setup_needed" ? "ti-button min-h-9 px-3 text-[12px]" : "ti-button ti-button-secondary min-h-9 px-3 text-[12px]"}
-              disabled={meetingResourcesLocked || setupBusy || deviceSaving} onclick={() => void runSetupRepair()}>
-              {setupBusy ? "Repairing..." : "Repair Setup"}
-            </button>
+          {#if (devices?.ambiguous_input_names.length ?? 0) > 0 || (devices?.ambiguous_output_names.length ?? 0) > 0}
+            <p class="mb-0 mt-2 text-[12px] leading-5 text-[var(--ti-warning)]" role="status">
+              Devices with identical Windows names are disabled to prevent incorrect audio routing.
+            </p>
+          {/if}
+        </section>
+
+        <section aria-labelledby="call-setup-heading">
+          <header class="mb-3">
+            <h3 id="call-setup-heading" class="m-0 text-[18px] font-semibold">Call Setup</h3>
+            <p class="mb-0 mt-1 text-[13px] text-[var(--ti-text-muted)]">Set up the virtual microphone for your calling app.</p>
+          </header>
+          <div class="grid min-w-0 gap-4 rounded-[var(--ti-radius-md)] border border-[var(--ti-border)] bg-[var(--ti-sidebar)] p-5" aria-busy={routeLoading}
+            role="group" aria-label="Virtual microphone and calling app routing">
+            <div class="flex flex-wrap items-start justify-between gap-3">
+              <div class="min-w-0 flex-1">
+                <span class="ti-field-label">Virtual Microphone</span>
+                {#if virtualMicrophoneReady}
+                  <strong class="mt-1 block break-words text-[16px] font-semibold">{meetingMicrophoneDevice}</strong>
+                {/if}
+              </div>
+              <StatusBadge
+                label={virtualMicrophoneReady ? "Ready in Windows" : routeCheck === "unavailable" ? "Unable to check" : routeCheck === "checking" ? "Checking" : "Setup needed"}
+                tone={virtualMicrophoneReady ? "good" : routeCheck === "unavailable" ? "danger" : routeCheck === "setup_needed" ? "warning" : "neutral"}
+              />
+            </div>
+            <p class="m-0 max-w-[64ch] text-[13px] leading-5 text-[var(--ti-text-muted)]" role={routeCheck === "unavailable" ? "alert" : "status"}>
+              {routeCheck === "unavailable" ? "Couldn't check the virtual microphone. Select Check virtual microphone to retry."
+                : routeCheck === "checking" ? "Checking the virtual microphone in Windows..."
+                : virtualMicrophoneReady
+                  ? (routeStatus?.selected_input_device?.trim() ? "Select this device as your microphone in Discord, Zoom, or another calling app. TranslateIT cannot verify that selection." : "The route is ready, but its device name is unavailable. Check the virtual microphone again.")
+                  : "The virtual microphone is not ready. Check it again or select Repair Setup."}
+            </p>
+            <div class="ti-action-row">
+              <button type="button" class={routeCheck === "setup_needed" ? "ti-button ti-button-secondary min-h-9 px-3 text-[12px]" : "ti-button min-h-9 px-3 text-[12px]"}
+                bind:this={routeCheckButton} aria-busy={routeLoading}
+                disabled={routeLoading || deviceSaving || setupBusy} onclick={() => void recheckRouteFromButton()}>
+                {routeLoading ? "Checking..." : "Check virtual microphone"}
+              </button>
+              <button type="button"
+                class={routeCheck === "setup_needed" ? "ti-button min-h-9 px-3 text-[12px]" : "ti-button ti-button-secondary min-h-9 px-3 text-[12px]"}
+                disabled={meetingResourcesLocked || setupBusy || deviceSaving} onclick={() => void runSetupRepair()}>
+                {setupBusy ? "Repairing..." : "Repair Setup"}
+              </button>
+            </div>
           </div>
-        </div>
+        </section>
 
-        <MeetingTranslationEngine
-          {settings}
-          needsReconfirmation={engineNeedsReconfirmation}
-          locked={meetingResourcesLocked}
-          onSettingsChange={onSettingsChange}
-          onNotice={onNotice}
-        />
-
-        <details class="group border-t border-[var(--ti-border)]">
-          <summary class="flex min-h-12 cursor-pointer flex-wrap items-center gap-2 py-3 text-[13px] font-semibold text-[var(--ti-text-muted)] hover:bg-[var(--ti-surface-hover)]">
-            <span aria-hidden="true" class="inline-block text-[11px] transition-transform group-open:rotate-90">▸</span> Advanced audio options
-            <span class="ml-auto text-[12px] font-normal">Noise suppression</span>
+        <details class="group min-w-0">
+          <summary class="flex min-h-12 cursor-pointer flex-wrap items-center gap-2 py-2 text-[16px] font-semibold hover:text-[var(--ti-text)]">
+            <span aria-hidden="true" class="inline-block text-[12px] text-[var(--ti-text-muted)] transition-transform group-open:rotate-90">▸</span> Advanced Audio
+            <span class="ml-auto text-[12px] font-normal text-[var(--ti-text-muted)]">Noise suppression</span>
           </summary>
-          <MeetingNoiseSuppression
-            {settings}
-            locked={meetingResourcesLocked}
-            onSettingsChange={onSettingsChange}
-            onNotice={onNotice}
-          />
+          <div class="rounded-[var(--ti-radius-md)] border border-[var(--ti-border)] bg-[var(--ti-sidebar)]">
+            <MeetingNoiseSuppression
+              {settings}
+              locked={meetingResourcesLocked}
+              onSettingsChange={onSettingsChange}
+              onNotice={onNotice}
+            />
+          </div>
         </details>
       </article>
     {:else if tab === "translation"}

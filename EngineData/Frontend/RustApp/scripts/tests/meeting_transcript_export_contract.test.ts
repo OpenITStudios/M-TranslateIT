@@ -89,7 +89,11 @@ test("saved reader keeps one toolbar outside the transcript scroll region", () =
   assert.match(ui, /Search and copy use the loaded preview \(up to 240 phrases\)/);
   assert.match(ui, /session\.entry_count > snapshot\.turns\.length/);
   assert.match(ui, /!session\.complete \|\| session\.storage_warning/);
-  assert.match(ui, /archiveNeedsReview \? "Archive needs review" : "Finalized"/);
+  assert.match(ui, /archiveNeedsReview \? "Needs review · Stored locally" : "Saved locally"/);
+  assert.match(ui, /\{#if snapshot && query\.trim\(\)\}/);
+  assert.match(ui, /\{#if snapshot && previewLimited\}/);
+  assert.match(ui, /query\.trim\(\) \? "Copy search results" : "Copy loaded phrases"/);
+  assert.match(ui, /Archive needs review/);
   assert.match(ui, /class="ti-library-menu"/);
   assert.match(ui, /actionsPanel\?\.contains\(event\.target\)/);
   assert.match(ui, /closeActions\(true\); void toggleHtmlPreview\(\)/);
