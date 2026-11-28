@@ -22,6 +22,8 @@ Current procedures and rationale remain with their existing canonical owners; th
 
 Historical and bounded design proposals (reference only, not current product authority):
 
+- [UI/UX design review — 2026-11-29](./proposals/2026-11-29-ui-ux-design-review.md) — accepted design decisions, rejected iterations, offline HTML and pending My Voice refinement; not production implementation.
+
 - [Meeting adaptive streaming RFC](./proposals/2026-10-12-meeting-quality-adaptive-streaming.md)
 - [My Voice persistent training architecture](./proposals/2026-10-13-my-voice-persistent-training-architecture.md)
 - [My Voice UI implementation](./proposals/2026-10-13-my-voice-ui-implementation.md)

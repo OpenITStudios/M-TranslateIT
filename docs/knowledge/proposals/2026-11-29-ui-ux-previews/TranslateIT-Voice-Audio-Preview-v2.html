@@ -1,0 +1,447 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>TranslateIT Voice & Audio Preview v2</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #313338;
+    --panel: #2b2d31;
+    --panel-top: #24262b;
+    --surface: #232428;
+    --surface-2: #383a40;
+    --border: #27282e;
+    --border-strong: #4e5058;
+    --text: #f2f3f5;
+    --muted: #b5bac1;
+    --soft: #949ba4;
+    --accent: #2453d8;
+    --accent-hover: #3869e6;
+    --success: #63d59b;
+    --success-bg: #10241a;
+    --success-border: #295741;
+    --warning: #efbb68;
+    --warning-bg: #2a2114;
+    --warning-border: #594724;
+    --radius-sm: 7px;
+    --radius-md: 10px;
+    --radius-lg: 14px;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  }
+  .wrap {
+    width: 100%;
+    max-width: 1020px;
+    margin: 0 auto;
+    padding: 28px 24px 42px;
+  }
+  .meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 22px;
+  }
+  .meta h1 {
+    margin: 0;
+    font-size: 36px;
+    line-height: 1.15;
+    font-weight: 750;
+    letter-spacing: -0.03em;
+  }
+  .meta p {
+    margin: 8px 0 0;
+    color: var(--muted);
+    font-size: 14px;
+  }
+  .state-switch {
+    display: inline-flex;
+    gap: 8px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 5px;
+  }
+  .state-switch button {
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    border-radius: 999px;
+    min-height: 34px;
+    padding: 0 14px;
+    font-size: 13px;
+    font-weight: 650;
+    cursor: pointer;
+  }
+  .state-switch button.active {
+    background: var(--surface-2);
+    color: var(--text);
+  }
+  .section {
+    margin-top: 20px;
+  }
+  .panel {
+    overflow: hidden;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--panel);
+  }
+  .panel-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    min-height: 52px;
+    padding: 0 18px;
+    background: var(--panel-top);
+    border-bottom: 1px solid var(--border);
+  }
+  .panel-title {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+  .panel-title h2 {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 750;
+    letter-spacing: .01em;
+  }
+  .panel-head .hint {
+    color: var(--soft);
+    font-size: 13px;
+  }
+  .panel-body {
+    padding: 18px;
+  }
+  .panel-body.compact {
+    padding-top: 12px;
+    padding-bottom: 12px;
+  }
+  .stack {
+    display: grid;
+    gap: 14px;
+  }
+  .row {
+    display: grid;
+    grid-template-columns: 200px minmax(0, 1fr);
+    gap: 18px;
+    align-items: start;
+  }
+  .row + .row {
+    padding-top: 14px;
+    border-top: 1px solid rgba(255,255,255,0.06);
+  }
+  .label {
+    display: grid;
+    gap: 4px;
+    padding-top: 4px;
+  }
+  .label-title {
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--text);
+    line-height: 1.35;
+  }
+  .label-copy {
+    font-size: 12px;
+    color: var(--muted);
+    line-height: 1.45;
+  }
+  .controls {
+    display: grid;
+    gap: 10px;
+  }
+  .inline-fields {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 108px;
+    gap: 10px;
+    align-items: center;
+  }
+  .select {
+    appearance: none;
+    width: 100%;
+    min-height: 42px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--surface) right 16px center / 16px no-repeat;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23949ba4' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    color: var(--text);
+    padding: 0 44px 0 14px;
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 42px;
+    padding: 0 16px;
+    border: 1px solid var(--border-strong);
+    border-radius: 10px;
+    background: var(--accent);
+    color: #fff;
+    font-size: 14px;
+    font-weight: 700;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .btn.secondary {
+    background: var(--surface-2);
+    border-color: var(--border-strong);
+    color: var(--text);
+    font-weight: 650;
+  }
+  .btn.utility {
+    min-height: 36px;
+    padding: 0 12px;
+    border-color: var(--border);
+    background: transparent;
+    color: var(--muted);
+    font-size: 13px;
+    font-weight: 650;
+  }
+  .btn-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: center;
+  }
+  .route-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .device-name {
+    font-size: 17px;
+    font-weight: 750;
+    letter-spacing: -0.015em;
+  }
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 32px;
+    padding: 0 12px;
+    border-radius: 999px;
+    border: 1px solid var(--success-border);
+    background: var(--success-bg);
+    color: var(--success);
+    font-size: 13px;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+  .badge.warning {
+    border-color: var(--warning-border);
+    background: var(--warning-bg);
+    color: var(--warning);
+  }
+  .badge-icon {
+    width: 16px;
+    height: 16px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 16px;
+  }
+  .badge svg,
+  .head-icon svg,
+  .right-chev svg,
+  .utility svg {
+    display: block;
+  }
+  .copy {
+    font-size: 13px;
+    line-height: 1.55;
+    color: var(--muted);
+    max-width: 62ch;
+  }
+  .head-icon {
+    width: 18px;
+    height: 18px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--soft);
+    flex: 0 0 18px;
+  }
+  .right-inline {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .right-chev {
+    width: 18px;
+    height: 18px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--soft);
+    flex: 0 0 18px;
+  }
+  .divider-space { margin-top: 18px; }
+  @media (max-width: 760px) {
+    .meta { flex-direction: column; align-items: flex-start; }
+    .row { grid-template-columns: 1fr; }
+    .inline-fields { grid-template-columns: 1fr; }
+    .route-line { align-items: flex-start; }
+  }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="meta">
+      <div>
+        <h1>Voice &amp; Audio</h1>
+        <p>Structured preview focused on clearer naming, cleaner spacing, and better alignment.</p>
+      </div>
+      <div class="state-switch" aria-label="Preview state">
+        <button id="normalBtn" class="active" type="button">Normal</button>
+        <button id="setupBtn" type="button">Setup needed</button>
+      </div>
+    </div>
+
+    <section class="section panel">
+      <div class="panel-head">
+        <div class="panel-title"><h2>Devices</h2></div>
+        <button class="btn utility" type="button">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M3 16v-4h4"/><path d="M17 8h4V4"/></svg>
+          Refresh devices
+        </button>
+      </div>
+      <div class="panel-body">
+        <div class="stack">
+          <div class="row">
+            <div class="label">
+              <div class="label-title">Microphone</div>
+              <div class="label-copy">The microphone you speak into.</div>
+            </div>
+            <div class="controls">
+              <div class="inline-fields">
+                <select class="select" aria-label="Microphone">
+                  <option>Windows Default</option>
+                </select>
+                <button class="btn secondary" type="button">Test</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="row">
+            <div class="label">
+              <div class="label-title">Meeting Audio</div>
+              <div class="label-copy">Used for incoming captions.</div>
+            </div>
+            <div class="controls">
+              <div class="inline-fields">
+                <select class="select" aria-label="Meeting Audio">
+                  <option>Windows Default</option>
+                </select>
+                <div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section panel">
+      <div class="panel-head">
+        <div class="panel-title">
+          <span class="head-icon" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M15 7h.01"/><path d="M18 5h.01"/><path d="M6 12h.01"/><path d="M9 12h.01"/><path d="M12 12h.01"/><path d="M15 12h.01"/><path d="M18 12h.01"/><path d="M7 19h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2H7a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2Z"/></svg>
+          </span>
+          <h2>Use in Discord / Zoom</h2>
+        </div>
+        <div class="hint">Select TranslateIT as the microphone in your calling app.</div>
+      </div>
+      <div class="panel-body">
+        <div class="stack">
+          <div class="row">
+            <div class="label">
+              <div class="label-title">TranslateIT Virtual Microphone</div>
+              <div class="label-copy">This is the device your calling app should use.</div>
+            </div>
+            <div class="controls">
+              <div class="route-line">
+                <div class="device-name">CABLE Output</div>
+                <div id="routeBadge" class="badge">
+                  <span class="badge-icon" aria-hidden="true">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 12 2 2 4-4"/><circle cx="12" cy="12" r="9"/></svg>
+                  </span>
+                  <span id="routeBadgeText">Ready in Windows</span>
+                </div>
+              </div>
+              <div id="routeCopy" class="copy">Choose this device as the microphone in Discord, Zoom, or another calling app.</div>
+              <div class="btn-row">
+                <button id="checkBtn" class="btn" type="button">Check device</button>
+                <button id="repairBtn" class="btn secondary" type="button">Repair setup</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section panel">
+      <div class="panel-head">
+        <div class="panel-title">
+          <span class="head-icon" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6v12"/><path d="M17 9.5V8a2 2 0 0 0-2-2h-2"/><path d="M7 9.5V8a2 2 0 0 1 2-2h2"/><path d="M17 14.5V16a2 2 0 0 1-2 2h-2"/><path d="M7 14.5V16a2 2 0 0 0 2 2h2"/></svg>
+          </span>
+          <h2>Advanced Audio</h2>
+        </div>
+        <div class="right-inline">
+          <span class="hint">Noise suppression</span>
+          <span class="right-chev" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
+          </span>
+        </div>
+      </div>
+    </section>
+  </div>
+<script>
+  const normalBtn = document.getElementById('normalBtn');
+  const setupBtn = document.getElementById('setupBtn');
+  const routeBadge = document.getElementById('routeBadge');
+  const routeBadgeText = document.getElementById('routeBadgeText');
+  const routeCopy = document.getElementById('routeCopy');
+  const checkBtn = document.getElementById('checkBtn');
+  const repairBtn = document.getElementById('repairBtn');
+
+  function setState(setupNeeded) {
+    normalBtn.classList.toggle('active', !setupNeeded);
+    setupBtn.classList.toggle('active', setupNeeded);
+    routeBadge.classList.toggle('warning', setupNeeded);
+    routeBadgeText.textContent = setupNeeded ? 'Setup needed' : 'Ready in Windows';
+    routeCopy.textContent = setupNeeded
+      ? 'TranslateIT is not ready yet. Check the device first, then repair setup if needed.'
+      : 'Choose this device as the microphone in Discord, Zoom, or another calling app.';
+    checkBtn.classList.toggle('secondary', setupNeeded);
+    repairBtn.classList.toggle('secondary', !setupNeeded);
+    if (setupNeeded) {
+      checkBtn.classList.add('secondary');
+      repairBtn.classList.remove('secondary');
+      repairBtn.classList.add('btn');
+    } else {
+      checkBtn.classList.remove('secondary');
+      repairBtn.classList.add('secondary');
+    }
+  }
+  normalBtn.addEventListener('click', () => setState(false));
+  setupBtn.addEventListener('click', () => setState(true));
+  setState(false);
+</script>
+</body>
+</html>

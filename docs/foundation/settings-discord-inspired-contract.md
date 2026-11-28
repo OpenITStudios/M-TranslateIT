@@ -4,6 +4,8 @@ Status: SOURCE_AUTHORED / NATIVE_QA_NOT_EXECUTED
 Branch: Local
 Scope: Settings IA, interaction safety, feature preservation. This is not a claim of runtime capability.
 
+**Later design review (not implemented):** [29 November UI/UX checkpoint](../knowledge/proposals/2026-11-29-ui-ux-design-review.md) records the user-approved simplified Settings/Setup direction and pending My Voice refinement. Source-era descriptions below remain current-source/historical context until authorized implementation; the older target IA is not the latest accepted design.
+
 ## Non-negotiable preservation
 - Preserve existing Voice & Audio device selection, device validation, virtual microphone route check/repair, microphone test, translation engine and noise suppression controls.
 - Preserve transcript appearance, floating caption preferences, diagnostics, voice selection, and existing audio resource locks.

@@ -1,0 +1,124 @@
+---
+id: document.knowledge.proposal.ui-ux-design-review-2026-11-29
+class: DOCUMENT
+domain: knowledge
+role: GUIDE
+authority: REFERENCE
+lifecycle: ACTIVE
+---
+
+# TranslateIT UI/UX design review — 29 November 2026
+
+**Work: Desktop UI/UX simplification / Settings and My Voice. Unreleased, design checkpoint only.** User explicitly requested preservation in Git before the chat ends. This document is not a production implementation, release, new progress ledger or permission to change native behavior. Current source authority remains [Local baseline f53be8d](https://github.com/OpenITStudios/M-TranslateIT/commit/f53be8d476141b1d53047cfa0bda1c17f58c7458). Existing [Settings contract](../../foundation/settings-discord-inspired-contract.md) and [desktop consistency standard](../../foundation/desktop-ui-consistency-standard.md) describe the source-era constraints; this review records later user decisions. English UI, Indonesian discussion.
+
+## 1. Status and continuity
+
+- Accepted design direction: compact Discord-inspired shell, Settings navigation, simplified General, grouped Voice & Audio, Data/selective-delete design, My Voice under Setup, Voice Library landing and dedicated creation workspace.
+- Source already contains earlier shell, sidebar, meeting and Settings refinements; the last flat Settings layout was visually rejected. Prior source changes are not native acceptance.
+- Not implemented at baseline: final Settings restructure, Voice Actor panel, Setup route, General defaults, new storage partitions and selective management actions, revised My Voice UI. Existing runtime locks, no-cloud, CI and test holds remain.
+- Latest actual HTML: Polished Preview; the user disliked its recording appearance and approved continuation of the written revision in section 6. **No final visual signoff or HTML regeneration for section 6 yet.**
+- Next within this UI workstream: regenerate only the affected My Voice preview from section 6, inspect visual quality and actual layout at desktop/narrow widths, obtain design acceptance, then separately authorized source implementation. Keep accepted Settings pages unchanged. The current request is a checkpoint, not implementation.
+
+## 2. Shared visual and Meeting decisions
+
+Keep TranslateIT's original Discord-inspired dark palette, blue accent, actual Lucide icons, original brand and runtime architecture. Reuse existing tokens and one shared styling owner. Header 60px; sidebar 248px (224px responsive); footer/Meeting dock aligned 70px where both exist; no fake Settings/My Voice dock. Preserve active Meeting/Stop Needed recovery, alerts, keyboard focus and audio resource locks. Live Meeting has one main Start/Stop/recovery action. Saved Meeting retains pinned toolbar, direct Export HTML, More actions, loaded-turn search/copy versus complete disk-backed export; preserve warnings and data ownership. No duplicate actions or false archive completeness.
+
+Adapt LazyTester quality principles, not palette or product-specific functionality: semantic 1px separators, 4/8/12/16/24px spacing, 16–18px icons, 8px icon/text gap, 40–44px controls, 16px dropdown-arrow right inset, 14px labels, 12–13px helpers, consistent panel padding. Optical center alignment through fixed icon boxes and SVG block alignment; no baseline drift. Visible focus, contrast, flexible wrap without overflow, long labels, loading/error/locked states. Keep header icons, original controls and panel styling; no generic dashboard, nested cards or redundant text.
+
+## 3. Settings (accepted direction)
+
+Header **Settings** with **Back to Home** on the right, through existing guarded navigation to Live Meeting without stopping active sessions. Remove duplicate sidebar Back to Meeting. Replace Settings-only ellipsis (currently Quick Access), preserve Meeting menus, global recovery and existing Ctrl+K handler. Sidebar:
+
+```text
+SETTINGS
+  General
+  Voice & Audio
+  Data
+SETUP
+  My Voice
+```
+
+No separate Help & About, Appearance or Keybinds pages. Contextual diagnostics/recovery remain reachable; no silent removal of actual functions. My Voice stays within Settings, not primary Meeting navigation. Voice selection in quick footer and Settings uses the same owner, not duplicate state. Preserve recording/navigation guard, focus and cancellation.
+
+### General
+
+| Panel | Visible controls |
+| --- | --- |
+| Transcript | Display (Original first / Translation first / Translation only), Auto-scroll |
+| Floating Captions | Show during meetings, Click-through (Allow clicks through captions.), Show captions |
+| Keyboard Shortcuts | Quick Access · Ctrl + K |
+
+One aligned row per setting, header icons, original bordered panel, short English copy. Combine existing textMode/textOrder coherently; preserve original text fallback when translation fails. Auto-scroll retains follow-latest behavior only when already at bottom. Accepted default direction: comfortable/cozy density, timestamps always shown, speaker icons enabled, routine playback automatic with errors always shown; caption size Medium, width Standard, contrast Standard. Remove those controls from primary UI, not user data. Review existing persisted preferences and accessibility semantics before implementation. Click-through help/recovery must allow regaining controls. No reset button in primary UI, no nonfunctional keybind editor or unsupported shortcuts.
+
+### Voice & Audio
+
+- **Voice Actor** before Devices: Meeting Voice, “Voice used for spoken translations.”, Male Voice / Female Voice / approved My Voice if available, Preview Voice. Use actual native selection/version identities and preview owner, resource locks and confirmations. Newly saved model never auto-replaces current meeting voice.
+- **Devices**: original approved panel and header icon, Refresh devices; two equally wide columns with labels above selects: Microphone (Test microphone underneath), Meeting Audio (“For incoming captions.”). Narrow widths stack. Keep endpoint eligibility, missing/ambiguous warnings, actual state and busy locks.
+- **Virtual Microphone** inside Devices, not another Call Setup or Microphone for Calls panel. Clear inset 1px divider, balanced 16px spacing, actual endpoint (e.g. CABLE Output), truthful Ready in Windows / checking / setup-needed / unavailable. Short instruction to select device as microphone in calling app; do not claim app selection verified. Check device / Repair setup, real native guards and contextual recovery.
+- **Noise Suppression** directly visible; no Advanced Audio/Studio. Keep actual setting, engine reconfirmation and error/lock recovery. No invented monitoring volume, PTT or new audio functions.
+- Restore original icons. Fix badge icon/text spacing, dropdown chevrons, header and button alignment; avoid redesign of already accepted panel.
+
+### Data
+
+One **Storage** panel with Refresh and two user-data rows, real measured sizes and Manage:
+- **Meetings** — “Transcripts, recordings, and exports.” Meeting-related recordings only if actually retained; internal exports grouped by meeting; external exports not removed.
+- **Voice Models** — “Personal voice data from My Voice.” Personal models plus required training samples/datasets/backups; never Meeting recordings or shipped built-in voices.
+- Separate **Cache** panel: **Temporary Files** — “Temporary application data.” Size Unavailable / Clear disabled until safe measurement/deletion verified. Existing CacheData includes VoiceLab Takes, Build/Dataset and Candidate, not all disposable.
+- **Data Location** — “Local storage folder.” Open Folder, verify native owner/API. Preserve conditional legacy translation report access/copy/confirmed clear, never resurrect retired writer.
+- No chart, duplicate overview, automatic cleanup, background polling/scanning, extra DB/library, or Delete All. Scan on entry, Refresh, or mutation reconciliation; load bounded per-item data on Manage. Unknown/incomplete ≠ zero; no double counts; any total must match actually measured non-overlapping categories.
+
+**Manage dialogs:** reuse one presentation component; title Manage Meetings / Manage Voice Models; “Select meetings to delete.” / “Select unused models to delete.”; Select all eligible, checkbox per row, name/date/size, count and bytes (e.g. 2 selected · 43 MB); Active · Protected; Cancel / Delete. Group meeting data by meeting, not individual internal files. Model deletion excludes active models and shared sources/datasets/backups needed by other models. Confirmation copy “Delete 2 meetings?” / “Selected transcripts, recordings, and exports will be permanently deleted.”; “Delete 2 voice models?” / “Selected voice models will be permanently deleted. Your active voice will remain unchanged.” Adapt copy to actual eligible scope and explicitly exclude external copies/retained dependencies. Backend revalidates exact IDs, owned roots, no linked/outside paths, active locks and partial/uncertain receipts; refresh after results. No actual destructive action in preview.
+
+Current inventory source has Meetings/Other Saved Data/CacheData, not new partitions. Existing per-transcript deletion, saved-export open, voice version browser and backup/restore are reuse candidates. Bulk, export/model deletion, safe cache clear and new storage ownership require backend review/implementation. Inspect transcript archive/export/catalog and immutable voice versions/dependencies, recording recovery/backup owners before implementing deletion.
+
+## 4. My Voice architecture (accepted direction)
+
+Setup → My Voice opens Voice Library, primary Create Voice action. No permanent Create Voice / Voice Library tabs or separate Choose Voice workspace. Voice Actor selection in Voice & Audio and footer; library Use Voice shares native owner and explicit selection. Dedicated Create Voice workspace; Record → Create → Review & Save (stepper label Review), return to library. Preserve saved progress, pending drafts and in-flight guards; no silent discard/stop or skipped review.
+
+- Permission confirmation before entering recording workspace; own voice or permission. Retain action-specific authorization/reconfirmation. No microphone capture on mount.
+- Record: actual input check, Browse lines, accepted samples/duration/minimum and authoritative can_build, not duration alone. Record / Stop Recording / Listen / Re-record / Save Recording according to state; Skip when allowed; recovery and real quality blockers remain available. Preserve pending reviews and accepted takes. No fake waveform or fake native success.
+- Create: native preflight/model/GPU eligibility, actual progress, cancellation/finalization/retry. Current meeting voice unchanged. Quick Preview is temporary, not an approved voice; keep capability without overwhelming primary UI.
+- Review: listen to all eight samples where backend requires; actual count, feedback, completed listening and explicit quality confirmation. **Approve & Save**, not auto-use. Separate voice selection.
+- Voice Library: verified saved personal versions and active identity, Use Voice for eligible other versions, truthful labels/dates from source (no invented metadata). Saved Recordings browse/play/select one per line for bounded improvement. Improve explicitly shares Create flow. Backup & Restore contextual reveal, verified folder/integrity/restore. Delete only through Data Manage Voice Models. Preserve empty/loading/error/lock/recovery. No audio/training/cloud execution in design preview.
+
+## 5. Rejected directions and references
+
+Do not restore flattened Settings, separate Call Setup, missing icons, harsh/nested panels, badge/arrow misalignment, verbose repetitive helper copy, centered empty script panel, duplicated progress, permission checkbox interrupting reading, decorative waveform, overloaded tabs/stepper or scattered actions. User rejected several variants for visual quality; preserve real functionality.
+
+Reference sources reviewed/discussed in this workstream:
+- LazyTester: [visual identity](https://github.com/OpenITStudios/M-Minecraft-Emulator/blob/98839e05fcf27365da0c768fab166d3c12b2b1bb/docs/product/visual-identity-and-ui-ux.md), [General Settings](https://github.com/OpenITStudios/M-Minecraft-Emulator/blob/98839e05fcf27365da0c768fab166d3c12b2b1bb/Development/apps/desktop/src/GeneralSettings.svelte), [Data Storage](https://github.com/OpenITStudios/M-Minecraft-Emulator/blob/98839e05fcf27365da0c768fab166d3c12b2b1bb/Development/apps/desktop/src/DataStorage.svelte), [CSS](https://github.com/OpenITStudios/M-Minecraft-Emulator/blob/98839e05fcf27365da0c768fab166d3c12b2b1bb/Development/apps/desktop/src/lazytester.css): align quality standards, not theme.
+- [Common Voice recording](https://github.com/common-voice/common-voice/blob/e91f4aa60ec0397f81c7e589384b8ae517d3a7fa/web/src/components/pages/contribution/speak/speak.tsx): state-specific record/review.
+- [Voice Platform recording](https://github.com/innotelinc/voice-platform/blob/ddad510c8599a9969f411bc8af81a832ad183ca1/app/src/components/VoiceProfiles/AudioSampleRecording.tsx), [profile](https://github.com/innotelinc/voice-platform/blob/ddad510c8599a9969f411bc8af81a832ad183ca1/app/src/components/VoiceProfiles/ProfileCard.tsx), [samples](https://github.com/innotelinc/voice-platform/blob/ddad510c8599a9969f411bc8af81a832ad183ca1/app/src/components/VoiceProfiles/SampleList.tsx): state-specific controls and profile/sample split; reject auto microphone access on mount.
+- [ElevenLabs Professional Voice Cloning](https://elevenlabs.io/docs/eleven-creative/voices/voice-cloning/professional-voice-cloning), [Instant Voice Cloning](https://elevenlabs.io/docs/eleven-creative/voices/voice-cloning/instant-voice-cloning), [Voicebox](https://voicebox.sh/), Apple Personal Voice, Windows Sound Recorder, Fluent 2 and WCAG: workflow/visual inspiration, not installed dependencies or native proof. Verify current original publishers before further code adaptation.
+
+## 6. Latest My Voice refinement — written only, not rendered or visually approved
+
+Last Polished screenshot rejected for unbalanced left/right areas, detached top-right stepper, cramped support panel, scattered controls and footer. Keep two-column workspace foundation and library-first route. User said continue; save current proposed revision rather than declare acceptance.
+
+**Create Voice:** breadcrumb My Voice; title Create Voice; light left-aligned three-stage stepper directly below title (Record / Create / Review). Main/support proportions approx 65/35, gap 20px, padding 24px, radius 10px, subtle 1px border; stack at narrow widths. Main card heading “Read aloud” and simple Line 02; script left-aligned 24px regular, comfortable line-height; helper “Speak naturally at a comfortable pace.”. Unified action row Record (primary icon+label), Skip (secondary), Browse lines (tertiary). Privacy note outside card: “Recordings stay on this device.” No redundant browse footer. One support card with Microphone (actual device and Check microphone), Recording progress (accepted seconds / backend minimum, bar, “1 recording saved”), Saved recordings (line, duration, playback). Subtle internal separators, no nested cards. Workflow footer status “More recordings needed.” and Continue to Create; display actual blocked reason, never promise one more sample is sufficient unless backend says so. At readiness Continue to Create primary, Record More available. State transitions as section 4. 26px semibold title, 16px semibold headings, 14px controls, 13px helper, 40–44px buttons, 18px icons and 8px icon gap. Avoid wasted whitespace and overly cramped info.
+
+**Voice Library:** title My Voice + “Create and manage your personal voice.”, Create Voice right. Saved Voices header icon/count; compact model rows, date when available, status In use or eligible Use Voice. Secondary Saved Recordings (“Review samples and improve your voice.”), Backup & Restore (“Back up or recover your personal voice.”) as compact contextual rows. No fake names or dates, no permanent extra tabs. Preserve actual backup/improve workflow.
+
+Review 1440×940, 920×740 and narrow as appropriate for HTML; check actual readability, alignment, icon hit areas, spacing, overflow, long text and conditional states. Preview is not Windows or Svelte proof. No automatic production implementation.
+
+## 7. Preserved HTML artifacts
+
+Original 13 distinct currently available named previews, exact bytes, including rejected/superseded versions. Older same-name revisions superseded by latest matching mounted file. Offline synthetic fixtures for visual review only; not runtime pages or native evidence. Latest written revision in section 6 has no matching HTML yet.
+
+| File | Review status |
+| --- | --- |
+| [TranslateIT-Local-Ready-Preview.html](./2026-11-29-ui-ux-previews/TranslateIT-Local-Ready-Preview.html) | Historical source reconstruction at 2e3a107; not current design. |
+| [TranslateIT-UI-Review.html](./2026-11-29-ui-ux-previews/TranslateIT-UI-Review.html) | Earlier whole-app review; source subsequently changed. |
+| [TranslateIT-Voice-Audio-Design-Review.html](./2026-11-29-ui-ux-previews/TranslateIT-Voice-Audio-Design-Review.html) | Historical restored-panel proposal. |
+| [TranslateIT-Voice-Audio-Refined-Preview.html](./2026-11-29-ui-ux-previews/TranslateIT-Voice-Audio-Refined-Preview.html) | Superseded; call setup naming and spacing feedback. |
+| [TranslateIT-Voice-Audio-Preview-v2.html](./2026-11-29-ui-ux-previews/TranslateIT-Voice-Audio-Preview-v2.html) | Rejected; changed visual composition and icons. |
+| [TranslateIT-Voice-Audio-Simplified.html](./2026-11-29-ui-ux-previews/TranslateIT-Voice-Audio-Simplified.html) | Superseded by separator refinement. |
+| [TranslateIT-Voice-Audio-Final-Review.html](./2026-11-29-ui-ux-previews/TranslateIT-Voice-Audio-Final-Review.html) | Accepted Voice & Audio layout before Voice Actor addition. |
+| [TranslateIT-Settings-Complete-Preview.html](./2026-11-29-ui-ux-previews/TranslateIT-Settings-Complete-Preview.html) | Accepted base Settings review; later Voice Actor/Setup navigation amendments apply. |
+| [TranslateIT-My-Voice-Design-Review.html](./2026-11-29-ui-ux-previews/TranslateIT-My-Voice-Design-Review.html) | Rejected early My Voice design. |
+| [TranslateIT-My-Voice-Refined-Review.html](./2026-11-29-ui-ux-previews/TranslateIT-My-Voice-Refined-Review.html) | Rejected panel-heavy recording layout. |
+| [TranslateIT-My-Voice-Focused-Preview.html](./2026-11-29-ui-ux-previews/TranslateIT-My-Voice-Focused-Preview.html) | Rejected centered recording layout. |
+| [TranslateIT-My-Voice-Workspace-Preview.html](./2026-11-29-ui-ux-previews/TranslateIT-My-Voice-Workspace-Preview.html) | Accepted workspace direction, not final styling. |
+| [TranslateIT-My-Voice-Polished-Preview.html](./2026-11-29-ui-ux-previews/TranslateIT-My-Voice-Polished-Preview.html) | Latest actual HTML; recording composition still requires written revision below. |
+
+Git blob identity checked against mounted originals. Earlier assistant reports of Chromium rendering at specified viewports are historical preview reports, not independently rerun at checkpoint; no Svelte build, unit test, native Windows, actual microphone/training, release or CI executed. No UserData, private records or audio in this checkpoint. Keep existing test and execution holds.
