@@ -170,24 +170,25 @@ fn scope_is_current(expected: &Scope) -> bool {
 fn error_blocker(error: Error, task: &str) -> (&'static str, bool) {
     // Fatal backend/owner faults affect both native models. A normal empty
     // transcript, input limit or cooperative Stop does not poison the pair.
-    match error {
+    let blocker = match error {
         Error::LibraryUnavailable | Error::LibraryIdentityMismatch | Error::LibrarySymbolMissing | Error::AbiMismatch
-            => ("native_inference:library_identity_unverified", true),
-        Error::Native(2) => ("native_inference:cuda_device_unavailable", true),
-        Error::Native(13) => ("native_inference:model_identity_unverified", true),
-        Error::Native(14) => ("native_inference:insufficient_vram", true),
-        Error::Cancelled => ("native_inference:cancelled", false),
-        Error::DeadlineExceeded => ("native_inference:deadline_exceeded", false),
-        Error::InvalidInput | Error::Native(1) => ("native_inference:invalid_input", false),
-        Error::Native(6) if task == "translate" => ("translation:input_too_long_for_model", false),
-        Error::Native(6) => ("asr:input_too_long_for_model", false),
-        Error::Native(9) if task == "transcribe" => ("asr:empty_transcript", false),
-        Error::Native(9) => ("translation:empty_output", false),
-        Error::Native(MT_TOKEN_LIMIT) if task == "translate" => ("translation:token_ceiling", false),
-        Error::Native(10) if task == "translate" => ("translation:output_byte_limit", false),
-        Error::Native(8 | 10) => ("native_inference:incomplete_output", false),
-        _ => ("native_inference:owner_or_backend_failed", true),
-    }
+            => "native_inference:library_identity_unverified",
+        Error::Native(2) => "native_inference:cuda_device_unavailable",
+        Error::Native(13) => "native_inference:model_identity_unverified",
+        Error::Native(14) => "native_inference:insufficient_vram",
+        Error::Cancelled => "native_inference:cancelled",
+        Error::DeadlineExceeded => "native_inference:deadline_exceeded",
+        Error::InvalidInput | Error::Native(1) => "native_inference:invalid_input",
+        Error::Native(6) if task == "translate" => "translation:input_too_long_for_model",
+        Error::Native(6) => "asr:input_too_long_for_model",
+        Error::Native(9) if task == "transcribe" => "asr:empty_transcript",
+        Error::Native(9) => "translation:empty_output",
+        Error::Native(MT_TOKEN_LIMIT) if task == "translate" => "translation:token_ceiling",
+        Error::Native(10) if task == "translate" => "translation:output_byte_limit",
+        Error::Native(8 | 10) => "native_inference:incomplete_output",
+        _ => "native_inference:owner_or_backend_failed",
+    };
+    (blocker, error.invalidates_owner(task == "translate"))
 }
 
 // Keep failure publication and proof invalidation together. Preparation

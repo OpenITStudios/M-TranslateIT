@@ -9,6 +9,8 @@ const shutdown = readFileSync(new URL("../../src-tauri/src/commands/application_
 const helper = readFileSync(new URL("../../src-tauri/src/commands/helper_bridge.rs", import.meta.url), "utf8");
 const helperRuntime = readFileSync(new URL("../../src-tauri/src/commands/helper_bridge_runtime.rs", import.meta.url), "utf8");
 const transport = readFileSync(new URL("../../src-tauri/src/commands/helper_bridge/transport.rs", import.meta.url), "utf8");
+const nativeOwner = readFileSync(new URL("../../../../Backend/NativeCuda/src/owner.rs", import.meta.url), "utf8");
+const nativeDispatch = readFileSync(new URL("../../src-tauri/src/commands/helper_bridge/transport/native.rs", import.meta.url), "utf8");
 const meetingLifecycle = readFileSync(new URL("../../src-tauri/src/commands/meeting_session/lifecycle.rs", import.meta.url), "utf8");
 const helperCancellationTests = readFileSync(
   new URL("../../src-tauri/src/commands/helper_bridge_contract_tests.rs", import.meta.url),
@@ -88,119 +90,50 @@ test("clean app exit remains fail-closed and clears the marker after helper shut
   assert.ok(shutdown.indexOf("mark_clean_shutdown") > shutdown.indexOf("shutdown_helper_bridge_for_app_exit"));
 });
 
-test("helper cleanup keeps unjoined worker resources and clean-exit marker is fail-closed", () => {
-  const core = helperRuntime.slice(helperRuntime.indexOf("fn stop_child_with_budget("), helperRuntime.indexOf("#[cfg(test)]"));
-  assert.match(core, /child\.try_wait\(\)/);
-  assert.match(core, /child\.kill\(\)/);
-  assert.match(core, /logger\.is_finished\(\)/);
-  assert.match(core, /runtime\.stderr_logger\.take\(\)/);
-  assert.match(core, /if started\.elapsed\(\) >= budget \{\s*return false/);
-  assert.doesNotMatch(core, /child\.wait\(\)/);
+test("native owner cleanup retains unjoined resources and clean-exit marker is fail-closed", () => {
+  const core = helperRuntime.slice(helperRuntime.indexOf("fn try_close_native_inference("), helperRuntime.indexOf("static HELPER_BRIDGE_RUNTIME"));
+  const stop = helperRuntime.slice(helperRuntime.indexOf("pub fn stop_child("), helperRuntime.indexOf("mod readiness_contract_tests"));
+  assert.match(core, /native\.owner\.try_close\(\) != Ok\(true\)/);
+  assert.match(core, /if native\.session_id\.is_none\(\) \{\s*self\.native_inference = None;/);
+  assert.match(stop, /while !runtime\.try_close_native_inference\(\)/);
+  assert.match(stop, /if started\.elapsed\(\) >= HELPER_CLEANUP_BUDGET \{ return false; \}/);
+  assert.match(helperRuntime, /HELPER_CLEANUP_BUDGET: Duration = Duration::from_millis\(250\)/);
   assert.match(helper, /pub\(crate\) fn shutdown_helper_bridge_for_app_exit\(\) -> bool \{[\s\S]*?runtime\(\)\.try_lock\(\)/);
   assert.match(helper, /if !stop_child\(&mut runtime\) \{[\s\S]*?"helper_bridge:cleanup_incomplete",[\s\S]*?return false/);
   assert.match(helper, /let cleanup_unverified = runtime\.last_error\.as_deref\(\)\s*== Some\("helper_bridge:cleanup_incomplete"\)/);
-  assert.match(helper, /if !stop_child\(&mut runtime\) \{[\s\S]*?"Meeting helper Stop could not verify process/);
-  assert.match(transport, /let cleaned = stop_child\(&mut runtime\);/);
-  assert.match(transport, /runtime\.state = if cleaned \{ "stopped" \} else \{ "blocked" \}/);
+  assert.match(helper, /if !stop_child\(&mut runtime\) \{[\s\S]*?"Meeting helper Stop could not verify native owner cleanup/);
   assert.match(meetingLifecycle, /helper_cancel\.ok/);
   assert.match(shutdown, /shutdown_helper\(\) && mark_clean\(\)/);
 });
 
-
-test("timed-out Python stdout reader remains owned until bounded cleanup joins it", () => {
-  assert.match(helperRuntime, /pub stdout_reader: Option<thread::JoinHandle<\(\)>>/);
-  assert.match(helperRuntime, /fn begin_worker_stdout_read<R: BufRead \+ Send \+ 'static>/);
-  assert.match(helperRuntime, /let reader = thread::Builder::new\(\)/);
-  assert.match(helperRuntime, /runtime\.stdout_reader = Some\(reader\)/);
-  assert.match(helperRuntime, /worker:stdout_reader_spawn_failed/);
-  assert.match(helperRuntime, /fn await_worker_stdout_read<R>/);
-  assert.match(helperRuntime, /Err\(RecvTimeoutError::Timeout\)/);
-  assert.match(helperRuntime, /fn finish_received_stdout_read\(/);
-  assert.match(helperRuntime, /if result\.is_ok\(\) && !finish_received_stdout_read\(runtime\)/);
-
-  const stop = helperRuntime.slice(
-    helperRuntime.indexOf("fn stop_child_with_budget("),
-    helperRuntime.indexOf("#[cfg(test)]"),
-  );
-  assert.match(stop, /runtime\.stdout_reader\.as_ref\(\)\.is_some_and\(\|reader\| reader\.is_finished\(\)\)/);
-  assert.match(stop, /runtime\.stdout_reader\.take\(\)/);
-  assert.match(stop, /runtime\.stdin_writer\.is_none\(\)\s*&&\s*runtime\.stdout_reader\.is_none\(\)\s*&&\s*runtime\.stderr_logger\.is_none\(\)/);
-  assert.match(stop, /if started\.elapsed\(\) >= budget \{\s*return false/);
-
-  assert.match(helper, /read_worker_response_direct_with_deadline\(&mut runtime, stdout, ping_deadline_ms\)/);
-  assert.match(helper, /read_worker_response_direct_with_deadline\(\s*&mut runtime,\s*stdout,\s*status_deadline_ms,?\s*\)/);
-  const registered = transport.indexOf("begin_worker_stdout_read(&mut runtime, stdout)");
-  const writerRegistered = transport.indexOf("begin_worker_stdin_write(");
-  const awaitedWrite = transport.indexOf("await_worker_stdin_write(stdin_receiver, response_deadline_ms)");
-  const awaited = transport.indexOf("await_worker_stdout_read(");
-  const writerJoined = transport.indexOf("finish_received_stdin_write(&mut runtime)");
-  const joined = transport.indexOf("finish_received_stdout_read(&mut runtime)");
-  const stdinReused = transport.indexOf("runtime.stdin = Some(stdin)");
-  const reused = transport.indexOf("runtime.stdout = Some(stdout)");
-  assert.ok(registered > 0 && registered < writerRegistered, "reader and writer must register under one mutex");
-  assert.ok(writerRegistered < awaitedWrite && awaitedWrite < awaited, "stdin deadline precedes stdout deadline");
-  assert.ok(awaited < writerJoined && writerJoined < stdinReused, "write join must precede pipe reuse");
-  assert.ok(awaited < joined && joined < reused, "read join must precede pipe reuse");
-  assert.match(transport, /if !bridge_still_owns_process \{/);
-  assert.match(helperRuntime, /fn timed_out_stdout_reader_remains_owned_until_explicit_retry_stop\(\)/);
-  assert.match(helperRuntime, /fn successful_worker_response_returns_original_stdout_after_join\(\)/);
+test("native request receipt retains the permit and owner until completion or cancellation", () => {
+  assert.match(transport, /acquire_scoped_helper_task_permit\(priority, wait_generation, deferred_deadline\)/);
+  assert.match(nativeOwner, /mpsc::sync_channel::<Request>\(1\)/);
+  assert.match(nativeOwner, /self\.active\.as_ref\(\)\.is_some_and\(\|state\| !state\.done\.load\(Ordering::Acquire\)\)/);
+  assert.match(nativeOwner, /return Err\(Error::OwnerBusy\)/);
+  const dropReceipt = nativeOwner.slice(nativeOwner.indexOf("impl Drop for PendingInference"), nativeOwner.indexOf("pub struct RuntimeOwner"));
+  assert.match(dropReceipt, /cancelled\.store\(true, Ordering::Release\)/);
+  assert.match(dropReceipt, /reply\.recv\(\)/);
+  assert.match(dropReceipt, /self\.state\.done\.store\(true, Ordering::Release\)/);
+  assert.ok(nativeDispatch.indexOf("drop(host);") < nativeDispatch.indexOf("pending.wait_output()"));
+  assert.match(nativeDispatch, /host\.generation_token != bridge_generation/);
+  assert.match(nativeDispatch, /host\.active_request_id\.as_deref\(\) != Some\(request_id\)/);
+  assert.match(nativeOwner, /fn admitted_handoff_retains_blocked_owner_and_rejects_second_request/);
 });
 
-test("worker stdin write timeout is enforced on an owned thread without losing cleanup authority", () => {
-  assert.match(helperRuntime, /pub stdin_writer: Option<thread::JoinHandle<\(\)>>/);
-  assert.match(helperRuntime, /fn begin_worker_stdin_write<W: Write \+ Send \+ 'static>/);
-  assert.match(helperRuntime, /let writer = thread::Builder::new\(\)/);
-  assert.match(helperRuntime, /runtime\.stdin_writer = Some\(writer\)/);
-  assert.match(helperRuntime, /worker:stdin_writer_spawn_failed/);
-  assert.match(helperRuntime, /fn await_worker_stdin_write<W>/);
-  assert.match(helperRuntime, /request_write_deadline_exceeded:/);
-  assert.match(helperRuntime, /fn finish_received_stdin_write\(/);
-  assert.match(helperRuntime, /fn write_worker_request_direct_with_deadline\(/);
-  assert.match(helperRuntime, /if result\.is_ok\(\) && !finish_received_stdin_write\(runtime\)/);
-
-  const cleanup = helperRuntime.slice(
-    helperRuntime.indexOf("fn stop_child_with_budget("),
-    helperRuntime.indexOf("#[cfg(test)]"),
-  );
-  assert.match(cleanup, /runtime\.stdin_writer\.as_ref\(\)\.is_some_and\(\|writer\| writer\.is_finished\(\)\)/);
-  assert.match(cleanup, /runtime\.stdin_writer\.take\(\)/);
-  assert.match(cleanup, /runtime\.stdin_writer\.is_none\(\)/);
-  assert.match(cleanup, /runtime\.stdout_reader\.is_none\(\)/);
-  assert.match(cleanup, /runtime\.stderr_logger\.is_none\(\)/);
-
-  assert.match(helper, /write_worker_request_direct_with_deadline\([\s\S]*?"command": "ping", "request_id": STARTUP_PING_REQUEST_ID/);
-  assert.match(helper, /write_worker_request_direct_with_deadline\([\s\S]*?"command": "status", "request_id": STARTUP_STATUS_REQUEST_ID/);
-  assert.match(helper, /"helper_bridge:status_write_failed"/);
-  assert.doesNotMatch(helper, /write_worker_request_with_deadline\(/);
-
-  const writerRegistered = transport.indexOf("begin_worker_stdin_write(");
-  const timeoutWait = transport.indexOf("await_worker_stdin_write(stdin_receiver, response_deadline_ms)");
-  const writerJoined = transport.indexOf("finish_received_stdin_write(&mut runtime)");
-  const reused = transport.indexOf("runtime.stdin = Some(stdin)");
-  assert.ok(writerRegistered > 0 && writerRegistered < timeoutWait);
-  assert.ok(timeoutWait < writerJoined && writerJoined < reused);
-  assert.match(transport, /if !bridge_still_owns_process \{/);
-  assert.match(transport, /"helper_bridge:stdin_writer_join_failed"/);
-  assert.match(helperRuntime, /fn stdin_backpressure_timeout_keeps_writer_owned_until_retry_cleanup\(\)/);
-  assert.match(helperRuntime, /fn completed_stdin_write_retains_original_pipe_and_deadline_payload\(\)/);
+test("native owner fault and failed join cannot be erased by Retry Stop", () => {
+  const close = nativeOwner.slice(nativeOwner.indexOf("pub fn try_close("), nativeOwner.indexOf("impl Drop for RuntimeOwner"));
+  assert.match(close, /self\.cancel_active\(\);/);
+  assert.match(close, /drop\(self\.sender\.take\(\)\)/);
+  assert.match(close, /if self\.join_failed \{ return Err\(Error::OwnerThreadFailed\); \}/);
+  assert.match(close, /!thread\.is_finished\(\)/);
+  assert.match(close, /return Ok\(false\)/);
+  assert.match(close, /thread\.join\(\)\.is_err\(\)/);
+  assert.match(close, /self\.join_failed = true/);
+  assert.match(nativeOwner, /fn fatal_result_revokes_owner_even_when_receipt_is_discarded/);
+  assert.match(nativeOwner, /fn wrong_stage_status_and_missing_receipt_revoke_owner_before_thread_exit/);
+  assert.doesNotMatch(helperRuntime + transport, /begin_worker_stdout_read|begin_worker_stdin_write|spawn_stderr_logger|child\.kill\(\)/);
 });
-
-test("I/O thread admission and retries cannot erase failed join evidence", () => {
-  assert.match(helperRuntime, /pub io_thread_join_failed: bool/);
-  assert.match(helperRuntime, /io_thread_join_failed: false/);
-  assert.match(helperRuntime, /runtime\.io_thread_join_failed \|= !joined;/);
-  assert.match(helperRuntime, /runtime\.io_thread_join_failed \|= !thread_joins_ok;/);
-  assert.match(helperRuntime, /if runtime\.io_thread_join_failed \{\s*return false;/);
-  assert.match(helperRuntime, /fn panicked_io_thread_join_cannot_be_forgotten_by_retry_stop\(\)/);
-
-  assert.match(helperRuntime, /pub fn spawn_stderr_logger\([\s\S]*?\) -> Result<thread::JoinHandle<\(\)>, String>/);
-  assert.match(helperRuntime, /worker:stderr_logger_spawn_failed/);
-  assert.match(helperRuntime, /worker:stdout_reader_spawn_failed/);
-  assert.match(helper, /let logger = match spawn_stderr_logger\(stderr, stderr_log_path\.clone\(\)\)/);
-  assert.match(helper, /"helper_bridge:stderr_logger_spawn_failed"/);
-  assert.match(helper, /return fail_start_after_spawn\(\s*&mut runtime,[\s\S]*?"helper_bridge:stderr_logger_spawn_failed"/);
-});
-
 
 test("worker restart admission is native, generation-scoped, and updater-safe", () => {
   const internal = helper.slice(
@@ -224,10 +157,10 @@ test("worker restart admission is native, generation-scoped, and updater-safe", 
 
   const recheck = internal.indexOf("helper_restart_denied_after_cleanup_generation_revoke");
   const markerReset = internal.indexOf("clear_any_meeting_outbound_pipeline();");
-  const spawn = internal.indexOf("let child = match command.spawn()");
-  assert.ok(recheck > 0 && markerReset > recheck && spawn > markerReset,
-    "a revoked Meeting generation cannot clear live admission or spawn a replacement worker");
-  assert.match(transport, /start_helper_bridge_internal\(false, Some\(generation\)\)/);
+  const ready = internal.indexOf('runtime.state = "ready".into();');
+  assert.ok(recheck > 0 && markerReset > recheck && ready > markerReset,
+    "a revoked Meeting generation cannot clear live admission or initialize a replacement native lifecycle");
+  assert.doesNotMatch(internal, /command\.spawn\(|Command::new/);
   assert.match(helper, /fn direct_helper_start_cannot_restart_while_mic_test_owns_audio\(\)/);
   assert.match(helper, /fn update_installer_reservation_blocks_direct_helper_start\(\)/);
   assert.match(helper, /fn live_recovery_requires_current_generation_even_inside_helper_lock\(\)/);
@@ -257,8 +190,8 @@ test("Meeting Stop helper cancellation is bounded and only its matching retry ma
   assert.match(cancel, /helper_bridge:meeting_session_hard_cancelled/);
 
   const cleanup = helperRuntime.slice(
-    helperRuntime.indexOf("fn stop_child_with_budget("),
-    helperRuntime.indexOf("#[cfg(test)]"),
+    helperRuntime.indexOf("pub fn stop_child("),
+    helperRuntime.indexOf("mod readiness_contract_tests"),
   );
   assert.match(helperRuntime, /pub pending_meeting_cleanup_session_id: Option<String>/);
   assert.match(cleanup, /runtime\.pending_meeting_cleanup_session_id = runtime\.active_meeting_session_id\.clone\(\)/);
@@ -269,9 +202,9 @@ test("Meeting Stop helper cancellation is bounded and only its matching retry ma
   assert.match(meetingLifecycle, /mark_runtime_session_cleanup_incomplete/);
   for (const fixture of [
     "meeting_stop_defers_if_canonical_helper_mutex_is_busy_without_clearing_owner",
-    "retry_stop_reaps_only_the_exact_session_that_owned_incomplete_cleanup",
+    "retry_stop_releases_only_exact_pending_meeting",
     "unattributed_incomplete_helper_cleanup_cannot_be_claimed_by_meeting_stop",
-    "incomplete_helper_cleanup_retains_meeting_owner_after_active_request_clears",
+    "helper_hard_cancel_is_session_scoped_and_cleans_matching_metadata",
   ]) {
     assert.ok(helperCancellationTests.includes("fn " + fixture)
       || helperRuntime.includes("fn " + fixture), fixture + " must remain covered");
@@ -283,7 +216,7 @@ test("no-snapshot Meeting orphan must be reconciled before native Stop and Close
   assert.match(helper, /pub\(crate\) fn finish_orphaned_meeting_helper_without_session\(\) -> Result<\(\), &'static str>/);
   assert.match(helper, /helper_orphan:owner_busy/);
   assert.match(helper, /helper_orphan:cleanup_incomplete/);
-  assert.match(helper, /let meeting_owned = owner\.pending_meeting_cleanup_session_id\.is_some\(\)/);
+  assert.match(helper, /let meeting_owned = owner\.has_meeting_resources\(\)/);
   assert.match(helper, /if !meeting_owned \{/);
   assert.match(helper, /helper_bridge:orphan_meeting_cleanup_verified/);
 
@@ -291,8 +224,11 @@ test("no-snapshot Meeting orphan must be reconciled before native Stop and Close
     helper.indexOf("pub(crate) fn shutdown_helper_bridge_for_app_exit()"),
     helper.indexOf("pub fn cancel_helper_bridge_meeting_session("),
   );
-  assert.match(helperShutdown, /runtime\.pending_meeting_cleanup_session_id\.is_some\(\)/);
-  assert.match(helperShutdown, /runtime\.active_meeting_session_id\.is_some\(\)/);
+  assert.match(helperShutdown, /if runtime\.has_meeting_resources\(\)/);
+  const ownership = helperRuntime.slice(helperRuntime.indexOf("pub(super) fn has_meeting_resources("), helperRuntime.indexOf("pub(super) fn release_idle_native_inference("));
+  assert.match(ownership, /self\.pending_meeting_cleanup_session_id\.is_some\(\)/);
+  assert.match(ownership, /self\.active_meeting_session_id\.is_some\(\)/);
+  assert.match(ownership, /self\.native_meeting_session_id\(\)\.is_some\(\)/);
 
   const stop = meetingLifecycle.slice(
     meetingLifecycle.indexOf("pub(super) fn stop_meeting_translation_impl()"),
@@ -333,22 +269,23 @@ test("no-snapshot Meeting orphan must be reconciled before native Stop and Close
   assert.match(shutdown, /meeting_stop_cleanup_pending\(\)/);
   assert.match(shutdown, /shutdown_helper\(\) && mark_clean\(\)/);
   assert.match(helperRuntime, /pub pending_meeting_cleanup_session_id: Option<String>/);
-  assert.match(helper, /let meeting_cleanup_pending =\s*runtime\.pending_meeting_cleanup_session_id\.is_some\(\)/);
   assert.match(helper, /helper_start_denied_orphan_meeting_cleanup/);
-  assert.match(helper, /helper_bridge:stale_generation_during_startup/);
   const workerStart = helper.slice(
     helper.indexOf("fn start_helper_bridge_internal("),
     helper.indexOf("pub fn start_helper_bridge()"),
   );
   const lateGenerationCheck = workerStart.lastIndexOf("if !worker_restart_generation_allowed(recovery_generation)");
-  const handoff = workerStart.indexOf("runtime.pending_meeting_cleanup_session_id = None;");
-  const workerReady = workerStart.indexOf('runtime.state = "ready".to_string();');
-  assert.ok(lateGenerationCheck >= 0 && handoff > lateGenerationCheck && workerReady > handoff,
-    "a revoked Live generation during Python cold startup may not clear orphan attribution or report Ready");
-  assert.match(helperRuntime, /reaping I\/O cannot release the owning Meeting's Stop transaction/);
+  const workerReady = workerStart.indexOf('runtime.state = "ready".into();');
+  assert.ok(lateGenerationCheck >= 0 && workerReady > lateGenerationCheck,
+    "a revoked Live generation cannot initialize a replacement native lifecycle");
+  assert.match(workerStart, /runtime\.has_meeting_resources\(\)/);
+  assert.doesNotMatch(workerStart, /runtime\.pending_meeting_cleanup_session_id = None;/);
+  const orphan = helper.slice(helper.indexOf("pub(crate) fn finish_orphaned_meeting_helper_without_session("), helper.indexOf("pub(crate) fn shutdown_helper_bridge_for_app_exit("));
+  assert.ok(orphan.indexOf("if !stop_child(&mut owner)") < orphan.indexOf("owner.release_closed_native_meeting_owner()"));
+  assert.ok(orphan.indexOf("helper_orphan:runtime_owner_changed_after_cleanup") < orphan.indexOf("owner.pending_meeting_cleanup_session_id = None;"));
 
   for (const fixture of [
-    "orphaned_meeting_helper_blocks_native_close_until_no_snapshot_retry_stop",
+    "orphaned_native_helper_blocks_close_until_exact_orphan_cleanup",
     "no_snapshot_meeting_stop_does_not_terminate_standalone_worker",
     "no_snapshot_orphan_cleanup_never_waits_for_busy_helper_lock",
     "orphan_helper_cleanup_does_not_take_over_active_mic_test",

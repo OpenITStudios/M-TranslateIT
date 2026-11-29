@@ -53,9 +53,13 @@ pub enum Error {
 impl Error {
     // Only documented request-local failures may reuse the native owner.
     // Unknown ABI status, backend failure or invalid receipt fails closed.
-    fn invalidates_owner(self) -> bool {
-        !matches!(self, Self::InvalidInput | Self::Cancelled | Self::DeadlineExceeded
-            | Self::Native(1 | 6 | 8 | 9 | 10 | MT_TOKEN_LIMIT))
+    pub fn invalidates_owner(self, is_translation: bool) -> bool {
+        match self {
+            Self::Native(MT_TOKEN_LIMIT) => !is_translation,
+            Self::InvalidInput | Self::Cancelled | Self::DeadlineExceeded
+            | Self::Native(1 | 6 | 8 | 9 | 10) => false,
+            _ => true,
+        }
     }
 
     fn from_native_failure(status: i32) -> Self {
@@ -335,13 +339,17 @@ mod tests {
     fn only_request_local_errors_allow_owner_reuse() {
         for error in [Error::InvalidInput, Error::Cancelled, Error::DeadlineExceeded,
             Error::Native(1), Error::Native(6), Error::Native(8), Error::Native(9),
-            Error::Native(10), Error::Native(MT_TOKEN_LIMIT)] {
-            assert!(!error.invalidates_owner(), "{error:?}");
+            Error::Native(10)] {
+            assert!(!error.invalidates_owner(false), "{error:?}");
+            assert!(!error.invalidates_owner(true), "{error:?}");
         }
         for error in [Error::Native(7), Error::Native(11), Error::Native(12),
             Error::Native(99), Error::InvalidReceipt, Error::OwnerThreadFailed] {
-            assert!(error.invalidates_owner(), "{error:?}");
+            assert!(error.invalidates_owner(false), "{error:?}");
+            assert!(error.invalidates_owner(true), "{error:?}");
         }
+        assert!(!Error::Native(MT_TOKEN_LIMIT).invalidates_owner(true));
+        assert!(Error::Native(MT_TOKEN_LIMIT).invalidates_owner(false));
     }
 
     // Held, explicitly selected Windows integrated acceptance only. The

@@ -123,7 +123,7 @@ test("native ASR and MT avoid full-vocabulary sampler materialization without ch
   assert.doesNotMatch(voice, /greedy_token\(/);
 });
 
-test("Zonos3 reuses bounded sampling scratch and MT reserves the intact prompt", () => {
+test("Zonos3 reuses bounded sampling scratch and MT builds the intact bounded prompt", () => {
   const patch = readFileSync(new URL("../../../../Backend/NativeCuda/llama-strict-cuda.patch", import.meta.url), "utf8");
   for (const [field, initialization] of [
     ["sample_logits", "l.assign(in, in + n_vocab);"],
@@ -139,9 +139,14 @@ test("Zonos3 reuses bounded sampling scratch and MT reserves the intact prompt",
   assert.match(patch, /std::uniform_real_distribution<double>\(0\.0, kept\)\(rng\)/);
   const cpp = readFileSync(new URL("../../../../Backend/NativeCuda/inference.cpp", import.meta.url), "utf8");
   const mt = cpp.slice(cpp.indexOf("int32_t translate(ti_mt"), cpp.indexOf("static int32_t translate_mt("));
-  assert.ok(mt.indexOf("prompt.reserve(") >= 0 && mt.indexOf("prompt.reserve(") < mt.indexOf("prompt += k_mt_bos"));
+  assert.match(mt, /std::array<char, k_mt_prompt_capacity> prompt;/);
+  assert.match(mt, /build_mt_prompt\(prompt\.data\(\), source, target_id\)/);
   assert.equal((mt.match(/llama_tokenize\(/g) ?? []).length, 1);
-  assert.match(mt, /prompt\.append\(source\.data\(\), source\.size\(\)\)/);
+  assert.match(mt, /llama_tokenize\(vocab, prompt\.data\(\), static_cast<int32_t>\(prompt_size\)/);
+  const builder = cpp.slice(cpp.indexOf("constexpr size_t build_mt_prompt("), cpp.indexOf("constexpr uint32_t mt_generation_budget("));
+  assert.match(builder, /k_mt_instruction_suffix, source, k_mt_assistant/);
+  assert.match(builder, /static_assert\(mt_prompt_fixture\(false,/);
+  assert.match(builder, /static_assert\(mt_prompt_fixture\(true,/);
 });
 
 test("ASR releases completed input storage and reuses decoder text batches", () => {

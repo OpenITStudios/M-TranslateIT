@@ -283,7 +283,9 @@ def verify_impact(root: Path = ROOT) -> list[str]:
     cases = (
         (["docs/knowledge/flow.md"], {"repository"}),
         ([FRONT + "src-tauri/src/commands/registry.rs"], {"rust", "frontend"}),
-        ([WORKER + "worker_io_runtime.py"], {"python", "frontend", "rust"}),
+        ([WORKER + "prepare_model_assets_core.py"], {"python", "frontend"}),
+        ([RUST + "src/commands/helper_bridge_runtime.rs"], {"rust", "frontend"}),
+        (["EngineData/Backend/NativeCuda/inference.cpp"], {"rust", "frontend", "release", "translation-quality", "asr-quality", "tts-quality", "quality-readiness"}),
         ([FRONT + "src/app/bridge/applicationRuntimeApi.ts"], {"frontend"}),
         ([RUST + "src/engine/runtime_state.rs"], {"rust", "frontend"}),
     )
@@ -303,11 +305,20 @@ def verify_impact(root: Path = ROOT) -> list[str]:
                 graph = plan["sourceDependencyGraph"]
                 if graph is None or graph["fullClosureProven"] is not False:
                     issues.append(f"{paths}: source graph missing its partial-proof boundary")
-            if paths == [WORKER + "worker_io_runtime.py"] and (
-                WORKER + "realtime_local_worker_base.py"
+            if paths == [WORKER + "prepare_model_assets_core.py"] and (
+                WORKER + "prepare_model_assets.py"
                 not in plan["sourceDependencyGraph"]["affectedSourceConsumers"]
             ):
-                issues.append("Python worker importer is missing from the derived consumer graph")
+                issues.append("Developer acquisition importer is missing from the derived consumer graph")
+            if paths == [RUST + "src/commands/helper_bridge_runtime.rs"] and (
+                "native-helper-task-and-status" not in plan["paths"][0]["interopContracts"]
+            ):
+                issues.append("Native inference status contract is missing from the impact plan")
+            if paths == ["EngineData/Backend/NativeCuda/inference.cpp"] and (
+                not plan["reviewRequired"] or
+                FRONT + "scripts/tests/worker_request_metadata_contract.test.ts" not in plan["knownRegressionTests"]
+            ):
+                issues.append("Native backend requires conservative review and its literal source regression")
             if paths == [FRONT + "src/app/bridge/applicationRuntimeApi.ts"] and (
                 FRONT + "src/app/runtime/applicationController.ts"
                 not in plan["sourceDependencyGraph"]["affectedSourceConsumers"]

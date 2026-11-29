@@ -196,3 +196,15 @@ test("native dispatch keeps binding output typed and retires fatal owners throug
   assert.equal((native.match(/retire_faulted_owner\(&mut host, blocker\)/g) ?? []).length, 2);
   assert.match(rust, /fn native_lifecycle_ready[\s\S]*?pending_meeting_cleanup_session_id\.is_none\(\)[\s\S]*?last_error\.as_deref\(\) != Some\("helper_bridge:cleanup_incomplete"\)/);
 });
+
+
+test("native host and request owner share stage-aware fault classification", () => {
+  const native = readFileSync(new URL("../../src-tauri/src/commands/helper_bridge/transport/native.rs", import.meta.url), "utf8");
+  const owner = readFileSync(new URL("../../../../Backend/NativeCuda/src/owner.rs", import.meta.url), "utf8");
+  const abi = readFileSync(new URL("../../../../Backend/NativeCuda/src/lib.rs", import.meta.url), "utf8");
+  assert.match(native, /error\.invalidates_owner\(task == "translate"\)/);
+  assert.match(owner, /matches!\(&input, InferenceInput::Translation \{ \.\. \}\)/);
+  assert.match(owner, /state\.record_result\(&result, is_translation\);/);
+  assert.match(abi, /Self::Native\(MT_TOKEN_LIMIT\) => !is_translation/);
+  assert.match(owner, /fn wrong_stage_status_and_missing_receipt_revoke_owner_before_thread_exit/);
+});

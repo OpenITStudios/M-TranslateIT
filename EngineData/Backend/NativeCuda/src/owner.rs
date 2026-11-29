@@ -36,10 +36,17 @@ struct RequestState {
 }
 
 impl RequestState {
-    fn record_result(&self, result: &Result<InferenceOutput, Error>) {
-        if result.as_ref().is_err_and(|error| error.invalidates_owner()) {
+    fn record_result(&self, result: &Result<InferenceOutput, Error>, is_translation: bool) {
+        if result.as_ref().is_err_and(|error| error.invalidates_owner(is_translation)) {
             self.faulted.store(true, Ordering::Release);
         }
+    }
+
+    fn disconnected(&self) -> Error {
+        // A missing receipt is terminal even if thread teardown has not
+        // yet made JoinHandle::is_finished observable.
+        self.faulted.store(true, Ordering::Release);
+        Error::OwnerThreadFailed
     }
 }
 
@@ -78,12 +85,12 @@ impl PendingInference {
         let result = loop {
             if cancelled() || Instant::now() >= self.deadline {
                 self.state.cancelled.store(true, Ordering::Release);
-                break reply.recv().map_err(|_| Error::OwnerThreadFailed)?;
+                break reply.recv().map_err(|_| self.state.disconnected())?;
             }
             match reply.recv_timeout(std::time::Duration::from_millis(50)) {
                 Ok(result) => break result,
                 Err(mpsc::RecvTimeoutError::Timeout) => {},
-                Err(mpsc::RecvTimeoutError::Disconnected) => return Err(Error::OwnerThreadFailed),
+                Err(mpsc::RecvTimeoutError::Disconnected) => return Err(self.state.disconnected()),
             }
         };
         let result = result?;
@@ -96,7 +103,7 @@ impl PendingInference {
 
     pub fn wait_output(mut self) -> Result<InferenceOutput, Error> {
         let reply = self.reply.take().expect("one owned inference reply");
-        let result = reply.recv().map_err(|_| Error::OwnerThreadFailed)??;
+        let result = reply.recv().map_err(|_| self.state.disconnected())??;
         // A stop/deadline after native completion but before host consumption
         // still rejects the text. Host generation/session checks remain required.
         super::check_control(&RequestControl {
@@ -112,7 +119,7 @@ impl Drop for PendingInference {
             self.state.cancelled.store(true, Ordering::Release);
             // A dropped receipt must not silently detach native work. The
             // existing permit owner can unwind only after this receive ends.
-            let _ = reply.recv();
+            if reply.recv().is_err() { self.state.disconnected(); }
         }
         // Keep the slot occupied through receipt consumption, not just
         // native completion. A late Stop can still revoke this reply.
@@ -168,6 +175,7 @@ impl RuntimeOwner {
             while let Ok(request) = requests.recv() {
                 let Request { input, state, deadline, reply } = request;
                 let control = RequestControl { cancelled: &state.cancelled, deadline };
+                let is_translation = matches!(&input, InferenceInput::Translation { .. });
                 let result = match input {
                     InferenceInput::Speech { pcm, language } =>
                         runtime.transcribe(&pcm, language, &control, &mut output)
@@ -181,7 +189,7 @@ impl RuntimeOwner {
                         runtime.synthesize(&text, binding, &control).map(InferenceOutput::Voice),
                 };
                 // Record native/receipt failure independently of host scope or receipt consumption.
-                state.record_result(&result);
+                state.record_result(&result, is_translation);
                 // Input is released before the result; the only text copy is
                 // the owned Rust result leaving reusable native scratch.
                 let _ = reply.send(result);
@@ -288,7 +296,7 @@ mod tests {
             for error in [Error::Native(9), Error::Native(7)] {
                 let request = requests.recv().unwrap();
                 let result = Err(error);
-                request.state.record_result(&result);
+                request.state.record_result(&result, false);
                 request.reply.send(result).unwrap();
             }
             // Keep the thread alive until the real owner closes the sender.
@@ -314,6 +322,42 @@ mod tests {
             thread::yield_now();
         }
         assert_eq!(owner.try_close(), Ok(true));
+    }
+
+    #[test]
+    fn wrong_stage_status_and_missing_receipt_revoke_owner_before_thread_exit() {
+        for missing in [false, true] {
+            let (sender, requests) = mpsc::sync_channel::<Request>(1);
+            let thread = thread::spawn(move || {
+                let request = requests.recv().unwrap();
+                if missing {
+                    // Drop the reply without pretending the owner has exited.
+                    drop(request);
+                } else {
+                    let result = Err(Error::Native(super::super::MT_TOKEN_LIMIT));
+                    request.state.record_result(&result, false);
+                    request.reply.send(result).unwrap();
+                }
+                assert!(requests.recv().is_err());
+            });
+            let mut owner = RuntimeOwner {
+                device_id: "fixture-only".into(),
+                sender: Some(sender), thread: Some(thread), active: None, join_failed: false,
+            };
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let pending = owner.begin(InferenceInput::Speech {
+                pcm: Vec::new(), language: Language::Indonesian,
+            }, deadline).unwrap();
+            // Discarding either failure must not leave a reusable owner.
+            drop(pending);
+            assert!(!owner.thread.as_ref().unwrap().is_finished());
+            assert!(!owner.is_available());
+            while owner.try_close() == Ok(false) {
+                assert!(Instant::now() < deadline);
+                thread::yield_now();
+            }
+            assert_eq!(owner.try_close(), Ok(true));
+        }
     }
 
     #[test]

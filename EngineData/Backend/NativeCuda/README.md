@@ -11,6 +11,15 @@ My Voice uses an authorized reference, independent evaluation and explicit appro
 Native packaging and target quality/runtime acceptance remain held. Historical
 migration notes below are not active fallback paths.
 
+**RCUDA integrated source review (Unreleased):** The native crate and host now
+share stage-aware fatal error classification: the MT token ceiling is
+request-local only on translation. A missing reply marks the existing owner
+slot faulted before it can be reused, even if thread teardown is not yet
+observable. Retain cancellation, bounded cleanup and exact scope ownership.
+Mechanical regressions and source contract updates are authored, not executed.
+No C ABI, model, GPU kernel or transfer change; no measured speedup or target
+acceptance is claimed.
+
 **Rust–CUDA integration — borrowed voice authority (Unreleased):** selected
 voice binding, publication and synthesis inspect the existing borrowed
 session snapshot rather than generating a diagnostic report. Verified idle

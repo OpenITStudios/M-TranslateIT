@@ -30,11 +30,11 @@ class ImpactPlanningTests(unittest.TestCase):
         self.assertIn("validate:bridge-contract", plan["existingFrontendValidators"])
         self.assertIn("code-health.yml", plan["manualWorkflowCandidates"])
 
-    def test_worker_wire_protocol_does_not_skip_frontend_or_rust(self):
-        plan = plan_impacted([WORKER + "worker_io_runtime.py"])
-        self.assertIn("local-worker-wire-framing", plan["paths"][0]["interopContracts"])
-        self.assertTrue({"frontend", "rust", "python"}.issubset(plan["domains"]))
-        self.assertTrue(any(path.endswith("test_worker_protocol_framing.py") for path in plan["knownRegressionTests"]))
+    def test_native_inference_status_contract_does_not_skip_frontend_or_rust(self):
+        plan = plan_impacted([FRONT + "src-tauri/src/commands/helper_bridge_runtime.rs"])
+        self.assertIn("native-helper-task-and-status", plan["paths"][0]["interopContracts"])
+        self.assertTrue({"frontend", "rust"}.issubset(plan["domains"]))
+        self.assertTrue(any(path.endswith("worker_status_protocol_contract.test.ts") for path in plan["knownRegressionTests"]))
         self.assertEqual(plan["proof"], "PLANNING_ONLY_NOT_EXECUTED")
 
     def test_rust_source_reaches_downstream_meeting_and_module_consumers(self):
@@ -55,11 +55,11 @@ class ImpactPlanningTests(unittest.TestCase):
         self.assertIn("code-health.yml", plan["manualWorkflowCandidates"])
         self.assertFalse(plan["ciTriggered"])
 
-    def test_python_worker_import_graph_reaches_known_callers(self):
-        plan = plan_impacted([WORKER + "worker_io_runtime.py"])
-        self.assertIn(WORKER + "realtime_local_worker_base.py",
+    def test_developer_acquisition_import_graph_reaches_known_callers(self):
+        plan = plan_impacted([WORKER + "prepare_model_assets_core.py"])
+        self.assertIn(WORKER + "prepare_model_assets.py",
                       plan["sourceDependencyGraph"]["affectedSourceConsumers"])
-        self.assertIn("local-worker-wire-framing", plan["paths"][0]["interopContracts"])
+        self.assertIn("python", plan["domains"])
         self.assertFalse(plan["sourceDependencyGraph"]["fullClosureProven"])
 
     def test_document_only_change_does_not_parse_source_graph(self):
