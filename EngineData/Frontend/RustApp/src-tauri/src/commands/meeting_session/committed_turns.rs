@@ -512,7 +512,12 @@ pub(super) fn reset_committed_turns(session_id: &str) {
 pub(super) fn clear_committed_turns_for_session(session_id: &str) -> bool {
     // Flush the bounded background disk writer before releasing in-memory
     // transcript ownership; failures stay recoverable through Retry Stop.
-    if !transcript_archive::finish_session(session_id) {
+    let Some(errors) = transcript_archive::finish_session(session_id) else {
+        return false;
+    };
+    // The review was retained before Stop drained the writer. Merge the
+    // final error count before releasing the active in-memory transcript.
+    if !record_finished_archive_errors(session_id, errors) {
         return false;
     }
     let Ok(mut guard) = committed_turn_store().lock() else {
@@ -524,6 +529,17 @@ pub(super) fn clear_committed_turns_for_session(session_id: &str) -> bool {
         .unwrap_or(false)
     {
         *guard = None;
+    }
+    true
+}
+
+pub(super) fn record_finished_archive_errors(session_id: &str, errors: u64) -> bool {
+    let Ok(mut ended) = ended_transcript_store().lock() else { return false };
+    if let Some(snapshot) = ended.as_mut().filter(|snapshot|
+        snapshot.session_id.as_deref() == Some(session_id))
+    {
+        // Retry Stop with no remaining writer must not erase a known loss.
+        snapshot.archive_write_errors = snapshot.archive_write_errors.max(errors);
     }
     true
 }
@@ -1269,6 +1285,9 @@ mod tests {
         *super::committed_turn_store().lock().unwrap() = Some(active);
 
         assert!(super::retain_committed_turns_for_review(session_id));
+        assert!(super::record_finished_archive_errors("foreign-session", 9));
+        assert_eq!(super::ended_transcript_store().lock().unwrap().as_ref().unwrap().archive_write_errors, 0);
+        assert!(super::record_finished_archive_errors(session_id, 3));
         assert!(super::clear_committed_turns_for_session(session_id));
         assert!(super::clear_inactive_committed_turns());
         assert!(super::clear_inactive_committed_turns());
@@ -1280,6 +1299,7 @@ mod tests {
         assert_eq!(archived.turns[0].sequence, 2);
         assert_eq!(archived.turns.last().map(|turn| turn.sequence), Some(MAX_LIVE_COMMITTED_TURNS as u64 + 1));
         assert!(!archived.truncated);
+        assert_eq!(archived.archive_write_errors, 3);
         assert_eq!(archived.turns[0].source_text, "Hello");
         assert_eq!(archived.turns[0].translated_text, "Halo");
 

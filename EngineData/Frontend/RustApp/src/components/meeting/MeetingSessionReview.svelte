@@ -81,6 +81,11 @@
       <strong class="block text-[18px] font-semibold">{sessionLabel}</strong>
       <span class="mt-1 block text-[13px] text-[var(--ti-text-muted)]">Last Meeting · {snapshot.turns.length} phrase{snapshot.turns.length === 1 ? "" : "s"} · Read-only conversation</span>
     </header>
+    {#if snapshot.archive_write_errors > 0}
+      <p class="mb-4 rounded-[var(--ti-radius-sm)] border border-[var(--ti-warning-border)] bg-[var(--ti-warning-surface)] px-4 py-3 text-[13px] leading-5 text-[var(--ti-warning)]" role="alert">
+        Saved transcript may be incomplete. This review contains available in-memory phrases; copy them before starting another Meeting.
+      </p>
+    {/if}
     <div>
       <div class="mb-4 flex flex-wrap items-center justify-end gap-2 border-b border-[var(--ti-border)] pb-4" role="group" aria-label="Last Meeting conversation tools">
         <label class="relative min-w-[190px] flex-1 sm:max-w-[320px]">

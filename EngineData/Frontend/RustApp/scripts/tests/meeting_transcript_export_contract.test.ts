@@ -145,7 +145,7 @@ test("archive Retry Stop keeps the same finish receipt and JoinHandle on timeout
   assert.match(archive, /finish_reply: Option<mpsc::Receiver<bool>>/);
   assert.match(archive, /finish_acknowledged: bool/);
   assert.match(archive, /match reply\.recv_timeout\(FINISH_WAIT\)/);
-  assert.match(archive, /RecvTimeoutError::Timeout\) => return false/);
+  assert.match(archive, /RecvTimeoutError::Timeout\) => return None/);
   assert.match(archive, /while writer\.thread\.as_ref\(\)\.is_some_and/);
   assert.match(archive, /guard\.take\(\)\.expect\("matching archive owner retained"\)/);
 });
@@ -552,4 +552,14 @@ test("Data Manage uses explicit confirmation and recognizes only owned finished 
   assert.match(managed, /remove_managed_part\(&roots.base, exports\)/);
   assert.doesNotMatch(managed, /remove_dir_all\(/);
   assert.match(archive, /fn managed_meeting_group_checks_exact_files_and_receipt\(/);
+});
+
+test("final archive write failures survive writer release and Last Meeting review", () => {
+  const review = file("src/components/meeting/MeetingSessionReview.svelte");
+  assert.match(archive, /if !marked \{\s*errors\.fetch_add\(1, Ordering::AcqRel\)/);
+  assert.match(archive, /Some\(owned\.errors\.load\(Ordering::Acquire\)\)/);
+  assert.match(memory, /let Some\(errors\) = transcript_archive::finish_session\(session_id\) else/);
+  assert.match(memory, /record_finished_archive_errors\(session_id, errors\)/);
+  assert.match(memory, /snapshot\.archive_write_errors = snapshot\.archive_write_errors\.max\(errors\)/);
+  assert.match(review, /\{#if snapshot\.archive_write_errors > 0\}[\s\S]*?role="alert"/);
 });

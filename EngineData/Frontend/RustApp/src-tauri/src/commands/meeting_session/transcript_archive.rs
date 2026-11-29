@@ -253,7 +253,10 @@ fn run_writer(
                 } else {
                     write_marker(&dir, "storage_warning").is_ok()
                 };
-                if !marked { let _ = write_marker(&dir, "storage_warning"); }
+                if !marked {
+                    errors.fetch_add(1, Ordering::AcqRel);
+                    let _ = write_marker(&dir, "storage_warning");
+                }
                 let _ = reply.send(marked);
                 break;
             }
@@ -384,6 +387,7 @@ fn acknowledge_disconnected_writer_exit(writer: &mut ArchiveWriter) -> bool {
     if !writer.thread.as_ref().is_some_and(|handle| handle.is_finished()) {
         return false;
     }
+    writer.errors.fetch_add(1, Ordering::AcqRel);
     writer.finish_acknowledged = true;
     writer.finish_reply = None;
     true
@@ -416,13 +420,16 @@ pub(super) fn finish_writer_without_session() -> bool {
     if !runtime_confirmed_idle(&latest_runtime_session_state()) {
         return false;
     }
-    finish_session(&session_id)
+    let Some(errors) = finish_session(&session_id) else { return false };
+    super::committed_turns::record_finished_archive_errors(&session_id, errors)
 }
 
-pub(super) fn finish_session(session_id: &str) -> bool {
-    let Ok(mut guard) = writer_store().lock() else { return false };
-    let Some(writer) = guard.as_mut() else { return true };
-    if writer.session_id != session_id { return false }
+// None retains cleanup ownership for Retry Stop. Some reports final storage
+// errors after the writer has exited, independently of cleanup success.
+pub(super) fn finish_session(session_id: &str) -> Option<u64> {
+    let Ok(mut guard) = writer_store().lock() else { return None };
+    let Some(writer) = guard.as_mut() else { return Some(0) };
+    if writer.session_id != session_id { return None }
 
     // A Stop timeout does not mean Finish was never accepted. Keep the same
     // receiver and JoinHandle so Retry Stop cannot enqueue a second Finish
@@ -431,13 +438,13 @@ pub(super) fn finish_session(session_id: &str) -> bool {
         let (tx, rx) = mpsc::channel();
         match writer.sender.try_send(Record::Finish(tx)) {
             Ok(()) => writer.finish_reply = Some(rx),
-            Err(TrySendError::Full(_)) => return false,
+            Err(TrySendError::Full(_)) => return None,
             Err(TrySendError::Disconnected(_)) => {
                 // The worker receiver may have exited before Stop could send
                 // Finish. Retry Stop must be able to reap its completed thread,
                 // but a thread still running retains ownership.
                 if !acknowledge_disconnected_writer_exit(writer) {
-                    return false;
+                    return None;
                 }
                 if let Ok(dir) = session_dir(session_id) {
                     let _ = write_marker(&dir, "storage_warning");
@@ -454,12 +461,12 @@ pub(super) fn finish_session(session_id: &str) -> bool {
                 writer.finish_acknowledged = true;
                 writer.finish_reply = None;
             }
-            Err(mpsc::RecvTimeoutError::Timeout) => return false,
+            Err(mpsc::RecvTimeoutError::Timeout) => return None,
             Err(mpsc::RecvTimeoutError::Disconnected) => {
                 // An unexpectedly exited worker cannot be joined blindly.
                 // Keep its owner unless its actual thread exit is confirmed.
                 if !acknowledge_disconnected_writer_exit(writer) {
-                    return false;
+                    return None;
                 }
                 if let Ok(dir) = session_dir(session_id) {
                     let _ = write_marker(&dir, "storage_warning");
@@ -471,11 +478,19 @@ pub(super) fn finish_session(session_id: &str) -> bool {
     let started = Instant::now();
     while writer.thread.as_ref().is_some_and(|thread| !thread.is_finished()) {
         let remaining = Duration::from_millis(250).saturating_sub(started.elapsed());
-        if remaining.is_zero() { return false }
+        if remaining.is_zero() { return None }
         thread::sleep(remaining.min(Duration::from_millis(10)));
     }
     let mut owned = guard.take().expect("matching archive owner retained");
-    owned.thread.take().is_none_or(|handle| handle.join().is_ok())
+    if !owned.thread.take().is_none_or(|handle| handle.join().is_ok()) {
+        // The thread has exited and its handle is consumed. Preserve the
+        // storage failure, rather than report a successful archive.
+        owned.errors.fetch_add(1, Ordering::AcqRel);
+        if let Ok(dir) = session_dir(session_id) {
+            let _ = write_marker(&dir, "storage_warning");
+        }
+    }
+    Some(owned.errors.load(Ordering::Acquire))
 }
 
 pub fn list_saved_sessions() -> SavedMeetingSessions {
@@ -1177,6 +1192,7 @@ mod tests {
             "a disconnected channel with an exited thread is recoverable");
         assert!(writer.finish_acknowledged);
         assert!(writer.finish_reply.is_none());
+        assert_eq!(writer.errors.load(Ordering::Acquire), 1);
         assert!(writer.thread.take().unwrap().join().is_ok());
     }
 
@@ -1187,6 +1203,27 @@ mod tests {
         assert_eq!(admitted_preview_bytes(513, 512, 1024), None);
         assert_eq!(admitted_preview_bytes(u64::MAX, 1, u64::MAX), None);
         assert_eq!(admitted_preview_bytes(0, u64::MAX, 1024), None);
+    }
+
+    #[test]
+    fn failed_finish_marker_remains_in_final_writer_error_count() {
+        use super::{run_writer, Record};
+        use std::sync::{mpsc, Arc};
+        use std::sync::atomic::AtomicU64;
+        let dir = std::env::temp_dir().join(format!(
+            "ti-finish-marker-{}-{}", std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(),
+        ));
+        std::fs::create_dir_all(dir.join("finished")).unwrap();
+        let errors = Arc::new(AtomicU64::new(0));
+        let (sender, receiver) = mpsc::sync_channel(1);
+        let (reply, receipt) = mpsc::channel();
+        sender.send(Record::Finish(reply)).unwrap();
+        run_writer(dir.clone(), receiver, Arc::clone(&errors), Arc::new(AtomicUsize::new(0)));
+        assert!(!receipt.recv().unwrap());
+        assert_eq!(errors.load(Ordering::Acquire), 1);
+        assert!(dir.join("storage_warning").is_file());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

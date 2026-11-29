@@ -1332,7 +1332,7 @@ pub(super) fn stop_meeting_translation_impl() -> MeetingSessionActionResult {
         ok: true,
         state: "stopped".to_string(),
         message: format!(
-            "Translation stopped. Authority was revoked before both audio lanes/helper/consumers and transient transcript/session state were cleaned. Microphone: {} Meeting Sound: {} Helper: {} Outbound: {} Playback: {} Incoming: {} Suppression: clean Transcript: clean Finalized audio: {} TTS cache: {}",
+            "Translation stopped. Authority was revoked before both audio lanes/helper/consumers and transient transcript/session state were cleaned. Microphone: {} Meeting Sound: {} Helper: {} Outbound: {} Playback: {} Incoming: {} Suppression: clean Transcript writer: released Finalized audio: {} TTS cache: {}",
             capture_stop.message,
             incoming_capture_stop.message,
             helper_cancel.message,
