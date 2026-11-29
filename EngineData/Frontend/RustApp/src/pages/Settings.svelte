@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
-  import { Mic, RefreshCw, ChevronDown, SlidersHorizontal } from "@lucide/svelte";
+  import { Mic, RefreshCw, ChevronDown, SlidersHorizontal, Keyboard } from "@lucide/svelte";
   import { classifyVirtualMicRoute } from "../app/bridge/virtualMicRoutePresentation";
   import { runtimeApi, type VirtualMicRouteContractStatus } from "../app/bridge/runtimeApi";
   import {
@@ -375,16 +375,19 @@
         {/if}
       </article>
     {:else if tab === "translation"}
-      <div class="grid min-w-0 gap-7">
-        <section aria-labelledby="transcript-appearance-heading">
-          <h3 id="transcript-appearance-heading" class="m-0 text-[16px] font-semibold">Transcript Appearance</h3>
-          <p class="mb-4 mt-1 text-[13px] leading-5 text-[var(--ti-text-muted)]">
-            Configure bilingual chat bubbles across Live Meeting, Last Meeting and Saved Meeting.
-          </p>
-          <TranscriptAppearanceSettings {onNotice} />
-        </section>
-        <section aria-label="Floating captions settings" class="border-t border-[var(--ti-border)] pt-5">
-          <FloatingCaptionPreferences {onNotice} />
+      <div class="grid min-w-0 gap-5">
+        <TranscriptAppearanceSettings {onNotice} />
+        <FloatingCaptionPreferences {onNotice} />
+        <section class="ti-panel ti-settings-panel" aria-labelledby="shortcut-heading">
+          <header class="ti-settings-panel-head">
+            <h3 id="shortcut-heading" class="ti-settings-panel-title"><Keyboard size={18} strokeWidth={1.8} aria-hidden="true"/> Keyboard Shortcuts</h3>
+          </header>
+          <div class="ti-settings-panel-body">
+            <div class="flex items-center justify-between gap-3">
+              <span class="text-sm font-medium">Quick Access</span>
+              <span class="flex items-center gap-1.5 text-sm"><kbd class="ti-settings-keycap">Ctrl</kbd> + <kbd class="ti-settings-keycap">K</kbd></span>
+            </div>
+          </div>
         </section>
       </div>
     {:else}

@@ -7,13 +7,11 @@ const overlay = readFileSync(new URL("../../src/pages/TranslationOverlay.svelte"
 const overlayCss = readFileSync(new URL("../../src/styles/translation-overlay.css", import.meta.url), "utf8");
 const state = readFileSync(new URL("../../src/app/runtime/translationOverlayState.ts", import.meta.url), "utf8");
 
-test("caption customization stays limited to readability controls", () => {
-  assert.match(owner, /Text size/);
-  assert.match(owner, /<summary[^>]*>More caption options<\/summary>/);
-  assert.match(owner, /<details/);
-  assert.match(owner, /Reading width/);
-  assert.match(owner, /Contrast/);
-  assert.doesNotMatch(owner, /font family|color picker|shadow|opacity slider/i);
+test("General caption controls expose only the approved actions", () => {
+  assert.match(owner, /Show during meetings/);
+  assert.match(owner, /Click-through/);
+  assert.match(owner, /Show captions/);
+  assert.doesNotMatch(owner, /More caption options|<details|Reading width|Text size|font family|color picker|shadow|opacity slider/i);
 });
 
 test("caption width and contrast persist as bounded presets", () => {
@@ -23,12 +21,12 @@ test("caption width and contrast persist as bounded presets", () => {
   assert.match(overlay, /preferences\.contrast === "high"/);
   assert.match(overlay, /translation-overlay\.css/);
   assert.match(overlayCss, /\.overlay-shell\.high-contrast \.caption-card/);
-  assert.match(owner, /Allow clicks through caption/);
-  assert.match(owner, /Show caption window/);
+  assert.match(owner, /Allow clicks through captions/);
+  assert.match(owner, /Show captions/);
 });
 
-test("floating caption preferences belong directly to Meeting Settings", () => {
+test("floating caption preferences belong directly to General Settings", () => {
   const settings = readFileSync(new URL("../../src/pages/Settings.svelte", import.meta.url), "utf8");
   assert.match(settings, /<FloatingCaptionPreferences/);
-  assert.match(settings, /Meeting Captions/);
+  assert.match(settings, /General settings/);
 });

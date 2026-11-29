@@ -168,6 +168,64 @@
     padding: 20px;
   }
 
+  .ti-settings-rows {
+    gap: 0;
+    padding-block: 0;
+  }
+
+  .ti-settings-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 60px;
+    padding-block: 12px;
+  }
+
+  .ti-settings-row + .ti-settings-row {
+    border-top: 1px solid var(--ti-border);
+  }
+
+  .ti-settings-keycap {
+    border: 1px solid var(--ti-border-strong);
+    border-radius: 5px;
+    padding: 3px 8px;
+    background: var(--ti-surface-soft);
+    font: inherit;
+  }
+
+  .ti-settings-switch {
+    appearance: none;
+    position: relative;
+    width: 38px;
+    height: 22px;
+    flex: none;
+    border: 1px solid var(--ti-border-strong);
+    border-radius: 999px;
+    background: var(--ti-surface-raised);
+    cursor: pointer;
+  }
+
+  .ti-settings-switch::before {
+    content: "";
+    position: absolute;
+    width: 14px;
+    height: 14px;
+    left: 3px;
+    top: 3px;
+    background: var(--ti-text-muted);
+    border-radius: 50%;
+  }
+
+  .ti-settings-switch:checked { background: var(--ti-accent); }
+  .ti-settings-switch:checked::before { left: 19px; background: var(--ti-accent-contrast); }
+
+  @media (forced-colors: active) {
+    .ti-settings-switch { appearance: auto; width: 20px; height: 20px; }
+    .ti-settings-switch::before { display: none; }
+  }
+
   .ti-settings-device-grid {
     display: grid;
     min-width: 0;

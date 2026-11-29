@@ -285,16 +285,16 @@ test("Sidebar popup ARIA controls only reference menus while mounted", () => {
   assert.match(controls, /openAudioSettings\(\)/);
 });
 
-test("Bilingual transcript appearance has editable persistent controls, without duplicating global theme", () => {
+test("General uses three display modes and auto-scroll with the existing persistent preferences", () => {
   const settings = readFileSync(new URL("../../src/components/meeting/TranscriptAppearanceSettings.svelte", import.meta.url), "utf8");
   const policy = readFileSync(new URL("../../src/components/meeting/transcriptPreferences.ts", import.meta.url), "utf8");
-  assert.match(settings, /Message density/);
-  assert.match(settings, /Text order/);
-  assert.match(settings, /Timestamps/);
-  assert.match(settings, /Show speaker icons/);
-  assert.match(settings, /Follow latest message/);
-  assert.match(settings, /Show local playback status/);
-  assert.match(settings, /Restore defaults/);
+  assert.match(settings, /Original first/);
+  assert.match(settings, /Translation first/);
+  assert.match(settings, /Translation only/);
+  assert.match(settings, /Auto-scroll/);
+  assert.match(settings, /update\(\{ textMode: "both", textOrder: value \}\)/);
+  assert.match(settings, /update\(\{ textMode: "translation-only" \}\)/);
+  assert.doesNotMatch(settings, /Message density|Timestamps|Show speaker icons|Show local playback status|Restore defaults/);
   assert.match(settings, /result\.ok/);
   assert.match(policy, /normalizeTranscriptPreferences/);
   assert.match(policy, /localStorage/);

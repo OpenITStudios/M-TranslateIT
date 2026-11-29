@@ -15,7 +15,7 @@ Scope: Settings IA, interaction safety, feature preservation. This is not a clai
 
 ## Information architecture
 
-Production source exposes Settings (General, Voice & Audio, Data) and Setup (My Voice) in one sidebar. Back to Home uses guarded Live Meeting navigation; Meeting controls and Ctrl+K are retained. General still uses existing transcript/caption editors pending the approved simplification. Diagnostics remains available on setup/readiness problems in Voice & Audio, and legacy saved feedback review remains in Data. Voice Actor and Data management extensions are pending. Source only; native behavior is not verified.
+Production source exposes Settings (General, Voice & Audio, Data) and Setup (My Voice) in one sidebar. Back to Home uses guarded Live Meeting navigation; Meeting controls and Ctrl+K are retained. General uses existing transcript/caption preference owners with Display, Auto-scroll, Show during meetings, Click-through, Show captions, and read-only Quick Access. Legacy stored readability and accessibility preferences are preserved; the removed controls are no longer presented. New installs use existing defaults; no automatic migration/reset. Diagnostics remains available on setup/readiness problems in Voice & Audio, and legacy saved feedback review remains in Data. Voice Actor and Data management extensions are pending. Source only; native behavior is not verified.
 
 ## Voice & Audio: one page, grouped sections
 A. Microphone Input — native input device selection, Windows Default, missing/ambiguous endpoint warnings, microphone test.

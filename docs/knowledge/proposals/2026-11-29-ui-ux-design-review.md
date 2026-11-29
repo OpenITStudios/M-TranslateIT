@@ -13,6 +13,8 @@ lifecycle: ACTIVE
 
 ## 1. Status and continuity
 
+**Implementation increment 2b:** General now contains Display (three choices), Auto-scroll, Floating Captions (meeting visibility, click-through and Show captions), and Quick Access read-only shortcut. Existing persisted presentation/accessibility preferences are preserved; new installs use existing defaults. No implicit reset or persistence schema migration. Voice Actor, Data management and My Voice remain pending.
+
 **Implementation increment 2a:** Settings/Setup navigation and guarded Back to Home authored; Diagnostics is contextual in Voice & Audio, legacy feedback remains in Data. Existing preference editors still present; their simplification and Voice Actor panel are next. No runtime change.
 
 **Implementation increment 1:** shared Settings panel/select styling, Devices with Virtual Microphone and direct Noise Suppression authored; all original device/repair/engine gates retained. Voice Actor, navigation, General, Data and My Voice remain pending. Build, tests and native validation NOT_EXECUTED.
