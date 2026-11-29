@@ -13,7 +13,7 @@ use super::committed_turns::{
 };
 use super::super::helper_bridge::{
     required_outbound_voice_actor_token, send_helper_worker_pcm_task,
-    send_helper_meeting_translation, OutboundPipelineRelease,
+    send_helper_meeting_translation, OutboundPipelineRelease, OutboundTransaction,
     synthesize_meeting_voice, native_voice_pcm_receipt_matches,
 };
 use crate::engine::audio::finalized_utterance::FinalizedMeetingUtterance;
@@ -210,12 +210,14 @@ pub(super) fn process_outbound_pcm(
     let turn = MeetingTurnIdentity {
         session_id, generation: Some(generation), event_sequence, utterance_id,
     };
+    let mut transaction = OutboundTransaction::new(turn, source_epoch);
     let (asr, _) = send_helper_worker_pcm_task(
         turn,
         "id",
         utterance,
         noise_suppression_enabled,
         None,
+        Some(&mut transaction),
     );
     let asr_wall_ms = elapsed_millis(asr_started_at, Instant::now());
     timing.metrics.audio_prepare_ms = asr.worker_response_json.get("audio_prepare_ms")
@@ -271,6 +273,7 @@ pub(super) fn process_outbound_pcm(
         source_epoch,
         transcript,
         timing,
+        transaction,
     )
 }
 
@@ -279,6 +282,7 @@ fn process_outbound_transcript(
     source_epoch: u64,
     transcript: &str,
     mut timing: OutboundTimingContext,
+    mut transaction: OutboundTransaction<'_>,
 ) -> MeetingOutboundProcessResult {
     let MeetingTurnIdentity { session_id, generation, event_sequence, utterance_id } = turn;
     let generation = generation.unwrap_or_default();
@@ -341,7 +345,7 @@ fn process_outbound_transcript(
     let translation_started_at = Instant::now();
     let translation = send_helper_meeting_translation(
         turn,
-        transcript, "id", "en", None,
+        transcript, "id", "en", None, Some(&mut transaction),
     );
     timing.metrics.translation_ms = Some(elapsed_millis(translation_started_at, Instant::now()));
     timing.metrics.translation_scheduler_wait_ms = super::worker_scheduler_wait_ms(&translation);
@@ -450,8 +454,10 @@ fn process_outbound_transcript(
     }
     let tts_started_at = Instant::now();
     let (tts, native_pcm) = synthesize_meeting_voice(
-        turn, translated_text, &actor_token,
+        turn, translated_text, &actor_token, &mut transaction,
     );
+    // GPU admission ends at the completed TTS receipt, never at playback.
+    drop(transaction);
     timing.metrics.tts_ms = Some(elapsed_millis(tts_started_at, Instant::now()));
     timing.metrics.tts_scheduler_wait_ms = super::worker_scheduler_wait_ms(&tts);
     timing.metrics.tts_worker_attempt_timing = super::worker_attempt_timing(&tts);

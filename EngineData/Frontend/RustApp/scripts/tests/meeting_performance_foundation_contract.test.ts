@@ -161,6 +161,18 @@ test("native output cancellation wakes the existing completion channel", () => {
   assert.match(output, /release_output_stream\(stream, generation\)/);
 });
 
+test("outbound transaction retains one admission across stages and releases before playback", () => {
+  assert.match(transport, /struct OutboundTransaction[\s\S]*?permit: Option<HelperTaskPermit>/);
+  assert.match(transport, /slot\.as_mut\(\)\.expect\("existing transaction permit"\)\.advance_stage\(\)/);
+  assert.match(transport, /transaction\.matches_stage\(\*turn, task\)/);
+  assert.match(outbound, /OutboundTransaction::new\(turn, source_epoch\)/);
+  assert.equal([...outbound.matchAll(/Some\(&mut transaction\)/g)].length, 2);
+  const tts = outbound.indexOf("let (tts, native_pcm) = synthesize_meeting_voice(");
+  const release = outbound.indexOf("drop(transaction);", tts);
+  const playback = outbound.indexOf("enqueue_meeting_playback(playback_job)", release);
+  assert.ok(tts >= 0 && release > tts && playback > release);
+});
+
 test("outbound priority cannot survive an early utterance return", () => {
   const policy = source("src-tauri/src/commands/helper_bridge/request_policy.rs");
   const scope = outbound.slice(outbound.indexOf("pub(super) fn process_outbound_pcm("));

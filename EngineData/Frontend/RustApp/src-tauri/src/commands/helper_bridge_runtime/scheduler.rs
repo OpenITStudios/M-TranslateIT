@@ -87,6 +87,20 @@ impl HelperTaskPermit {
         &self.request_id
     }
 
+    // Continue an already-admitted outbound transaction without releasing
+    // the active slot. A new stage keeps its own canonical request identity.
+    pub(crate) fn advance_stage(&mut self) -> Result<(), String> {
+        let mut state = scheduler().0.lock()
+            .map_err(|_| "helper_scheduler:lock_poisoned".to_string())?;
+        if !state.active {
+            return Err("helper_scheduler:continuation_without_active_permit".to_string());
+        }
+        state.next_request_sequence = state.next_request_sequence.saturating_add(1);
+        self.request_id = format!("helper-{}", state.next_request_sequence);
+        self.scheduler_wait_ms = 0; // no second scheduler admission
+        Ok(())
+    }
+
     /// Time spent waiting for the single worker permit, excluding model execution.
     pub fn scheduler_wait_ms(&self) -> u64 {
         self.scheduler_wait_ms
@@ -427,6 +441,30 @@ mod scheduler_policy_tests {
             }
             drop(permit);
         }
+        reset_scheduler();
+    }
+
+    #[test]
+    fn outbound_continuation_keeps_one_active_slot_and_distinct_stage_ids() {
+        let _serial = scheduler_test_guard();
+        reset_scheduler();
+        let mut permit = acquire_helper_task_permit(HelperTaskPriority::MeetingOutbound).unwrap();
+        let first = permit.request_id().to_owned();
+        permit.advance_stage().unwrap();
+        let second = permit.request_id().to_owned();
+        assert_ne!(first, second);
+        assert_eq!(permit.scheduler_wait_ms(), 0);
+        permit.advance_stage().unwrap();
+        assert_ne!(second, permit.request_id());
+        assert_ne!(first, permit.request_id());
+        {
+            let state = scheduler().0.lock().unwrap();
+            assert!(state.active);
+            assert_eq!(scheduler_total_admitted(&state), 1);
+            assert!(!scheduler_can_enter(&state, HelperTaskPriority::MeetingIncoming));
+        }
+        drop(permit);
+        assert_eq!(scheduler_total_admitted(&scheduler().0.lock().unwrap()), 0);
         reset_scheduler();
     }
 

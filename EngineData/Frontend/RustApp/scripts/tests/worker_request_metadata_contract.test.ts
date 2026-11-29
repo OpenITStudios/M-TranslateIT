@@ -28,7 +28,7 @@ test("native synthesis borrows text and actor authority through admission and re
   assert.match(native, /token\.is_empty\(\) \|\| token\.len\(\) > 512/);
   assert.match(native, /\*\*slot = Some\(samples\)/);
   const outbound = read("meeting_session/outbound_pipeline.rs");
-  assert.match(outbound, /synthesize_meeting_voice\(\s*turn, translated_text, &actor_token,?\s*\)/);
+  assert.match(outbound, /synthesize_meeting_voice\(\s*turn, translated_text, &actor_token, &mut transaction,?\s*\)/);
   const probe = read("helper_bridge/functional_probe.rs");
   const call = probe.slice(probe.indexOf("synthesize_native_voice(json!({"));
   assert.ok(call.startsWith("synthesize_native_voice(json!({"));

@@ -85,6 +85,7 @@ fn process_incoming_pcm_with_direction(
         utterance,
         noise_suppression_enabled,
         deferred_deadline,
+        None,
     );
     if !incoming_session_is_eligible(session_id) {
         return IncomingAudioProcessResult::Complete;
@@ -230,7 +231,7 @@ fn translate_and_commit_incoming_transcript(
     );
     let translation = send_helper_meeting_translation(
         turn,
-        transcript.as_ref(), &source_language, &target_language, deferred_deadline,
+        transcript.as_ref(), &source_language, &target_language, deferred_deadline, None,
     );
     if !incoming_session_is_eligible(session_id) {
         return false;

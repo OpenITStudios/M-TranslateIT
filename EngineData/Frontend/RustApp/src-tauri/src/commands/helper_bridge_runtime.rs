@@ -12,10 +12,10 @@ mod native_quality;
 
 pub(crate) use scheduler::{
     acquire_helper_task_permit, acquire_scoped_helper_task_permit, wake_revoked_scheduler_waiters,
-    HelperTaskPriority, SCHEDULER_SCOPE_REVOKED, SCHEDULER_DEFERRED_EXPIRED, SCHEDULER_INCOMING_DEFERRED,
+    HelperTaskPermit, HelperTaskPriority, SCHEDULER_SCOPE_REVOKED, SCHEDULER_DEFERRED_EXPIRED, SCHEDULER_INCOMING_DEFERRED,
 };
 #[cfg(windows)]
-pub(crate) use scheduler::{HelperTaskPermit, try_acquire_idle_diagnostic_permit};
+pub(crate) use scheduler::try_acquire_idle_diagnostic_permit;
 
 pub const WORKER_CONTROL_RESPONSE_DEADLINE_MS: u128 = 5_000;
 pub const WORKER_STATUS_RESPONSE_DEADLINE_MS: u128 = 30_000;

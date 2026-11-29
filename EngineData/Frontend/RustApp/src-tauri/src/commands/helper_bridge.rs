@@ -22,6 +22,7 @@ mod transport;
 
 use functional_probe::run_required_outbound_ai_probe;
 use transport::send_worker_task;
+pub(super) use transport::OutboundTransaction;
 use functional_readiness::{
     decorate_functional_readiness_status, invalidate_required_outbound_ai_readiness,
     remember_required_outbound_functional_readiness,
@@ -166,8 +167,8 @@ pub(crate) fn synthesize_native_voice(payload: Value, text: &str, actor_token: &
     transport::synthesize_native_voice(payload, text, actor_token)
 }
 
-pub(super) fn synthesize_meeting_voice(turn: super::meeting_session::MeetingTurnIdentity<'_>, text: &str, actor_token: &str) -> (HelperBridgeWorkerResponse, Option<Vec<f32>>) {
-    transport::synthesize_meeting_voice(turn, text, actor_token)
+pub(super) fn synthesize_meeting_voice(turn: super::meeting_session::MeetingTurnIdentity<'_>, text: &str, actor_token: &str, transaction: &mut OutboundTransaction<'_>) -> (HelperBridgeWorkerResponse, Option<Vec<f32>>) {
+    transport::synthesize_meeting_voice(turn, text, actor_token, transaction)
 }
 
 pub(crate) fn native_voice_pcm_receipt_matches(response: &HelperBridgeWorkerResponse,
@@ -190,8 +191,9 @@ pub(crate) fn native_voice_pcm_receipt_matches(response: &HelperBridgeWorkerResp
 pub(super) fn send_helper_meeting_translation(
     turn: super::meeting_session::MeetingTurnIdentity<'_>, source: &str, source_language: &str, target_language: &str,
     deferred_deadline: Option<std::time::Instant>,
+    transaction: Option<&mut OutboundTransaction<'_>>,
 ) -> HelperBridgeWorkerResponse {
-    transport::send_meeting_translation(turn, source, source_language, target_language, deferred_deadline)
+    transport::send_meeting_translation(turn, source, source_language, target_language, deferred_deadline, transaction)
 }
 
 // Internal Meeting-only owned PCM handoff; PCM never enters JSON. Only
@@ -202,8 +204,9 @@ pub(super) fn send_helper_worker_pcm_task(
     utterance: crate::engine::audio::finalized_utterance::FinalizedMeetingUtterance,
     noise_suppression_enabled: bool,
     deferred_deadline: Option<std::time::Instant>,
+    transaction: Option<&mut OutboundTransaction<'_>>,
 ) -> (HelperBridgeWorkerResponse, Option<crate::engine::audio::finalized_utterance::FinalizedMeetingUtterance>) {
-    transport::send_worker_pcm_task(turn, language, utterance, noise_suppression_enabled, deferred_deadline)
+    transport::send_worker_pcm_task(turn, language, utterance, noise_suppression_enabled, deferred_deadline, transaction)
 }
 
 #[cfg(test)]

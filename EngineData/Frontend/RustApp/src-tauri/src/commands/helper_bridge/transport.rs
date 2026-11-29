@@ -26,7 +26,7 @@ use super::super::helper_bridge_runtime::{
     acquire_scoped_helper_task_permit, apply_inference_result, clear_active_request, SCHEDULER_SCOPE_REVOKED, SCHEDULER_DEFERRED_EXPIRED, SCHEDULER_INCOMING_DEFERRED,
     runtime, runtime_claim, unix_ms,
     worker_response_deadline_for_priority,
-    HelperBridgeRuntime, HelperTaskPriority,
+    HelperBridgeRuntime, HelperTaskPermit, HelperTaskPriority,
 };
 
 fn response_with_runtime(
@@ -265,14 +265,47 @@ enum NativeVoiceIo<'a> {
     ProbeSpeech(Vec<f32>),
 }
 
+// Only the serialized outbound consumer can carry this admission across
+// ASR -> MT -> TTS. All other callers keep single-request admission.
+pub(in crate::commands) struct OutboundTransaction<'a> {
+    turn: MeetingTurnIdentity<'a>,
+    source_epoch: u64,
+    next_stage: usize,
+    permit: Option<HelperTaskPermit>,
+}
+
+impl<'a> OutboundTransaction<'a> {
+    pub(in crate::commands) fn new(turn: MeetingTurnIdentity<'a>, source_epoch: u64) -> Self {
+        Self { turn, source_epoch, next_stage: 0, permit: None }
+    }
+
+    fn matches_stage(&self, turn: MeetingTurnIdentity<'_>, task: &str) -> bool {
+        turn.is_valid() && turn.generation.is_some()
+            && self.turn.session_id == turn.session_id
+            && self.turn.generation == turn.generation
+            && self.turn.event_sequence == turn.event_sequence
+            && self.turn.utterance_id == turn.utterance_id
+            && ["transcribe", "translate", "voice_actor_synthesize"].get(self.next_stage) == Some(&task)
+    }
+}
+
 fn send_worker_task_inner(task: &str, mut payload: RequestPayload<'_>, input: Option<MeetingInput<'_>>,
                           voice: Option<NativeVoiceIo<'_>>, admission: RequestAdmission<'_>,
-                          wait_generation: Option<u64>) -> HelperBridgeWorkerResponse {
+                          wait_generation: Option<u64>, transaction: Option<&mut OutboundTransaction<'_>>) -> HelperBridgeWorkerResponse {
     let RequestAdmission { priority, generation: meeting_generation,
         session_id: meeting_session_id, lane: meeting_lane } = admission;
     let deferred_deadline = input.and_then(MeetingInput::deferred_deadline);
-    let permit = match acquire_scoped_helper_task_permit(priority, wait_generation, deferred_deadline) {
-        Ok(permit) => permit,
+    let source_epoch = transaction.as_ref().map(|transaction| transaction.source_epoch);
+    let mut local_permit = None;
+    let slot = transaction.map(|transaction| &mut transaction.permit).unwrap_or(&mut local_permit);
+    let admitted = if slot.is_some() {
+        slot.as_mut().expect("existing transaction permit").advance_stage()
+    } else {
+        acquire_scoped_helper_task_permit(priority, wait_generation, deferred_deadline)
+            .map(|permit| { *slot = Some(permit); })
+    };
+    match admitted {
+        Ok(()) => {},
         Err(error) if error == SCHEDULER_INCOMING_DEFERRED => {
             return incoming_deferred_response(task, "scheduler-incoming-deferred");
         }
@@ -294,6 +327,7 @@ fn send_worker_task_inner(task: &str, mut payload: RequestPayload<'_>, input: Op
             )
         }
     };
+    let permit = slot.as_ref().expect("admitted permit");
     let request_id = permit.request_id();
     let scheduler_wait_ms = permit.scheduler_wait_ms();
     let response_deadline_ms = worker_response_deadline_for_priority(task, priority);
@@ -323,10 +357,15 @@ fn send_worker_task_inner(task: &str, mut payload: RequestPayload<'_>, input: Op
         return response;
     }
 
+    if source_epoch.is_some_and(|epoch| !meeting_generation.is_some_and(|generation|
+        crate::engine::audio::original_voice_pcm::translated_epoch_matches(generation, epoch))) {
+        return StaleMeetingScope::Generation.response(task, request_id, priority);
+    }
+
     // ASR and MT never cross Python IPC, including on preparation errors.
     if voice.is_some() || matches!(task, "asr_preload" | "translation_preload" | "transcribe" | "translate") {
         #[cfg(windows)]
-        return native::dispatch(task, &mut payload, input, voice, priority, &permit, response_deadline_ms, meeting_lane, wait_generation);
+        return native::dispatch(task, &mut payload, input, voice, priority, permit, response_deadline_ms, meeting_lane, wait_generation);
         #[cfg(not(windows))]
         return standalone_blocked_response(
             task, request_id, priority, "error", "native_inference:platform_unsupported",
@@ -335,7 +374,7 @@ fn send_worker_task_inner(task: &str, mut payload: RequestPayload<'_>, input: Op
     }
     #[cfg(windows)]
     if let RequestPayload::Json(payload) = &payload {
-        return native::control(task, payload, &permit, priority, wait_generation, false);
+        return native::control(task, payload, permit, priority, wait_generation, false);
     }
     #[cfg(windows)]
     return standalone_blocked_response(task, request_id, priority, "error",
@@ -407,39 +446,40 @@ pub(super) fn observe_worker_status() -> HelperBridgeWorkerResponse {
 }
 
 pub(super) fn send_worker_task(task: &str, payload: Value) -> HelperBridgeWorkerResponse {
-    send_worker_task_with_input(task, RequestPayload::Json(payload), None, None)
+    send_worker_task_with_input(task, RequestPayload::Json(payload), None, None, None)
 }
 
 pub(super) fn bind_native_voice(payload: Value) -> HelperBridgeWorkerResponse {
-    send_worker_task_with_input("voice_actor_preflight", RequestPayload::Json(payload), None, Some(NativeVoiceIo::Bind))
+    send_worker_task_with_input("voice_actor_preflight", RequestPayload::Json(payload), None, Some(NativeVoiceIo::Bind), None)
 }
 
 pub(super) fn synthesize_native_voice(payload: Value, text: &str, actor_token: &str) -> (HelperBridgeWorkerResponse, Option<Vec<f32>>) {
-    synthesize_voice_request(RequestPayload::Json(payload), text, actor_token)
+    synthesize_voice_request(RequestPayload::Json(payload), text, actor_token, None)
 }
 
-pub(super) fn synthesize_meeting_voice(turn: MeetingTurnIdentity<'_>, text: &str, actor_token: &str) -> (HelperBridgeWorkerResponse, Option<Vec<f32>>) {
-    synthesize_voice_request(RequestPayload::Meeting(turn), text, actor_token)
+pub(super) fn synthesize_meeting_voice(turn: MeetingTurnIdentity<'_>, text: &str, actor_token: &str, transaction: &mut OutboundTransaction<'_>) -> (HelperBridgeWorkerResponse, Option<Vec<f32>>) {
+    synthesize_voice_request(RequestPayload::Meeting(turn), text, actor_token, Some(transaction))
 }
 
-fn synthesize_voice_request(payload: RequestPayload<'_>, text: &str, actor_token: &str) -> (HelperBridgeWorkerResponse, Option<Vec<f32>>) {
+fn synthesize_voice_request(payload: RequestPayload<'_>, text: &str, actor_token: &str, transaction: Option<&mut OutboundTransaction<'_>>) -> (HelperBridgeWorkerResponse, Option<Vec<f32>>) {
     let mut samples = None;
     let response = send_worker_task_with_input("voice_actor_synthesize", payload, None,
-        Some(NativeVoiceIo::Synthesize { text, actor_token, samples: &mut samples }));
+        Some(NativeVoiceIo::Synthesize { text, actor_token, samples: &mut samples }), transaction);
     if !response.ok { samples = None; }
     (response, samples)
 }
 
 pub(super) fn transcribe_native_voice_probe(payload: Value, samples: Vec<f32>) -> HelperBridgeWorkerResponse {
-    send_worker_task_with_input("transcribe", RequestPayload::Json(payload), None, Some(NativeVoiceIo::ProbeSpeech(samples)))
+    send_worker_task_with_input("transcribe", RequestPayload::Json(payload), None, Some(NativeVoiceIo::ProbeSpeech(samples)), None)
 }
 
 pub(super) fn send_meeting_translation(
     turn: MeetingTurnIdentity<'_>, source: &str, source_language: &str, target_language: &str,
     deferred_deadline: Option<Instant>,
+    transaction: Option<&mut OutboundTransaction<'_>>,
 ) -> HelperBridgeWorkerResponse {
     let input = MeetingTranslationInput { source, source_language, target_language, deferred_deadline };
-    send_worker_task_with_input("translate", RequestPayload::Meeting(turn), Some(MeetingInput::Translation(input)), None)
+    send_worker_task_with_input("translate", RequestPayload::Meeting(turn), Some(MeetingInput::Translation(input)), None, transaction)
 }
 
 pub(super) fn send_worker_pcm_task(
@@ -448,6 +488,7 @@ pub(super) fn send_worker_pcm_task(
     utterance: FinalizedMeetingUtterance,
     noise_suppression_enabled: bool,
     deferred_deadline: Option<Instant>,
+    transaction: Option<&mut OutboundTransaction<'_>>,
 ) -> (HelperBridgeWorkerResponse, Option<FinalizedMeetingUtterance>) {
     let rejection = finalized_asr_frame_rejection(&utterance);
     let utterance = RefCell::new(Some(utterance));
@@ -466,7 +507,7 @@ pub(super) fn send_worker_pcm_task(
             "error", rejection, "Finalized PCM is outside the admitted native ASR contract.",
         )
     } else {
-        send_worker_task_with_input("transcribe", RequestPayload::Meeting(turn), Some(MeetingInput::Pcm(input)), None)
+        send_worker_task_with_input("transcribe", RequestPayload::Meeting(turn), Some(MeetingInput::Pcm(input)), None, transaction)
     };
     if let Some(object) = response.worker_response_json.as_object_mut() {
         object.insert("audio_prepare_ms".into(), json!(prepare_ms.get()));
@@ -486,7 +527,7 @@ fn retain_deferred_pcm(
 }
 
 fn send_worker_task_with_input(task: &str, payload: RequestPayload<'_>, input: Option<MeetingInput<'_>>,
-                               voice: Option<NativeVoiceIo<'_>>) -> HelperBridgeWorkerResponse {
+                               voice: Option<NativeVoiceIo<'_>>, transaction: Option<&mut OutboundTransaction<'_>>) -> HelperBridgeWorkerResponse {
     let admission = payload.admission(task);
     let priority = admission.priority;
     let outbound_generation = admission.outbound_generation();
@@ -504,12 +545,22 @@ fn send_worker_task_with_input(task: &str, payload: RequestPayload<'_>, input: O
         return incoming_deferred_response(task, "incoming-deferred-before-scheduler");
     }
 
+    if let Some(transaction) = transaction.as_ref() {
+        if !matches!(&payload, RequestPayload::Meeting(turn) if transaction.matches_stage(*turn, task)) {
+            return standalone_blocked_response(task, "transaction-scope-invalid", priority,
+                "error", "helper_scheduler:transaction_scope_invalid", "Outbound transaction stage or identity is invalid.");
+        }
+    }
     if let Some(generation) = outbound_generation {
         mark_meeting_outbound_pipeline(generation);
     }
 
     let first_started = Instant::now();
-    let mut response = send_worker_task_inner(task, payload, input, voice, admission, wait_generation);
+    let mut transaction = transaction;
+    if let Some(transaction) = transaction.as_deref_mut() {
+        transaction.next_stage += 1;
+    }
+    let mut response = send_worker_task_inner(task, payload, input, voice, admission, wait_generation, transaction);
     let initial_attempt_ms = observed_elapsed_ms(first_started)
         .saturating_sub(input.and_then(MeetingInput::pcm).map_or(0, |pcm| pcm.prepare_ms.get()));
 
