@@ -1,10 +1,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use crate::engine::audio::finalized_utterance::{
-    clear_finalized_incoming_utterance_producer_for_session,
-    reset_finalized_incoming_speech_boundary,
-};
+use crate::engine::audio::finalized_utterance::reset_finalized_incoming_speech_boundary;
 use crate::engine::audio::meeting_sound_capture::stop_meeting_sound_capture_runtime_for_session;
 
 use super::incoming_deferred::clear_deferred_incoming_queue_for_session;
@@ -22,9 +19,10 @@ pub(super) struct SelfOutputSuppressionGuard {
 
 impl Drop for SelfOutputSuppressionGuard {
     fn drop(&mut self) {
-        self.active.store(false, Ordering::Release);
-        // The old guard must not reset the current producer of another session.
+        // Keep the callback gate closed while resetting the old boundary.
+        // The old guard must not reset the producer of another session.
         let _ = reset_finalized_incoming_speech_boundary(&self.session_id);
+        self.active.store(false, Ordering::Release);
     }
 }
 
@@ -61,8 +59,10 @@ pub(super) fn suppression_handle_for_session(session_id: &str) -> Option<Arc<Ato
 
 pub(super) fn begin_self_output_suppression(session_id: &str) -> Option<SelfOutputSuppressionGuard> {
     let active = suppression_handle_for_session(session_id)?;
-    let _ = reset_finalized_incoming_speech_boundary(session_id);
+    // Close admission before resetting the boundary, rather than leaving
+    // an open callback window between the reset and the suppression gate.
     active.store(true, Ordering::Release);
+    let _ = reset_finalized_incoming_speech_boundary(session_id);
     update_incoming_status(
         session_id,
         "suppressed",
@@ -86,12 +86,14 @@ pub(super) fn disable_optional_incoming_for_outbound(session_id: &str) -> String
     );
     // A delayed suppression failure from the prior Meeting must never
     // discard the current Meeting's producer, queue or sound-capture stream.
-    let producer_cleared = clear_finalized_incoming_utterance_producer_for_session(session_id);
-    let deferred_cleanup = clear_deferred_incoming_queue_for_session(session_id);
+    // The canonical capture Stop verifies thread exit BEFORE clearing its
+    // scoped Silero producer. Do not clear the same producer independently
+    // while the callback owner may still be running.
     let capture_stop = stop_meeting_sound_capture_runtime_for_session(session_id);
+    let deferred_cleanup = clear_deferred_incoming_queue_for_session(session_id);
     let mut result = capture_stop.message;
-    if !producer_cleared {
-        result.push_str(" Incoming producer cleanup could not be verified.");
+    if !capture_stop.ok {
+        result.push_str(" Incoming capture or producer cleanup is unverified; canonical Stop retains ownership.");
     }
     if let Err(error) = deferred_cleanup {
         result.push_str(&format!(" Deferred incoming cleanup: {error}"));

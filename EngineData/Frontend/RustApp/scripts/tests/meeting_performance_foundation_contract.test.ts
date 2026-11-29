@@ -199,6 +199,18 @@ test("prepared playback shares one absolute admission age until delivery begins"
   assert.match(playback, /fn prepared_queue_budget_is_absolute_and_does_not_renew_after_enqueue/);
 });
 
+test("incoming suppression closes admission before boundary reset and uses canonical capture teardown", () => {
+  const suppression = source("src-tauri/src/commands/meeting_session/suppression.rs");
+  const begin = suppression.slice(suppression.indexOf("pub(super) fn begin_self_output_suppression("), suppression.indexOf("pub(super) fn disable_optional_incoming_for_outbound("));
+  assert.match(begin, /active\.store\(true, Ordering::Release\);\s*let _ = reset_finalized_incoming_speech_boundary\(session_id\)/);
+  const drop = suppression.slice(suppression.indexOf("impl Drop for SelfOutputSuppressionGuard"), suppression.indexOf("static MEETING_SELF_OUTPUT_SUPPRESSION"));
+  assert.match(drop, /reset_finalized_incoming_speech_boundary\(&self\.session_id\);\s*self\.active\.store\(false, Ordering::Release\)/);
+  const disable = suppression.slice(suppression.indexOf("pub(super) fn disable_optional_incoming_for_outbound("), suppression.indexOf("pub(super) fn clear_self_output_suppression_for_session("));
+  assert.match(disable, /"disabled"[\s\S]*?stop_meeting_sound_capture_runtime_for_session\(session_id\)[\s\S]*?clear_deferred_incoming_queue_for_session\(session_id\)/);
+  assert.doesNotMatch(disable, /clear_finalized_incoming_utterance_producer/);
+  assert.match(disable, /if !capture_stop\.ok/);
+});
+
 test("native output cancellation wakes the existing completion channel", () => {
   assert.match(output, /control\.cancel_requested\.store\(true, Ordering::Release\);\s*\/\/[^\n]*\n\s*let _ = control\.completion_tx\.try_send\(Duration::ZERO\)/);
   assert.match(output, /wait_for_output_tail\(&completion_rx, tail,/);
