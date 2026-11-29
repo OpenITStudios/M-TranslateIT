@@ -122,7 +122,7 @@ Domain algorithms remain in their domain modules; ApplicationRuntime coordinates
 |---|---|
 | Native runtime lifecycle, task admission and readiness | `commands/helper_bridge.rs`, `helper_bridge_runtime.rs`, `helper_bridge_runtime/scheduler.rs`, `helper_bridge/functional_readiness.rs` |
 | Native request transport and scoped dispatch | `commands/helper_bridge/transport.rs`, `helper_bridge/transport/native.rs`, `helper_bridge/request_policy.rs` |
-| Canonical native ASR, MT and selected voice synthesis | `tools/translation_quality/native_cuda/` + `commands/helper_bridge/transport/native.rs` |
+| Canonical native ASR, MT and selected voice synthesis | `EngineData/Backend/NativeCuda/` + `commands/helper_bridge/transport/native.rs` |
 | Model inventory/staging | `model_manifest.json` + `prepare_model_assets*.py` |
 | My Voice recording/review | Rust `commands/voice_lab_recording.rs` |
 | My Voice candidate build/evaluation | `commands/voice_lab_build.rs` + `voice_lab_build/native_build.rs`, `native_evaluation.rs`, `native_speaker.rs`, `native_review.rs` |

@@ -18,9 +18,10 @@ that installed TranslateIT or every Windows tool has become portable.
 | Directory | Semantic owner | Retention rule |
 |---|---|---|
 | `EngineData/Frontend/RustApp/` | Tracked Svelte/Tauri/Rust source | Retain source; derived `node_modules`, `dist` and `src-tauri/target` are renewable |
-| `EngineData/Backend/LocalWorker/WorkerRuntime/` | Tracked canonical Python worker and one `uv.lock` | Retain source; developer `.venv` is renewable, never release staging |
+| `EngineData/Backend/NativeCuda/` | Tracked production Rust/C++ native inference source and build definition | Retain source and reviewed upstream patch; derived build outputs are renewable, installed DLL assets remain separate |
+| `EngineData/Backend/LocalWorker/WorkerRuntime/` | Tracked model inventory and developer acquisition; retained historical `uv.lock` | Retain source; developer `.venv` is renewable, never release staging |
 | `EngineData/Backend/LocalWorker/PythonRuntime/` | Controlled private packaged Python runtime | Never remove until verified replacement and recovery |
-| `EngineData/Backend/RuntimeAssets/` | Checked ASR, translation, GPT-SoVITS, voice references and provider inputs | Runtime assets **are not generic cache**; pin/hash verification before replacement |
+| `EngineData/Backend/RuntimeAssets/` | Checked ASR, translation, ZONOS3, voice references and provider inputs | Runtime assets **are not generic cache**; pin/hash verification before replacement |
 | `tooling/windows/` | One Windows developer command router, requirements and environment module | Tracked source; not a second build system or model downloader |
 | `.workspace/` | Generated development caches, downloads, staging, temp and reports | Ignored by Git; renewable with explicit safe cleanup and stage recovery |
 | `UserData/CacheData/` | Temporary application runtime data | Runtime-only cleanup after session ownership is released |

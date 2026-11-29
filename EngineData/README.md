@@ -11,6 +11,9 @@ Frontend/RustApp
 → Rust src-tauri runtime/commands/engine
 → source/build validation scripts that directly protect the product
 
+Backend/NativeCuda
+→ production Rust/C++ native inference crate, narrow C ABI and reviewed CUDA build inputs
+
 Backend/LocalWorker
 → pinned model inventory and developer-only acquisition
 → retained historical dependency lock; no production Python worker

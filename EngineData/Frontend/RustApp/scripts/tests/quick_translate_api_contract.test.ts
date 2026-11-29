@@ -19,7 +19,7 @@ test("standalone Text has no application route, setup shortcut or native entrypo
 test("text diagnostics stay on the canonical native translation path", () => {
   const transport = source("src-tauri/src/commands/helper_bridge/transport.rs");
   const native = source("src-tauri/src/commands/helper_bridge/transport/native.rs");
-  const abi = readFileSync(new URL("../../../../../tools/translation_quality/native_cuda/src/lib.rs", import.meta.url), "utf8");
+  const abi = readFileSync(new URL("../../../../Backend/NativeCuda/src/lib.rs", import.meta.url), "utf8");
   const runner = readFileSync(new URL("../../../../../tools/audio_validation/worker_runner.py", import.meta.url), "utf8");
   assert.match(transport, /return native::dispatch\(task,/);
   assert.match(native, /payload\.get\("text"\)\.and_then\(Value::as_str\)/);

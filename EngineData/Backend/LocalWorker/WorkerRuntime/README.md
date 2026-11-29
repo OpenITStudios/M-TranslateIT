@@ -15,4 +15,4 @@ The pending independent speaker verifier is not Hugging Face-acquirable by this 
 
 Legacy staging, payload build, optimization and Python license staging are held. The native package must use an exact reviewed artifact closure, including runtime DLLs, models, built-in voice attribution, ONNX Runtime/verifier and audio-provider assets. Historical user data and offline developer/export tooling remain separate. No release or native proof is implied by this source layout.
 
-See [native inference source](../../../../tools/translation_quality/native_cuda/README.md) and [active development status](../../../../planning/development.md).
+See [native inference source](../../NativeCuda/README.md) and [active development status](../../../../planning/development.md).

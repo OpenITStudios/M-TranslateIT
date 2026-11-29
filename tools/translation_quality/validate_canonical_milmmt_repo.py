@@ -75,7 +75,7 @@ def validate_worker(root: Path) -> None:
         require(not (root / (prefix + name)).exists(), f"worker:legacy_source:{name}")
     transport = read(root, "EngineData/Frontend/RustApp/src-tauri/src/commands/helper_bridge/transport.rs")
     native = read(root, "EngineData/Frontend/RustApp/src-tauri/src/commands/helper_bridge/transport/native.rs")
-    implementation = read(root, "tools/translation_quality/native_cuda/inference.cpp")
+    implementation = read(root, "EngineData/Backend/NativeCuda/inference.cpp")
     require("return native::dispatch(" in transport and "TemporaryAsrWav" not in transport, "native:sole_dispatch")
     require("condition_asr_pcm(&mut samples" in native and "owner.owner.begin(input.expect(" in native, "native:owned_dispatch")
     require("TI_INCOMPLETE" in implementation and "TI_OUTPUT_LIMIT" in implementation

@@ -69,6 +69,7 @@
     ],
     "local-ai-runtime-development": [
       "EngineData/Backend/LocalWorker/WorkerRuntime/**",
+      "EngineData/Backend/NativeCuda/**",
       "tools/translation_quality/**"
     ],
     "windows-audio-runtime-development": [

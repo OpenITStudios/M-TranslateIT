@@ -26,6 +26,10 @@ def route(paths: list[str]) -> dict[str, bool]:
             flags["rust"] = True
         elif path.startswith(FRONT):
             flags["frontend"] = True
+        elif path.startswith("EngineData/Backend/NativeCuda/"):
+            flags["repository"] = True
+            flags["rust"] = True
+            flags["review"] = True
         elif path.startswith(WORKER):
             flags["worker"] = True
         elif path.startswith("EngineData/Backend/RuntimeAssets/"):

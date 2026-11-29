@@ -5,7 +5,7 @@ This directory retains the model inventory and developer acquisition tools, not 
 ## Ownership
 
 - [WorkerRuntime](WorkerRuntime/README.md): current model inventory, pinned asset acquisition and retained historical developer lock.
-- [Native inference](../../../tools/translation_quality/native_cuda/README.md): runtime ABI, lifecycle, synthesis and proof limits.
+- [Native inference](../NativeCuda/README.md): runtime ABI, lifecycle, synthesis and proof limits.
 - [RuntimeAssets](../RuntimeAssets/README.md): controlled local assets.
 - [Active development](../../../planning/development.md): native package holds and acceptance.
 

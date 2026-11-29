@@ -80,6 +80,10 @@ def _base_domains(path: str) -> tuple[set[str], bool]:
     ):
         if path.startswith(directory):
             return {domain}, False
+    if path.startswith("EngineData/Backend/NativeCuda/"):
+        # One production native crate serves ASR, MT and TTS; static routing
+        # cannot establish GPU, ABI or packaged closure acceptance.
+        return {"repository", "rust", "frontend", "release", "translation-quality", "asr-quality", "tts-quality", "quality-readiness"}, True
     if path.startswith("EngineData/Backend/RuntimeAssets/"):
         return {"release", "python"}, True
     if path.startswith(WORKER):

@@ -17,7 +17,7 @@ if(NOT git_result EQUAL 0 OR NOT upstream_sha STREQUAL "6d8a8886fa44a4a404c58ace
     message(FATAL_ERROR "Unexpected llama.cpp source revision")
 endif()
 execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${LLAMA_SOURCE_DIR}"
-    apply --reverse --check "${CMAKE_CURRENT_SOURCE_DIR}/../llama-strict-cuda.patch"
+    apply --reverse --check "${CMAKE_CURRENT_SOURCE_DIR}/llama-strict-cuda.patch"
     RESULT_VARIABLE patch_result)
 if(NOT patch_result EQUAL 0)
     message(FATAL_ERROR "Required strict CUDA patch is not present")

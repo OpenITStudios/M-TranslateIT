@@ -27,6 +27,13 @@ class LocalScopeTests(unittest.TestCase):
         self.assertFalse(result["worker"])
         self.assertFalse(result["rust"])
 
+    def test_native_cuda_source_requires_rust_and_review(self):
+        result = route(["EngineData/Backend/NativeCuda/src/lib.rs"])
+        self.assertTrue(result["repository"])
+        self.assertTrue(result["rust"])
+        self.assertTrue(result["review"])
+        self.assertFalse(result["worker"])
+
     def test_worker_python_does_not_require_rust(self):
         result = route(["EngineData/Backend/LocalWorker/WorkerRuntime/realtime_local_worker.py"])
         self.assertTrue(result["worker"])

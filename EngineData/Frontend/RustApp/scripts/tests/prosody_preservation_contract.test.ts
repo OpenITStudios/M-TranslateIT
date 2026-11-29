@@ -8,7 +8,7 @@ const timing = readFileSync(new URL("../../src-tauri/src/commands/meeting_sessio
 const outbound = readFileSync(new URL("../../src-tauri/src/commands/meeting_session/outbound_pipeline.rs", import.meta.url), "utf8");
 const native = readFileSync(new URL("../../src-tauri/src/commands/helper_bridge/transport/native.rs", import.meta.url), "utf8");
 const runtime = readFileSync(new URL("../../src-tauri/src/commands/helper_bridge_runtime.rs", import.meta.url), "utf8");
-const owner = readFileSync(new URL("../../../../../tools/translation_quality/native_cuda/src/owner.rs", import.meta.url), "utf8");
+const owner = readFileSync(new URL("../../../../Backend/NativeCuda/src/owner.rs", import.meta.url), "utf8");
 
 // The old Python speed-factor feature is retired. This suite protects current
 // source timing and selected-voice admission, not acoustic prosody parity.

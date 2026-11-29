@@ -1,5 +1,7 @@
 # Native CUDA inference — source integration
 
+Canonical production source: `EngineData/Backend/NativeCuda/`. This location owns the Rust crate, narrow C ABI, CMake build definition and reviewed upstream patch. `RuntimeAssets/NativeCuda/` is the independent installed DLL asset boundary, not a source directory. Quality corpora and grading stay under `tools/`.
+
 This Rust ↔ llama.cpp/mtmd ABI owns the native ASR, MT and selected
 ZONOS3 voice synthesis route in the Windows application source. One
 existing scheduler and lifecycle own the resident runtime. Explicit

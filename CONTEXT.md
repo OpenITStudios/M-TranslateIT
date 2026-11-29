@@ -80,6 +80,7 @@ Current source roots:
 
 ```text
 EngineData/Frontend/RustApp/
+EngineData/Backend/NativeCuda/
 EngineData/Backend/LocalWorker/WorkerRuntime/
 EngineData/Backend/RuntimeAssets/
 UserData/

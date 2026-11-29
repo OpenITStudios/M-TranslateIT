@@ -2,7 +2,7 @@
 
 Native cutover: the existing corpus and grading logic remain unchanged. Older MiLMMT results are historical baselines, not native inference evidence. Direct Python worker translation commands are retired; fresh results must be collected through the native inference route during the separately authorized Windows acceptance phase.
 
-This directory owns source-level translation quality evaluation infrastructure for the canonical Indonesian ↔ English pipeline.
+This directory owns source-level translation quality evaluation infrastructure for the canonical Indonesian ↔ English pipeline. The [native inference implementation](../../EngineData/Backend/NativeCuda/README.md) is owned by the production backend, not this evaluator.
 
 It deliberately separates **quality measurement** from **quality claims**:
 

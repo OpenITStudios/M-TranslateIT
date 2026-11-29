@@ -141,6 +141,26 @@
       "expected": "allow"
     },
     {
+      "id": "ai-native-cuda-source",
+      "request": {
+        "mode": "standard-development",
+        "action": "write",
+        "scope": "local-ai-runtime-development",
+        "path": "EngineData/Backend/NativeCuda/src/lib.rs"
+      },
+      "expected": "allow"
+    },
+    {
+      "id": "ai-native-cuda-scope-not-runtime-assets",
+      "request": {
+        "mode": "standard-development",
+        "action": "write",
+        "scope": "local-ai-runtime-development",
+        "path": "EngineData/Backend/RuntimeAssets/NativeCuda/bin/translateit_native_cuda.dll"
+      },
+      "expected": "ask"
+    },
+    {
       "id": "ai-translation-quality-evaluator",
       "request": {
         "mode": "bounded-maintenance",

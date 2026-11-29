@@ -73,6 +73,13 @@ class ImpactPlanningTests(unittest.TestCase):
         self.assertEqual(plan["dependencyCoverage"], "CONSERVATIVE")
         self.assertIn("frontend", plan["domains"])
 
+    def test_native_cuda_source_requires_shared_model_and_integration_review(self):
+        plan = plan_impacted(["EngineData/Backend/NativeCuda/inference.cpp"])
+        self.assertTrue(plan["reviewRequired"])
+        self.assertTrue({"repository", "frontend", "rust", "release", "translation-quality", "asr-quality", "tts-quality", "quality-readiness"}.issubset(plan["domains"]))
+        self.assertTrue(any(path.endswith("worker_request_metadata_contract.test.ts") for path in plan["knownRegressionTests"]))
+        self.assertFalse(plan["ciTriggered"])
+
     def test_unknown_source_escalates_to_full_review(self):
         plan = plan_impacted(["NewProductionDomain/kernel.rs"])
         self.assertTrue(plan["reviewRequired"])

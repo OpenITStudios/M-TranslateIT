@@ -20,7 +20,8 @@ A rename is a migration: identify its semantic owner and external/internal consu
 | Path | Single responsibility |
 |---|---|
 | `EngineData/Frontend/RustApp/` | Svelte/Tauri product UI and Rust application/runtime |
-| `EngineData/Backend/LocalWorker/WorkerRuntime/` | canonical Python local AI worker |
+| `EngineData/Backend/NativeCuda/` | canonical production Rust/C++ CUDA inference source and controlled build inputs |
+| `EngineData/Backend/LocalWorker/WorkerRuntime/` | model inventory, developer-only asset acquisition and retained historical dependency lock; not a production Python worker |
 | `EngineData/Backend/RuntimeAssets/` | controlled runtime asset descriptions and tracked references |
 | `UserData/` | ignored user/runtime data; repository holds documentation structure only |
 | `docs/foundation/` | product requirements and acceptance law |

@@ -90,7 +90,7 @@ test("invalid text and language direction are rejected before model preparation"
   assert.match(dispatch.slice(direction, open), /if from == to/);
   assert.match(native, /translation_direction\.expect\("checked translation direction"\)/);
   assert.match(native, /translation_direction\.expect\("checked translation preload direction"\)/);
-  const abi = readFileSync(new URL("../../../../../tools/translation_quality/native_cuda/src/lib.rs", import.meta.url), "utf8");
+  const abi = readFileSync(new URL("../../../../Backend/NativeCuda/src/lib.rs", import.meta.url), "utf8");
   assert.match(abi, /pub fn translation_source_admitted\(source: &str\)/);
   assert.match(abi, /if from == to \|\| !translation_source_admitted\(source\)/);
 });
@@ -104,7 +104,7 @@ test("routine helper observations do not write trace logs; poisoned locks still 
 });
 
 test("native ASR and MT avoid full-vocabulary sampler materialization without changing greedy order", () => {
-  const cpp = readFileSync(new URL("../../../../../tools/translation_quality/native_cuda/inference.cpp", import.meta.url), "utf8");
+  const cpp = readFileSync(new URL("../../../../Backend/NativeCuda/inference.cpp", import.meta.url), "utf8");
   const decoder = cpp.slice(cpp.indexOf("int32_t open_decoder("), cpp.indexOf("ggml_backend_dev_t initialize_cuda("));
   assert.match(decoder, /if \(!audio_generation\) \{\s*params\.samplers = nullptr;\s*params\.n_samplers = 0;/);
   const greedy = cpp.slice(cpp.indexOf("constexpr llama_token greedy_token("), cpp.indexOf("int32_t generate("));
@@ -124,7 +124,7 @@ test("native ASR and MT avoid full-vocabulary sampler materialization without ch
 });
 
 test("Zonos3 reuses bounded sampling scratch and MT reserves the intact prompt", () => {
-  const patch = readFileSync(new URL("../../../../../tools/translation_quality/llama-strict-cuda.patch", import.meta.url), "utf8");
+  const patch = readFileSync(new URL("../../../../Backend/NativeCuda/llama-strict-cuda.patch", import.meta.url), "utf8");
   for (const [field, initialization] of [
     ["sample_logits", "l.assign(in, in + n_vocab);"],
     ["sample_seen", "seen.assign(audio_eoa, false);"],
@@ -137,7 +137,7 @@ test("Zonos3 reuses bounded sampling scratch and MT reserves the intact prompt",
   }
   assert.match(patch, /std::nth_element\(tmp\.begin\(\), tmp\.begin\(\) \+ \(top_k - 1\)/);
   assert.match(patch, /std::uniform_real_distribution<double>\(0\.0, kept\)\(rng\)/);
-  const cpp = readFileSync(new URL("../../../../../tools/translation_quality/native_cuda/inference.cpp", import.meta.url), "utf8");
+  const cpp = readFileSync(new URL("../../../../Backend/NativeCuda/inference.cpp", import.meta.url), "utf8");
   const mt = cpp.slice(cpp.indexOf("int32_t translate(ti_mt"), cpp.indexOf("static int32_t translate_mt("));
   assert.ok(mt.indexOf("prompt.reserve(") >= 0 && mt.indexOf("prompt.reserve(") < mt.indexOf("prompt += k_mt_bos"));
   assert.equal((mt.match(/llama_tokenize\(/g) ?? []).length, 1);
@@ -145,7 +145,7 @@ test("Zonos3 reuses bounded sampling scratch and MT reserves the intact prompt",
 });
 
 test("ASR releases completed input storage and reuses decoder text batches", () => {
-  const cpp = readFileSync(new URL("../../../../../tools/translation_quality/native_cuda/inference.cpp", import.meta.url), "utf8");
+  const cpp = readFileSync(new URL("../../../../Backend/NativeCuda/inference.cpp", import.meta.url), "utf8");
   const prefill = cpp.slice(cpp.indexOf("int32_t decode_text_prefill("), cpp.indexOf("constexpr llama_token greedy_token("));
   assert.match(prefill, /llama_batch_ext_clear\(d\.batch\.get\(\)\)/);
   assert.match(prefill, /llama_batch_ext_add_token\(d\.batch\.get\(\), 0, tokens\[i\]\)/);
@@ -158,7 +158,7 @@ test("ASR releases completed input storage and reuses decoder text batches", () 
   assert.ok(asr.indexOf("chunks.reset();") > asr.indexOf("if (next_pos <= 0") && asr.indexOf("chunks.reset();") < asr.indexOf("return generate(asr,"));
   const mt = cpp.slice(cpp.indexOf("int32_t translate(ti_mt"), cpp.indexOf("static int32_t translate_mt("));
   assert.match(mt, /decode_text_prefill\(mt, tokens\.data\(\), static_cast<size_t>\(n\), next_pos, true, control\)/);
-  const patch = readFileSync(new URL("../../../../../tools/translation_quality/llama-strict-cuda.patch", import.meta.url), "utf8");
+  const patch = readFileSync(new URL("../../../../Backend/NativeCuda/llama-strict-cuda.patch", import.meta.url), "utf8");
   assert.match(patch, /mtmd_audio_fill_entries\(mels, false, out\.entries\);[\s\S]*?\+    std::vector<float>\(\)\.swap\(out\.samples\);/);
 });
 
