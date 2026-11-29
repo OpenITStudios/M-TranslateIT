@@ -33,7 +33,7 @@ test("Rust owns all native ASR, MT and voice capability status", () => {
 
 test("worker preflight stage remains the capability response discriminator", () => {
   assert.match(frontend, /payload\["stage"\] === "local_realtime_worker_preflight"/);
-  assert.match(rust, /stage == "local_realtime_worker_preflight"/);
+  assert.match(rust, /"stage": "local_realtime_worker_preflight"/);
 });
 
 test("frontend diagnostic loaded-state fields exist in Rust projected status", () => {
@@ -120,7 +120,7 @@ test("explicit diagnostics refresh is not served from the event-reuse cache", ()
 });
 
 test("candidate readiness updates runtime directly and emits JSON only for explicit status", () => {
-  const project = rust.slice(rust.indexOf("pub(super) fn project_candidate_status("), rust.indexOf("pub fn apply_worker_response("));
+  const project = rust.slice(rust.indexOf("pub(super) fn project_candidate_status("), rust.indexOf("pub(super) fn apply_inference_result("));
   assert.equal((project.match(/ProjectPaths::discover\(\)/g) ?? []).length, 1);
   assert.match(project, /if admitted \{\s*let paths = .*ProjectPaths::discover\(\)/);
   assert.match(project, /NativeInferenceOwner::assets_present_at\(&paths\)/);
@@ -166,4 +166,16 @@ test("functional preparation refreshes capability inside the bind permit without
     assert.match(probe, new RegExp("same_probe_inference\\(&" + stage + ", generation_token, native_device\\)"));
   }
   assert.match(probe, /current\.generation_token != generation_token/);
+});
+
+
+test("native inference completion updates runtime from typed outcome, not its JSON projection", () => {
+  const native = readFileSync(new URL("../../src-tauri/src/commands/helper_bridge/transport/native.rs", import.meta.url), "utf8");
+  const completion = native.slice(native.indexOf("let (mut body, outcome, note) = match result"), native.indexOf("#[cfg(test)]"));
+  assert.match(completion, /apply_inference_result\(&mut host, task, outcome, note\)/);
+  assert.match(completion, /response_with_runtime\(ok, task, request_id, priority, note\.to_owned\(\), body,/);
+  assert.doesNotMatch(completion, /apply_worker_response|worker_message\(task, &body\)/);
+  const apply = rust.slice(rust.indexOf("pub(super) fn apply_inference_result("), rust.indexOf("const HELPER_CLEANUP_BUDGET"));
+  assert.match(apply, /result: Result<\(\), &str>/);
+  assert.doesNotMatch(apply, /Value|worker_bool|worker_text|\.get\(/);
 });

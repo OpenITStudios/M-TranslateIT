@@ -29,13 +29,15 @@ fn language_code(value: Language) -> &'static str {
     }
 }
 
+const TEXT_RESULT_NOTE: &str = "Native CUDA inference returned a complete result.";
+
 // The owner already returned an owned String from reusable native scratch.
 // Move it into the existing receipt without serializing or cloning the text.
 fn native_text_receipt(task: &str, pci: &str, from: Language, to: Option<Language>, text: String,
                        translation_elapsed_ms: Option<u64>) -> Value {
     let mut body = json!({
         "ok": true, "stage": task, "blocker": "", "device": "cuda",
-        "cuda_pci_id": pci, "note": "Native CUDA inference returned a complete result.",
+        "cuda_pci_id": pci, "note": TEXT_RESULT_NOTE,
     });
     if let Some(to) = to {
         body["model_id"] = json!(NATIVE_MT_MODEL);
@@ -629,27 +631,29 @@ pub(super) fn dispatch(
         (Some(_), Ok(_)) => Err(Error::InvalidReceipt),
         (_, result) => result,
     };
-    let body = match result {
+    let (mut body, outcome, note) = match result {
         Ok(InferenceOutput::Text(text)) if is_bind && bound_id.is_some() => {
-            json!({"ok": true, "stage": task, "blocker": "", "device": "cuda",
+            let note = "Selected native voice reference bound; synthesis proof remains separate.";
+            (json!({"ok": true, "stage": task, "blocker": "", "device": "cuda",
                 "cuda_pci_id": host.native_inference.as_ref().expect("checked owner").owner.device_id(),
                 "actor_token": text, "model_id": "zonos3-mini-q8_0",
-                "note": "Selected native voice reference bound; synthesis proof remains separate."})
+                "note": note}), Ok(()), note)
         }
         Ok(InferenceOutput::Voice(samples)) if is_voice => {
             let Some(NativeVoiceIo::Synthesize { samples: slot, .. }) = voice.as_mut() else { unreachable!("checked output slot") };
             let sample_count = samples.len();
             **slot = Some(samples);
-            json!({"ok": true, "stage": task, "blocker": "", "device": "cuda",
+            let note = "Native synthesis returned owned complete PCM.";
+            (json!({"ok": true, "stage": task, "blocker": "", "device": "cuda",
                 "cuda_pci_id": host.native_inference.as_ref().expect("checked owner").owner.device_id(),
                 "actor_token": actor_token, "model_id": "zonos3-mini-q8_0",
                 "sample_rate_hz": 44_100, "sample_count": sample_count,
-                "note": "Native synthesis returned owned complete PCM."})
+                "note": note}), Ok(()), note)
         }
         Ok(InferenceOutput::Text(text)) if !is_voice && !is_bind => {
-            native_text_receipt(task,
+            (native_text_receipt(task,
                 host.native_inference.as_ref().expect("checked owner").owner.device_id(),
-                from, to, text, translation_elapsed_ms)
+                from, to, text, translation_elapsed_ms), Ok(()), TEXT_RESULT_NOTE)
         }
         unexpected => {
             let error = unexpected.err().unwrap_or(Error::InvalidReceipt);
@@ -662,18 +666,18 @@ pub(super) fn dispatch(
                 let _ = host.native_inference.as_mut().expect("checked owner").owner.try_close();
                 invalidate_required_outbound_ai_readiness();
             }
+            let note = "Native inference did not return an admitted complete result.";
             let mut body = json!({"ok": false, "stage": task, "blocker": blocker,
-                "note": "Native inference did not return an admitted complete result."});
+                "note": note});
             if let Some(elapsed_ms) = translation_elapsed_ms {
                 body["elapsed_ms"] = json!(elapsed_ms);
                 if error == Error::Native(MT_TOKEN_LIMIT) {
                     body["hit_token_ceiling"] = json!(true);
                 }
             }
-            body
+            (body, Err(blocker), note)
         }
     };
-    let mut body = body;
     // Same owner handoff-to-reply boundary as MT; not GPU-only time.
     // Earlier admission/scope failures have no native synthesis receipt.
     if is_voice {
@@ -684,11 +688,10 @@ pub(super) fn dispatch(
     body["request_id"] = json!(request_id);
     body["scheduler_priority"] = json!(priority.label());
     body["scheduler_wait_ms"] = json!(permit.scheduler_wait_ms());
-    let ok = apply_worker_response(&mut host, &body);
-    // The receipt application already stamps the update under this lock.
+    let ok = apply_inference_result(&mut host, task, outcome, note);
+    // The typed result application already stamps the update under this lock.
     clear_active_request(&mut host, request_id);
-    let message = worker_message(task, &body);
-    response_with_runtime(ok, task, request_id, priority, message, body, &host, NATIVE_INFERENCE_CLAIM.into())
+    response_with_runtime(ok, task, request_id, priority, note.to_owned(), body, &host, NATIVE_INFERENCE_CLAIM.into())
 }
 
 #[cfg(test)]

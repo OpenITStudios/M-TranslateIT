@@ -573,51 +573,26 @@ pub(super) fn project_candidate_status(runtime: &mut HelperBridgeRuntime, includ
     projected
 }
 
-pub fn apply_worker_response(runtime: &mut HelperBridgeRuntime, value: &Value) -> bool {
-    let ok = worker_bool(value, "ok");
-    let stage = value
-        .get("stage")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-
-    if stage == "local_realtime_worker_preflight" {
-        // Only project_candidate_status owns capability projection.
+/// Apply the host-owned terminal inference result, not its public JSON projection.
+/// Capability status and model preload retain their separate existing owners.
+pub(super) fn apply_inference_result(
+    runtime: &mut HelperBridgeRuntime, stage: &str, result: Result<(), &str>, note: &str,
+) -> bool {
+    if !matches!(stage, "transcribe" | "translate" | "voice_actor_preflight" | "voice_actor_synthesize") {
         return false;
-    } else {
-        let blocker = value.get("blocker").and_then(Value::as_str).unwrap_or_default();
-        let hard_voice_actor_failure = stage == "voice_actor_synthesize"
-            && !matches!(
-                blocker,
-                "voice_actor:empty_text" | "voice_actor:text_too_large"
-            );
-        let required_outbound_prepare_failed = !ok
-            && (stage == "asr_preload"
-                || stage == "voice_actor_preflight"
-                || hard_voice_actor_failure
-                || (stage == "translation_preload"
-                    && value.get("direction_pair").and_then(Value::as_str) == Some("id->en")));
-        if required_outbound_prepare_failed {
-            // A required Start-preparation stage has proved the current outbound
-            // provider unusable. Keep readiness fail-closed until a later status or
-            // successful preparation re-establishes it.
-            runtime.provider_ready = false;
-        }
-
-        runtime.last_error = (!ok && !blocker.is_empty()).then(|| blocker.to_owned());
-        runtime.message = worker_text(value, "note")
-            .or_else(|| worker_text(value, "stage"))
-            .unwrap_or_else(|| {
-                if ok {
-                    "Helper request completed.".to_string()
-                } else {
-                    "Native request failed; lifecycle readiness is separate."
-                        .to_string()
-                }
-            });
     }
-
+    let blocker = result.err();
+    if blocker.is_some_and(|blocker| stage == "voice_actor_preflight"
+        || (stage == "voice_actor_synthesize"
+            && !matches!(blocker, "voice_actor:empty_text" | "voice_actor:text_too_large")))
+    {
+        // A text result cannot restore lost outbound readiness.
+        runtime.provider_ready = false;
+    }
+    runtime.last_error = blocker.filter(|blocker| !blocker.is_empty()).map(str::to_owned);
+    runtime.message = note.to_owned();
     runtime.updated_unix_ms = unix_ms();
-    ok
+    result.is_ok()
 }
 
 const HELPER_CLEANUP_BUDGET: Duration = Duration::from_millis(250);
@@ -643,33 +618,34 @@ mod readiness_contract_tests {
     use super::*;
 
     #[test]
-    fn worker_response_preserves_blocker_and_provider_failure_semantics() {
+    fn typed_inference_result_preserves_blocker_and_provider_failure_semantics() {
         let mut runtime = HelperBridgeRuntime {
             provider_ready: true,
             ..HelperBridgeRuntime::default()
         };
-        assert!(!apply_worker_response(&mut runtime, &json!({
-            "ok": false, "stage": "voice_actor_synthesize", "blocker": "voice_actor:empty_text",
-        })));
+        assert!(!apply_inference_result(&mut runtime, "voice_actor_synthesize",
+            Err("voice_actor:empty_text"), "voice_actor_synthesize"));
         assert!(runtime.provider_ready);
         assert_eq!(runtime.last_error.as_deref(), Some("voice_actor:empty_text"));
         assert_eq!(runtime.message, "voice_actor_synthesize");
-        assert!(!apply_worker_response(&mut runtime, &json!({
-            "ok": false, "stage": "voice_actor_synthesize", "blocker": "native_inference:owner_or_backend_failed",
-            "note": "Native inference failed.",
-        })));
+        assert!(!apply_inference_result(&mut runtime, "voice_actor_synthesize",
+            Err("native_inference:owner_or_backend_failed"), "Native inference failed."));
         assert!(!runtime.provider_ready);
         assert_eq!(runtime.last_error.as_deref(), Some("native_inference:owner_or_backend_failed"));
         assert_eq!(runtime.message, "Native inference failed.");
-        assert!(apply_worker_response(&mut runtime, &json!({
-            "ok": true, "stage": "translate", "blocker": "",
-        })));
+        assert!(apply_inference_result(&mut runtime, "translate", Ok(()), "translate"));
         assert!(runtime.last_error.is_none());
         assert!(!runtime.provider_ready, "a text receipt does not restore lost capability");
-        assert!(!apply_worker_response(&mut runtime, &json!({
-            "ok": false, "stage": "translate", "blocker": null,
-        })));
+        assert!(!apply_inference_result(&mut runtime, "translate", Err(""), "translate"));
         assert!(runtime.last_error.is_none());
+        runtime.provider_ready = true;
+        assert!(!apply_inference_result(&mut runtime, "local_realtime_worker_preflight",
+            Err("invalid"), "invalid"));
+        assert!(runtime.provider_ready);
+        assert_eq!(runtime.message, "translate");
+        assert!(!apply_inference_result(&mut runtime, "voice_actor_preflight",
+            Err("native_voice:owner_busy"), "Voice failed."));
+        assert!(!runtime.provider_ready);
     }
 
     #[test]

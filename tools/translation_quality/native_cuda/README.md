@@ -9,6 +9,12 @@ My Voice uses an authorized reference, independent evaluation and explicit appro
 Native packaging and target quality/runtime acceptance remain held. Historical
 migration notes below are not active fallback paths.
 
+**Rust–CUDA integration — typed completion (Unreleased):** terminal native ASR,
+MT and voice dispatch apply the typed result and static note directly to the
+existing host runtime. The public receipt remains the same JSON projection;
+status/preload, scheduler and scope checks are unchanged. Source fixtures are
+authored, not executed.
+
 **Rust–CUDA integration — fault ownership (Unreleased):** the existing request
 slot records fatal native/receipt errors before publishing the result. A revoked
 scope or discarded receipt cannot restore owner availability; explicit existing
