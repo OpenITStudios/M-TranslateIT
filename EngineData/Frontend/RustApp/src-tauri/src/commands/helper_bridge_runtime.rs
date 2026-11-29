@@ -219,16 +219,15 @@ impl NativeInferenceOwner {
     /// request ID and helper generation, and the same Meeting scope again.
     pub(super) fn finish_selected_voice(
         &mut self, generation: Option<u64>, session_id: Option<&str>, voice_id: &str,
-        request_id: &str, output: translateit_native_cuda::InferenceOutput,
+        request_id: &str, binding: translateit_native_cuda::VoiceBinding,
     ) -> Result<String, translateit_native_cuda::Error> {
-        use translateit_native_cuda::{Error, InferenceOutput};
+        use translateit_native_cuda::Error;
         self.native_voice = None;
         if !self.voice_scope_matches(generation, session_id, true)
             || !crate::commands::voice_lab::selected_native_identity(&crate::engine::paths::ProjectPaths::discover())
                 .is_ok_and(|selected| selected == voice_id) {
             return Err(Error::InvalidInput);
         }
-        let InferenceOutput::VoiceBound(binding) = output else { return Err(Error::InvalidReceipt); };
         let actor_token = format!("zonos3:{voice_id}:{request_id}");
         self.native_voice = Some(NativeVoiceSession { generation, voice_id: voice_id.to_owned(), actor_token: actor_token.clone(), binding });
         Ok(actor_token)

@@ -9,6 +9,13 @@ My Voice uses an authorized reference, independent evaluation and explicit appro
 Native packaging and target quality/runtime acceptance remain held. Historical
 migration notes below are not active fallback paths.
 
+**Rust–CUDA integration — dispatch ownership (Unreleased):** preparation and
+fatal request failures share one unavailability publication; only fatal request
+paths attempt nonblocking owner retirement and retain the slot for lifecycle
+cleanup. Selected voice completion passes the typed binding to its existing
+owner, never a text result. Public receipts and all admission fences remain.
+Source contracts authored, not executed.
+
 **Rust–CUDA integration — typed completion (Unreleased):** terminal native ASR,
 MT and voice dispatch apply the typed result and static note directly to the
 existing host runtime. The public receipt remains the same JSON projection;

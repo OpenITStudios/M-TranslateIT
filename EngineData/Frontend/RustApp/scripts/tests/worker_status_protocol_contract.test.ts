@@ -158,7 +158,11 @@ test("functional preparation refreshes capability inside the bind permit without
     && compare < retain && retain < reject);
   assert.match(bind.slice(reference, scopeBeforeRelease), /Err\(blocker\) => return fail\(blocker,/);
   assert.match(bind.slice(close, scopeAfterRelease), /return fail\("native_voice:owner_busy"/);
-  assert.match(bind.slice(reject), /host\.provider_ready = false;[\s\S]*invalidate_required_outbound_ai_readiness\(\);[\s\S]*return fail\("native_inference:cuda_device_changed"/);
+  assert.match(bind.slice(reject), /mark_native_unavailable\(&mut host, "native_inference:cuda_device_changed"\);[\s\S]*return fail\("native_inference:cuda_device_changed"/);
+  const fault = native.slice(native.indexOf("fn mark_native_unavailable("), native.indexOf("pub(super) fn control("));
+  assert.match(fault, /host\.provider_ready = false;[\s\S]*host\.cuda_ready = false;[\s\S]*host\.last_error = Some\(blocker\.to_owned\(\)\);[\s\S]*invalidate_required_outbound_ai_readiness\(\)/);
+  assert.match(fault, /fn retire_faulted_owner[\s\S]*mark_native_unavailable\(host, blocker\);[\s\S]*owner\.try_close\(\)/);
+  assert.doesNotMatch(fault, /native_inference = None|release_closed_native_meeting_owner/);
   assert.doesNotMatch(probe, /send_worker_task\(\s*"status"/);
   assert.match(probe, /response\.state == "ready" && response\.generation_token != 0/);
   assert.match(probe, /let generation_token = preparation\.generation_token/);
@@ -171,11 +175,24 @@ test("functional preparation refreshes capability inside the bind permit without
 
 test("native inference completion updates runtime from typed outcome, not its JSON projection", () => {
   const native = readFileSync(new URL("../../src-tauri/src/commands/helper_bridge/transport/native.rs", import.meta.url), "utf8");
-  const completion = native.slice(native.indexOf("let (mut body, outcome, note) = match result"), native.indexOf("#[cfg(test)]"));
+  const completion = native.slice(native.indexOf("let (mut body, outcome, note) = match completion"), native.indexOf("#[cfg(test)]"));
   assert.match(completion, /apply_inference_result\(&mut host, task, outcome, note\)/);
   assert.match(completion, /response_with_runtime\(ok, task, request_id, priority, note\.to_owned\(\), body,/);
   assert.doesNotMatch(completion, /apply_worker_response|worker_message\(task, &body\)/);
   const apply = rust.slice(rust.indexOf("pub(super) fn apply_inference_result("), rust.indexOf("const HELPER_CLEANUP_BUDGET"));
   assert.match(apply, /result: Result<\(\), &str>/);
   assert.doesNotMatch(apply, /Value|worker_bool|worker_text|\.get\(/);
+});
+
+
+test("native dispatch keeps binding output typed and retires fatal owners through one path", () => {
+  const native = readFileSync(new URL("../../src-tauri/src/commands/helper_bridge/transport/native.rs", import.meta.url), "utf8");
+  const completion = native.slice(native.indexOf("let completion = match result"), native.indexOf("#[cfg(test)]"));
+  assert.match(completion, /Ok\(InferenceOutput::VoiceBound\(binding\)\) if is_bind/);
+  assert.match(completion, /finish_selected_voice\([\s\S]*?request_id, binding\)/);
+  assert.match(completion, /Ok\(_\) => Err\(Error::InvalidReceipt\)/);
+  assert.doesNotMatch(completion, /map\(InferenceOutput::Text\)/);
+  assert.match(rust, /request_id: &str, binding: translateit_native_cuda::VoiceBinding/);
+  assert.equal((native.match(/retire_faulted_owner\(&mut host, blocker\)/g) ?? []).length, 2);
+  assert.match(rust, /fn native_lifecycle_ready[\s\S]*?pending_meeting_cleanup_session_id\.is_none\(\)[\s\S]*?last_error\.as_deref\(\) != Some\("helper_bridge:cleanup_incomplete"\)/);
 });

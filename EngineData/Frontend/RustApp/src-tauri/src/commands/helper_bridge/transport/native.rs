@@ -190,6 +190,21 @@ fn error_blocker(error: Error, task: &str) -> (&'static str, bool) {
     }
 }
 
+// Keep failure publication and proof invalidation together. Preparation
+// failures need not have an owner; an admitted fatal request retains its
+// exact owner slot until existing lifecycle cleanup verifies release.
+fn mark_native_unavailable(host: &mut HelperBridgeRuntime, blocker: &str) {
+    host.provider_ready = false;
+    host.cuda_ready = false;
+    host.last_error = Some(blocker.to_owned());
+    invalidate_required_outbound_ai_readiness();
+}
+
+fn retire_faulted_owner(host: &mut HelperBridgeRuntime, blocker: &str) {
+    mark_native_unavailable(host, blocker);
+    let _ = host.native_inference.as_mut().expect("checked owner").owner.try_close();
+}
+
 // A file is permitted only for the owned TTS functional probe. Live
 // Meeting ASR must transfer its finalized PCM, not a path.
 // Same scheduler permit as inference. Control requests observe the Rust
@@ -310,9 +325,8 @@ pub(super) fn dispatch(
     if deferred_deadline_elapsed(deferred_deadline) {
         return expired_deferred_response(task, request_id, priority);
     }
-    if host.pending_meeting_cleanup_session_id.is_some() || host.active_request_id.is_some()
+    if host.active_request_id.is_some()
         || !host.native_lifecycle_ready() || !host.native_owner_healthy()
-        || host.last_error.as_deref() == Some("helper_bridge:cleanup_incomplete")
         || crate::commands::voice_lab::voice_lab_build_blocks_meeting()
     {
         return fail("native_inference:owner_not_admitted", "Native inference cannot claim the current lifecycle.");
@@ -394,20 +408,14 @@ pub(super) fn dispatch(
                 // Retain exact ownership for rollback even if the device changed.
                 host.native_inference = Some(owner);
                 if device_changed {
-                    host.provider_ready = false;
-                    host.cuda_ready = false;
-                    host.last_error = Some("native_inference:cuda_device_changed".into());
-                    invalidate_required_outbound_ai_readiness();
+                    mark_native_unavailable(&mut host, "native_inference:cuda_device_changed");
                     return fail("native_inference:cuda_device_changed", "Native CUDA device changed during voice preparation.");
                 }
                 host.cuda_ready = true;
             }
             Err(error) => {
                 let (blocker, _) = error_blocker(error, task);
-                host.provider_ready = false;
-                host.cuda_ready = false;
-                host.last_error = Some(blocker.into());
-                invalidate_required_outbound_ai_readiness();
+                mark_native_unavailable(&mut host, blocker);
                 return fail(blocker, "Native voice model preparation failed; no fallback was attempted.");
             }
         }
@@ -435,10 +443,7 @@ pub(super) fn dispatch(
             }
             Err(error) => {
                 let (blocker, _) = error_blocker(error, task);
-                host.provider_ready = false;
-                host.cuda_ready = false;
-                host.last_error = Some(blocker.into());
-                invalidate_required_outbound_ai_readiness();
+                mark_native_unavailable(&mut host, blocker);
                 return fail(blocker, "Native model preparation failed; no fallback was attempted.");
             }
         }
@@ -579,11 +584,7 @@ pub(super) fn dispatch(
         Err(error) => {
             let (blocker, fatal) = error_blocker(error, task);
             if fatal {
-                host.provider_ready = false;
-                host.cuda_ready = false;
-                host.last_error = Some(blocker.into());
-                invalidate_required_outbound_ai_readiness();
-                let _ = host.native_inference.as_mut().expect("checked owner").owner.try_close();
+                retire_faulted_owner(&mut host, blocker);
             }
             return fail(blocker, "Native inference could not admit the request.");
         }
@@ -619,52 +620,45 @@ pub(super) fn dispatch(
     let result = if result.is_ok() && Instant::now() >= deadline {
         Err(Error::DeadlineExceeded)
     } else { result };
-    // Bind publication is itself scoped and uses the scheduler's unique
-    // request identity, not a voice ID supplied by JSON.
-    let result = match (bound_id.as_deref(), result) {
-        (Some(id), Ok(output @ InferenceOutput::VoiceBound(_))) => {
+    // Match the native result once. A voice binding is never a text result.
+    // Publish its actor token only through the selected-voice owner after
+    // the exact request/epoch fences above.
+    let completion = match result {
+        Ok(InferenceOutput::VoiceBound(binding)) if is_bind && bound_id.is_some() => {
+            let note = "Selected native voice reference bound; synthesis proof remains separate.";
             host.native_inference.as_mut().expect("checked owner")
                 .finish_selected_voice(request_scope.generation, request_scope.session_id.as_deref(),
-                    id, request_id, output)
-                .map(InferenceOutput::Text)
-        }
-        (Some(_), Ok(_)) => Err(Error::InvalidReceipt),
-        (_, result) => result,
-    };
-    let (mut body, outcome, note) = match result {
-        Ok(InferenceOutput::Text(text)) if is_bind && bound_id.is_some() => {
-            let note = "Selected native voice reference bound; synthesis proof remains separate.";
-            (json!({"ok": true, "stage": task, "blocker": "", "device": "cuda",
-                "cuda_pci_id": host.native_inference.as_ref().expect("checked owner").owner.device_id(),
-                "actor_token": text, "model_id": "zonos3-mini-q8_0",
-                "note": note}), Ok(()), note)
+                    bound_id.as_deref().expect("checked binding identity"), request_id, binding)
+                .map(|token| (json!({"ok": true, "stage": task, "blocker": "", "device": "cuda",
+                    "cuda_pci_id": host.native_inference.as_ref().expect("checked owner").owner.device_id(),
+                    "actor_token": token, "model_id": "zonos3-mini-q8_0",
+                    "note": note}), note))
         }
         Ok(InferenceOutput::Voice(samples)) if is_voice => {
             let Some(NativeVoiceIo::Synthesize { samples: slot, .. }) = voice.as_mut() else { unreachable!("checked output slot") };
             let sample_count = samples.len();
             **slot = Some(samples);
             let note = "Native synthesis returned owned complete PCM.";
-            (json!({"ok": true, "stage": task, "blocker": "", "device": "cuda",
+            Ok((json!({"ok": true, "stage": task, "blocker": "", "device": "cuda",
                 "cuda_pci_id": host.native_inference.as_ref().expect("checked owner").owner.device_id(),
                 "actor_token": actor_token, "model_id": "zonos3-mini-q8_0",
                 "sample_rate_hz": 44_100, "sample_count": sample_count,
-                "note": note}), Ok(()), note)
+                "note": note}), note))
         }
         Ok(InferenceOutput::Text(text)) if !is_voice && !is_bind => {
-            (native_text_receipt(task,
+            Ok((native_text_receipt(task,
                 host.native_inference.as_ref().expect("checked owner").owner.device_id(),
-                from, to, text, translation_elapsed_ms), Ok(()), TEXT_RESULT_NOTE)
+                from, to, text, translation_elapsed_ms), TEXT_RESULT_NOTE))
         }
-        unexpected => {
-            let error = unexpected.err().unwrap_or(Error::InvalidReceipt);
+        Ok(_) => Err(Error::InvalidReceipt),
+        Err(error) => Err(error),
+    };
+    let (mut body, outcome, note) = match completion {
+        Ok((body, note)) => (body, Ok(()), note),
+        Err(error) => {
             let (blocker, fatal) = error_blocker(error, task);
             if fatal {
-                host.provider_ready = false;
-                host.cuda_ready = false;
-                // Keep the slot even if close finishes. A failed native
-                // owner cannot be reselected as Python within this session.
-                let _ = host.native_inference.as_mut().expect("checked owner").owner.try_close();
-                invalidate_required_outbound_ai_readiness();
+                retire_faulted_owner(&mut host, blocker);
             }
             let note = "Native inference did not return an admitted complete result.";
             let mut body = json!({"ok": false, "stage": task, "blocker": blocker,
