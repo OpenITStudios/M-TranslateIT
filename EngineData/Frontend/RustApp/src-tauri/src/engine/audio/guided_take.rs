@@ -343,10 +343,12 @@ fn recording_environment_hints(
     if frame_levels.len() < 15 {
         return;
     }
-    // Ignore isolated clipped transients when estimating representative speech energy.
-    let mut ordered_levels = frame_levels.clone();
-    ordered_levels.sort_by(f32::total_cmp);
-    let peak = ordered_levels[(ordered_levels.len() - 1) * 9 / 10];
+    // Keep chronological levels for boundary hints. Only the selected rank
+    // matters, so partition one local scratch buffer without sorting all frames.
+    let mut rank_scratch = frame_levels.clone();
+    let peak_index = (rank_scratch.len() - 1) * 9 / 10;
+    let (_, peak, _) = rank_scratch.select_nth_unstable_by(peak_index, f32::total_cmp);
+    let peak = *peak;
     if peak <= MIN_ACTIVE_RMS {
         return;
     }
@@ -367,18 +369,21 @@ fn recording_environment_hints(
             );
         }
     }
-    let mut quiet_frames: Vec<f32> = Vec::new();
+    // The nonoverlapping selected edges fit in the same allocation. Reuse it
+    // for this take only; do not retain review audio across takes or owners.
+    rank_scratch.clear();
     if leading >= MIN_QUIET_FRAMES {
-        quiet_frames.extend_from_slice(&frame_levels[..leading]);
+        rank_scratch.extend_from_slice(&frame_levels[..leading]);
     }
     if trailing >= MIN_QUIET_FRAMES && leading + trailing <= frame_levels.len() {
-        quiet_frames.extend_from_slice(&frame_levels[frame_levels.len() - trailing..]);
+        rank_scratch.extend_from_slice(&frame_levels[frame_levels.len() - trailing..]);
     }
-    if quiet_frames.is_empty() {
+    if rank_scratch.is_empty() {
         return; // No comparable quiet context: do not infer a noise floor.
     }
-    quiet_frames.sort_by(|a, b| a.total_cmp(b));
-    let median_quiet = quiet_frames[quiet_frames.len() / 2];
+    let median_index = rank_scratch.len() / 2;
+    let (_, median_quiet, _) = rank_scratch.select_nth_unstable_by(median_index, f32::total_cmp);
+    let median_quiet = *median_quiet;
     let mut active_total = 0.0_f32;
     let mut active_count = 0usize;
     for level in &frame_levels {
@@ -636,6 +641,34 @@ mod tests {
             GuidedReviewInterval { code: "voice_lab:review:long_edge_pause", start_ms: 5_000, end_ms: 8_000 },
         ]);
         assert!(!review.warning_intervals_truncated);
+    }
+
+    #[test]
+    fn edge_rank_selection_preserves_upper_median_and_minimum_context() {
+        // Seven leading frames are excluded from the quiet median; eight
+        // trailing frames use the upper median, not the average of two ranks.
+        // Deliberately vary edge order so a chronological median is incorrect.
+        for (upper, expected_hint) in [(0.030_f32, true), (0.025_f32, false)] {
+            let mut levels = vec![0.031_f32; 7];
+            levels.extend([0.15_f32; 20]);
+            levels.extend([upper, 0.01, upper, 0.01, upper, 0.01, upper, 0.01]);
+            let samples: Vec<f32> = levels.iter().flat_map(|&level| {
+                (0..REVIEW_FRAME_SAMPLES).map(move |i| if i % 2 == 0 { level } else { -level })
+            }).collect();
+            let mut advice = Vec::new();
+            let mut timeline = ReviewTimeline::default();
+            recording_environment_hints(&samples, &mut advice, 700, &mut timeline);
+            if expected_hint {
+                assert_eq!(advice, vec!["voice_lab:review:possible_room_sound"]);
+                assert_eq!(timeline.intervals, vec![GuidedReviewInterval {
+                    code: "voice_lab:review:possible_room_sound", start_ms: 540, end_ms: 700,
+                }]);
+            } else {
+                assert!(advice.is_empty());
+                assert!(timeline.intervals.is_empty());
+            }
+            assert!(!timeline.truncated);
+        }
     }
 
     #[test]
