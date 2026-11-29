@@ -12,6 +12,7 @@ use super::super::meeting_session::MeetingTurnIdentity;
 
 use super::functional_readiness::{
     failed_required_outbound_task_invalidates_cache, invalidate_required_outbound_ai_readiness,
+    invalidate_failed_request_readiness, live_text_failure_preserves_readiness,
 };
 use super::request_policy::{
     clear_meeting_outbound_pipeline, incoming_session_generation,
@@ -596,7 +597,16 @@ fn send_worker_task_with_input(task: &str, payload: RequestPayload<'_>, input: O
 
     let first_started = Instant::now();
     let mut transaction = transaction;
+    let live_outbound = transaction.is_some() && outbound_generation.is_some();
     let mut response = send_worker_task_inner(task, payload, input, voice, admission, wait_generation, transaction.as_deref_mut());
+    // A typed transaction still owns its permit here. Do not let a late
+    // failure erase a proof from a newer Meeting/helper generation.
+    if !matches!(response.state.as_str(), "stale_generation" | "stale_session")
+        && failed_required_outbound_task_invalidates_cache(task, priority, &response)
+        && !(live_outbound && live_text_failure_preserves_readiness(task, &response))
+    {
+        invalidate_failed_request_readiness(wait_generation, response.generation_token);
+    }
     if let Some(transaction) = transaction {
         transaction.complete_stage(response.ok);
     }
@@ -614,13 +624,7 @@ fn send_worker_task_with_input(task: &str, payload: RequestPayload<'_>, input: O
         }
     }
 
-    // A discarded old session cannot invalidate a newer generation's
-    // readiness merely because it was cancelled while waiting.
-    if !matches!(response.state.as_str(), "stale_generation" | "stale_session")
-        && failed_required_outbound_task_invalidates_cache(task, priority, &response) {
-        invalidate_required_outbound_ai_readiness();
-    }
-    if outbound_generation.is_some() {
+     if outbound_generation.is_some() {
         add_worker_attempt_observation(&mut response, initial_attempt_ms);
     }
     response

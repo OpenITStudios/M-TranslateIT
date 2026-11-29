@@ -4,7 +4,7 @@ use crate::engine::runtime_state::runtime_generation_is_authoritative;
 
 use super::functional_readiness::{
     functional_asr_output, functional_translation_output,
-    invalidate_required_outbound_ai_readiness,
+    invalidate_failed_request_readiness,
 };
 use super::{
     get_helper_bridge_status, meeting_asr_compute_admitted,
@@ -42,7 +42,7 @@ pub(super) fn run_required_outbound_ai_probe(
         .map(|generation| generation == 0 || !runtime_generation_is_authoritative(generation))
         .unwrap_or(false)
     {
-        invalidate_required_outbound_ai_readiness();
+        invalidate_failed_request_readiness(meeting_generation, 0);
         return Err("Meeting authority");
     }
     let meeting_start_prepare = meeting_generation.is_some();
@@ -55,17 +55,17 @@ pub(super) fn run_required_outbound_ai_probe(
         "meeting_generation": meeting_generation,
     }));
     if !native_binding_compute_admitted(&preparation) {
-        invalidate_required_outbound_ai_readiness();
+        invalidate_failed_request_readiness(meeting_generation, preparation.generation_token);
         return Err("native selected voice");
     }
     let Some(native_device) = preparation.worker_response_json.get("cuda_pci_id").and_then(Value::as_str)
         .filter(|pci| !pci.is_empty()) else {
-        invalidate_required_outbound_ai_readiness();
+        invalidate_failed_request_readiness(meeting_generation, preparation.generation_token);
         return Err("native CUDA identity");
     };
     let generation_token = preparation.generation_token;
     let Some(actor_token) = worker_text(&preparation.worker_response_json, "actor_token") else {
-        invalidate_required_outbound_ai_readiness();
+        invalidate_failed_request_readiness(meeting_generation, generation_token);
         return Err("My Voice");
     };
 
@@ -81,11 +81,11 @@ pub(super) fn run_required_outbound_ai_probe(
     );
     if !same_probe_inference(&translation, generation_token, native_device)
         || !meeting_translation_compute_admitted(&translation) {
-        invalidate_required_outbound_ai_readiness();
+        invalidate_failed_request_readiness(meeting_generation, generation_token);
         return Err("CUDA Indonesian to English translation");
     }
     let Some(translated_fixture) = functional_translation_output(&translation) else {
-        invalidate_required_outbound_ai_readiness();
+        invalidate_failed_request_readiness(meeting_generation, generation_token);
         return Err("Indonesian to English translation");
     };
 
@@ -95,7 +95,7 @@ pub(super) fn run_required_outbound_ai_probe(
     }), translated_fixture.as_ref(), actor_token.as_ref());
     if !same_probe_inference(&voice, generation_token, native_device)
         || !super::native_voice_pcm_receipt_matches(&voice, actor_token.as_ref(), samples.as_deref()) {
-        invalidate_required_outbound_ai_readiness();
+        invalidate_failed_request_readiness(meeting_generation, generation_token);
         return Err("native voice synthesis");
     }
     let asr_inference = super::transport::transcribe_native_voice_probe(json!({
@@ -107,7 +107,7 @@ pub(super) fn run_required_outbound_ai_probe(
         || !functional_asr_output(&asr_inference)
         || !meeting_asr_compute_admitted(&asr_inference)
     {
-        invalidate_required_outbound_ai_readiness();
+        invalidate_failed_request_readiness(meeting_generation, generation_token);
         return Err("speech recognition");
     }
 
@@ -124,7 +124,7 @@ pub(super) fn run_required_outbound_ai_probe(
             .map(|generation| !runtime_generation_is_authoritative(generation))
             .unwrap_or(false)
     {
-        invalidate_required_outbound_ai_readiness();
+        invalidate_failed_request_readiness(meeting_generation, generation_token);
         return Err("local translation runtime");
     }
 

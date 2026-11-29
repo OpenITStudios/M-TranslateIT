@@ -426,6 +426,9 @@ pub(super) fn dispatch(
         }
         let previous_device = host.native_inference.as_ref()
             .map(|native| native.owner.device_id().to_owned());
+        // The authorized bind is about to replace the previous proof's
+        // resident owner, even when the helper generation stays the same.
+        invalidate_required_outbound_ai_readiness();
         // Open the exact five-asset closure only after the old owner closes.
         if host.native_inference.is_some() && !host.release_idle_native_inference() {
             return fail("native_voice:owner_busy", "Existing inference ownership could not be released.");

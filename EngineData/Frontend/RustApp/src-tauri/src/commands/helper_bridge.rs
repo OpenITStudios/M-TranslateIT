@@ -25,7 +25,7 @@ use transport::send_worker_task;
 pub(super) use transport::OutboundTransaction;
 use functional_readiness::{
     decorate_functional_readiness_status, invalidate_required_outbound_ai_readiness,
-    remember_required_outbound_functional_readiness,
+    invalidate_failed_request_readiness, remember_required_outbound_functional_readiness,
 };
 pub use functional_readiness::required_outbound_voice_actor_token;
 pub(crate) use request_policy::{meeting_outbound_pipeline_active, OutboundPipelineRelease};
@@ -236,13 +236,20 @@ pub(crate) fn invalidate_required_outbound_readiness_for_power_transition() {
 pub fn verify_required_outbound_ai_runtime() -> Result<(), &'static str> {
     let result = run_required_outbound_ai_probe(None);
     let mut host = runtime().lock().map_err(|_| "local translation runtime")?;
+    // A late diagnostic must not alter a Meeting's resident owner or proof.
+    if !public_worker_start_has_idle_audio_owner() {
+        return Err("local translation runtime");
+    }
+    if result.as_ref().is_ok_and(|(generation_token, _)| host.generation_token != *generation_token) {
+        return Err("local translation runtime");
+    }
     if !host.release_idle_native_inference() {
-        invalidate_required_outbound_ai_readiness();
+        invalidate_failed_request_readiness(None, host.generation_token);
         return Err("native inference cleanup");
     }
     let (generation_token, actor_token) = result?;
     if host.generation_token != generation_token || !public_worker_start_has_idle_audio_owner() {
-        invalidate_required_outbound_ai_readiness();
+        invalidate_failed_request_readiness(None, generation_token);
         return Err("local translation runtime");
     }
     remember_required_outbound_functional_readiness(generation_token, 0, actor_token);
@@ -251,8 +258,19 @@ pub fn verify_required_outbound_ai_runtime() -> Result<(), &'static str> {
 
 pub fn prepare_required_outbound_ai_runtime(meeting_generation: u64) -> Result<(), &'static str> {
     let (generation_token, actor_token) = run_required_outbound_ai_probe(Some(meeting_generation))?;
-    if !runtime_generation_is_authoritative(meeting_generation) {
-        invalidate_required_outbound_ai_readiness();
+    // Publish only while the existing helper owner still carries the
+    // exact voice binding. Stop/replacement shares this lifecycle mutex.
+    let host = runtime().lock().map_err(|_| "local translation runtime")?;
+    let binding_current = host.generation_token == generation_token
+        && observe_runtime_session(|snapshot| snapshot.is_some_and(|snapshot|
+            snapshot.owner_id == APPLICATION_MEETING_OWNER_ID
+            && snapshot.authority_active && snapshot.generation == meeting_generation
+            && matches!(snapshot.phase.as_str(), "starting" | "live")
+            && host.meeting_voice_actor_token(meeting_generation, &snapshot.session_id)
+                == Some(actor_token.as_str())
+        )).unwrap_or(false);
+    if !binding_current {
+        invalidate_failed_request_readiness(Some(meeting_generation), generation_token);
         return Err("Meeting authority");
     }
     remember_required_outbound_functional_readiness(

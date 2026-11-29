@@ -92,6 +92,53 @@ pub(super) fn invalidate_required_outbound_ai_readiness() {
     }
 }
 
+// A failed request is not authority to erase a proof published for a
+// different Meeting or helper generation. Generation zero denotes no
+// admitted native receipt; it may clear only the original request scope.
+fn clear_matching_request_proof(
+    cache: &mut Option<RequiredOutboundFunctionalReadiness>,
+    meeting_generation: Option<u64>,
+    generation_token: u64,
+) {
+    if cache.as_ref().is_some_and(|cached|
+        cached.meeting_generation == meeting_generation.unwrap_or(0)
+        && (generation_token == 0 || cached.generation_token == generation_token))
+    {
+        *cache = None;
+    }
+}
+
+pub(super) fn invalidate_failed_request_readiness(
+    meeting_generation: Option<u64>, generation_token: u64,
+) {
+    if let Ok(mut cache) = required_outbound_functional_readiness_store().lock() {
+        clear_matching_request_proof(&mut cache, meeting_generation, generation_token);
+    }
+}
+
+// Only a typed Live outbound ASR/MT caller may use this exception. The
+// native owner classifies these completed receipts as request-local errors;
+// preparation/probe and synthesis failures remain fail-closed.
+pub(super) fn live_text_failure_preserves_readiness(
+    task: &str, response: &HelperBridgeWorkerResponse,
+) -> bool {
+    let body = &response.worker_response_json;
+    !response.ok && response.state == "ready"
+        && matches!(task, "transcribe" | "translate")
+        && response.task == task
+        && response.runtime_claim == super::NATIVE_INFERENCE_CLAIM
+        && response.generation_token != 0
+        && body.get("stage").and_then(Value::as_str) == Some(task)
+        && body.get("ok").and_then(Value::as_bool) == Some(false)
+        && body.get("transcript_text").is_none()
+        && body.get("translated_text").is_none()
+        && match body.get("blocker").and_then(Value::as_str) {
+            Some("native_inference:deadline_exceeded" | "native_inference:cancelled") => true,
+            Some("asr:input_too_long_for_model") => task == "transcribe",
+            _ => false,
+        }
+}
+
 pub(super) fn functional_translation_output(response: &HelperBridgeWorkerResponse) -> Option<Cow<'_, str>> {
     if !response.ok {
         return None;
@@ -213,6 +260,59 @@ mod tests {
         assert_ne!(meeting.meeting_generation, 0);
     }
 
+
+    #[test]
+    fn late_failure_cannot_clear_foreign_meeting_or_helper_proof() {
+        let proof = RequiredOutboundFunctionalReadiness {
+            generation_token: 17, meeting_generation: 41,
+            actor_token: "actor".into(), verified_unix_ms: 1,
+        };
+        for (meeting, helper) in [(Some(40), 0), (None, 17), (Some(41), 16)] {
+            let mut cache = Some(proof.clone());
+            clear_matching_request_proof(&mut cache, meeting, helper);
+            assert!(cache.is_some());
+        }
+        for helper in [0, 17] {
+            let mut cache = Some(proof.clone());
+            clear_matching_request_proof(&mut cache, Some(41), helper);
+            assert!(cache.is_none());
+        }
+        let mut diagnostic = Some(RequiredOutboundFunctionalReadiness {
+            meeting_generation: 0, ..proof
+        });
+        clear_matching_request_proof(&mut diagnostic, Some(41), 17);
+        assert!(diagnostic.is_some());
+        clear_matching_request_proof(&mut diagnostic, None, 17);
+        assert!(diagnostic.is_none());
+    }
+
+    #[test]
+    fn completed_live_asr_mt_timeout_does_not_prove_owner_failure() {
+        for task in ["transcribe", "translate"] {
+            let mut receipt = HelperBridgeWorkerResponse {
+                ok: false, state: "ready".into(), task: task.into(),
+                request_id: "helper-1".into(), scheduler_priority: "meeting_outbound".into(),
+                message: String::new(), generation_token: 17,
+                runtime_claim: super::super::NATIVE_INFERENCE_CLAIM.into(),
+                worker_response_json: json!({"ok":false,"stage":task,"blocker":"native_inference:deadline_exceeded"}),
+            };
+            assert!(live_text_failure_preserves_readiness(task, &receipt));
+            assert!(!live_text_failure_preserves_readiness("voice_actor_synthesize", &receipt));
+            receipt.worker_response_json["blocker"] = json!("native_inference:cancelled");
+            assert!(live_text_failure_preserves_readiness(task, &receipt));
+            receipt.worker_response_json["blocker"] = json!("asr:input_too_long_for_model");
+            assert_eq!(live_text_failure_preserves_readiness(task, &receipt), task == "transcribe");
+            receipt.worker_response_json["blocker"] = json!("native_inference:deadline_exceeded");
+            receipt.worker_response_json["translated_text"] = json!("partial");
+            assert!(!live_text_failure_preserves_readiness(task, &receipt));
+            receipt.worker_response_json.as_object_mut().unwrap().remove("translated_text");
+            receipt.generation_token = 0;
+            assert!(!live_text_failure_preserves_readiness(task, &receipt));
+            receipt.generation_token = 17;
+            receipt.worker_response_json["blocker"] = json!("native_inference:owner_or_backend_failed");
+            assert!(!live_text_failure_preserves_readiness(task, &receipt));
+        }
+    }
 
     #[test]
     fn admission_pressure_is_not_runtime_failure() {

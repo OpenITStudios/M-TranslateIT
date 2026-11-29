@@ -231,3 +231,10 @@ test("native host and request owner share stage-aware fault classification", () 
   assert.match(abi, /Self::Native\(MT_TOKEN_LIMIT\) => !is_translation/);
   assert.match(owner, /fn wrong_stage_status_and_missing_receipt_revoke_owner_before_thread_exit/);
 });
+
+test("failed Meeting requests invalidate only their matching proof before releasing the transaction", () => {
+  const transport = readFileSync(new URL("../../src-tauri/src/commands/helper_bridge/transport.rs", import.meta.url), "utf8");
+  assert.match(transport, /let live_outbound = transaction\.is_some\(\) && outbound_generation\.is_some\(\)/);
+  assert.match(transport, /invalidate_failed_request_readiness\(wait_generation, response\.generation_token\);[\s\S]*?transaction\.complete_stage\(response\.ok\)/);
+  assert.match(transport, /!\(live_outbound && live_text_failure_preserves_readiness\(task, &response\)\)/);
+});
