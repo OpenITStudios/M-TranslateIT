@@ -18,6 +18,8 @@ use super::super::helper_bridge::{
 use super::consumer_runtime::ensure_meeting_outbound_consumer;
 use super::playback_runtime::ensure_meeting_playback_runtime;
 use super::super::virtual_mic_route::get_bound_virtual_mic_output_device;
+// Exclusive source preparation only. Mute and final cutover share the
+// existing Meeting lifecycle gate; do not hold it across native AI preparation.
 static SOURCE_CHANGE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 static PREFER_ORIGINAL: AtomicBool = AtomicBool::new(false);
 
@@ -40,10 +42,16 @@ pub(super) fn set_preferred_source(source: &str) -> MeetingAudioSourceActionResu
             message: "Unknown microphone source.".to_string(),
         };
     }
-    let Ok(_lock) = SOURCE_CHANGE_LOCK.get_or_init(|| Mutex::new(())).lock() else {
+    let Ok(_lock) = SOURCE_CHANGE_LOCK.get_or_init(|| Mutex::new(())).try_lock() else {
         return MeetingAudioSourceActionResult {
             ok: false, source: preferred_source().to_string(),
             message: "Meeting source selection is temporarily unavailable.".to_string(),
+        };
+    };
+    let Ok(_lifecycle) = super::lifecycle::try_settings_mutation_guard() else {
+        return MeetingAudioSourceActionResult {
+            ok: false, source: preferred_source().to_string(),
+            message: "Meeting transition is in progress.".to_string(),
         };
     };
     let state = latest_runtime_session_state();
@@ -103,8 +111,9 @@ fn still_live(generation: u64, session_id: &str) -> bool {
 // Uncertain native output teardown must never silently enable the other source.
 // Revoke authority and expose canonical Stop as the only recovery action.
 fn require_stop(generation: u64, reason: &str) -> MeetingAudioSourceActionResult {
-    original_voice_pcm::stop(generation);
     let _ = mark_runtime_session_cleanup_incomplete(generation, true, reason);
+    original_voice_pcm::stop(generation);
+    super::wake_playback_waiters();
     response(false, Some(generation),
         "Microphone switching could not safely finish. Audio is blocked; select Stop Microphone to recover.")
 }
@@ -117,8 +126,11 @@ pub(super) fn set_muted(muted: bool) -> MeetingMuteActionResult {
         muted: generation.is_some_and(original_voice_pcm::is_output_muted),
         message: message.to_string(),
     };
-    let Ok(_lock) = SOURCE_CHANGE_LOCK.get_or_init(|| Mutex::new(())).lock() else {
-        return reply(false, None, "Microphone control is temporarily unavailable.");
+    // The long AI preparation does not own this gate. A final source cutover,
+    // Start or Stop can temporarily reject a competing control without waiting.
+    let Ok(_lock) = super::lifecycle::try_settings_mutation_guard() else {
+        let generation = latest_runtime_session_state().snapshot.map(|session| session.generation);
+        return reply(false, generation, "Meeting transition is in progress. Check the microphone state before retrying.");
     };
     let current = latest_runtime_session_state();
     let Some(session) = current.snapshot.filter(|item|
@@ -134,7 +146,9 @@ pub(super) fn set_muted(muted: bool) -> MeetingMuteActionResult {
     if muted {
         // Silence both output paths before touching VAD or cancelling TTS.
         if let Err(error) = original_voice_pcm::set_output_muted(generation, true) {
-            return reply(false, Some(generation), error);
+            let _ = mark_runtime_session_cleanup_incomplete(generation, true, error);
+            super::wake_playback_waiters();
+            return reply(false, Some(generation), "Mute could not be verified. Use Stop to recover.");
         }
         super::wake_playback_waiters();
     } else if !original_voice_pcm::is_output_muted(generation) {
@@ -169,12 +183,31 @@ pub(super) fn set_muted(muted: bool) -> MeetingMuteActionResult {
     })
 }
 
+// Both cutovers close the same existing output gate. Restore the user's
+// previous mute choice only after the destination owns the verified stream.
+fn finish_source_switch(
+    generation: u64, session_id: &str, requested: &str, was_muted: bool,
+) -> MeetingAudioSourceActionResult {
+    if !still_live(generation, session_id) {
+        return response(false, Some(generation), "Meeting stopped during source switching.");
+    }
+    if !original_voice_pcm::live_source_matches(generation, requested == "original")
+        || (!was_muted && original_voice_pcm::set_output_muted(generation, false).is_err())
+    {
+        return require_stop(generation, "Source cutover could not restore verified microphone control.");
+    }
+    remember_preferred_source(requested);
+    response(true, Some(generation), if requested == "original" {
+        "Original Microphone selected."
+    } else { "TranslateIT Audio selected." })
+}
+
 /// Switch exactly one source for the already-live Meeting generation.
-pub(super) fn set_source(requested: &str) -> MeetingAudioSourceActionResult {
+pub(super) fn set_source(requested: &str, expected_generation: Option<u64>) -> MeetingAudioSourceActionResult {
     if !matches!(requested, "original" | "translateit") {
         return response(false, None, "Unknown microphone source.");
     }
-    let Ok(_transition) = SOURCE_CHANGE_LOCK.get_or_init(|| Mutex::new(())).lock() else {
+    let Ok(_transition) = SOURCE_CHANGE_LOCK.get_or_init(|| Mutex::new(())).try_lock() else {
         return response(false, None, "Microphone source control is temporarily unavailable.");
     };
     let current = latest_runtime_session_state();
@@ -184,8 +217,14 @@ pub(super) fn set_source(requested: &str) -> MeetingAudioSourceActionResult {
         return response(false, None, "Start the Meeting before changing microphone source.");
     };
     let generation = session.generation;
+    if Some(generation) != expected_generation {
+        return response(false, Some(generation), "Meeting changed before source switching.");
+    }
     let session_id = session.session_id;
     let original = original_voice_pcm::is_original_active(generation);
+    if !original_voice_pcm::live_source_matches(generation, original) {
+        return response(false, Some(generation), "Meeting audio source is unavailable.");
+    }
     if (requested == "original") == original {
         return response(true, Some(generation), "Microphone source is already selected.");
     }
@@ -222,6 +261,14 @@ pub(super) fn set_source(requested: &str) -> MeetingAudioSourceActionResult {
             return response(false, Some(generation),
                 "Meeting stopped during translation preparation.");
         }
+        // Only final admission and cutover own the lifecycle gate. Mute can
+        // complete while native preparation is running on the source owner.
+        let Ok(_cutover) = super::lifecycle::try_settings_mutation_guard() else {
+            return response(false, Some(generation), "Meeting transition is in progress. Audio source was not switched.");
+        };
+        if !still_live(generation, &session_id) || !original_voice_pcm::live_source_matches(generation, true) {
+            return response(false, Some(generation), "Meeting changed during translation preparation.");
+        }
         if ensure_meeting_playback_runtime(generation, &session_id).is_err()
             || ensure_meeting_outbound_consumer(generation, &session_id).is_err()
         {
@@ -240,36 +287,43 @@ pub(super) fn set_source(requested: &str) -> MeetingAudioSourceActionResult {
         {
             return response(false, Some(generation), "Translation prerequisites changed. Audio source was not switched.");
         }
-        if reset_finalized_outbound_speech_boundary(&session_id, generation).is_none() {
-            return response(false, Some(generation), "Could not reset the speech boundary.");
-        }
-        if !still_live(generation, &session_id) {
-            return response(false, Some(generation), "Meeting stopped during source switching.");
+        let was_muted = original_voice_pcm::is_output_muted(generation);
+        if original_voice_pcm::set_output_muted(generation, true).is_err() {
+            return require_stop(generation, "Could not close microphone output for source switching.");
         }
         if !stop_original_voice_output(generation) {
             return require_stop(generation, "Original output cleanup failed during source switching.");
         }
-        if !still_live(generation, &session_id) {
-            return response(false, Some(generation), "Meeting stopped during source switching.");
+        if reset_finalized_outbound_speech_boundary(&session_id, generation).is_none() {
+            return require_stop(generation, "Could not reset the translated speech boundary.");
         }
-        remember_preferred_source("translateit");
-        return response(true, Some(generation), "TranslateIT Audio selected.");
+        return finish_source_switch(generation, &session_id, "translateit", was_muted);
     }
-    let Ok(epoch) = original_voice_pcm::next_original_epoch(generation) else {
-        return response(false, Some(generation), "Audio source state is unavailable.");
+    let Ok(_cutover) = super::lifecycle::try_settings_mutation_guard() else {
+        return response(false, Some(generation), "Meeting transition is in progress. Audio source was not switched.");
     };
+    if !still_live(generation, &session_id) || !original_voice_pcm::live_source_matches(generation, false) {
+        return response(false, Some(generation), "Meeting changed before source switching.");
+    }
     let output_device = match get_bound_virtual_mic_output_device(generation) {
         Ok(device) => device,
         Err(_) => return response(false, Some(generation), "Virtual microphone route is unavailable."),
     };
-    if !still_live(generation, &session_id)
+    if !still_live(generation, &session_id) {
+        return response(false, Some(generation), "Meeting stopped before source switching.");
+    }
+    let was_muted = original_voice_pcm::is_output_muted(generation);
+    if original_voice_pcm::set_output_muted(generation, true).is_err() {
+        return require_stop(generation, "Could not close microphone output for source switching.");
+    }
+    let Ok(epoch) = original_voice_pcm::next_original_epoch(generation) else {
+        return require_stop(generation, "Audio source state is unavailable.");
+    };
+    // Revoke the old translated epoch before resetting its speech boundary.
+    if original_voice_pcm::begin(generation, epoch).is_err()
         || reset_finalized_outbound_speech_boundary(&session_id, generation).is_none()
     {
-        return response(false, Some(generation), "Could not reset the speech boundary.");
-    }
-    // Epoch cutover invalidates old ASR/MT/TTS and playback callbacks.
-    if original_voice_pcm::begin(generation, epoch).is_err() {
-        return response(false, Some(generation), "Original microphone buffer is unavailable.");
+        return require_stop(generation, "Original microphone or speech boundary could not initialize.");
     }
     // The previous translated source epoch is now invalid.
     super::wake_playback_waiters();
@@ -284,8 +338,7 @@ pub(super) fn set_source(requested: &str) -> MeetingAudioSourceActionResult {
     }
     match start_original_voice_output(&output_device, generation, epoch) {
         Ok(()) if still_live(generation, &session_id) => {
-            remember_preferred_source("original");
-            response(true, Some(generation), "Original Microphone selected.")
+            finish_source_switch(generation, &session_id, "original", was_muted)
         },
         Ok(()) => {
             original_voice_pcm::stop(generation);

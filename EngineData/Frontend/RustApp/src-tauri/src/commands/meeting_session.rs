@@ -476,15 +476,23 @@ pub(super) fn get_meeting_session_status_from_observations(
     preflight::current_status_from_observations(input, admission, helper)
 }
 #[tauri::command]
-pub fn set_meeting_audio_source(
+pub async fn set_meeting_audio_source(
     app: tauri::AppHandle, source: String,
-) -> audio_source::MeetingAudioSourceActionResult {
-    let result = audio_source::set_source(&source);
-    if result.ok {
-        crate::commands::application_runtime::notify_meeting_control_change(
-            &app, "meeting_audio_source_changed");
-    }
-    result
+) -> Result<audio_source::MeetingAudioSourceActionResult, String> {
+    // Bind the request before entering the blocking executor, not after a
+    // delayed worker wakes in a replacement Meeting generation.
+    let expected_generation = observe_runtime_session(|snapshot| snapshot
+        .filter(|session| session.owner_id == APPLICATION_MEETING_OWNER_ID
+            && session.authority_active && session.phase == "live")
+        .map(|session| session.generation)).flatten();
+    tauri::async_runtime::spawn_blocking(move || {
+        let result = audio_source::set_source(&source, expected_generation);
+        if result.ok {
+            crate::commands::application_runtime::notify_meeting_control_change(
+                &app, "meeting_audio_source_changed");
+        }
+        result
+    }).await.map_err(|_| "Microphone source selection was interrupted. Refresh before retrying.".to_string())
 }
 
 #[tauri::command]

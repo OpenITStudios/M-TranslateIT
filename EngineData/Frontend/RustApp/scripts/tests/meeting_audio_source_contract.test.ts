@@ -110,6 +110,40 @@ test("cold Original source activation reuses lifecycle without public restart or
   assert.doesNotMatch(switcher, /\bstart_helper_bridge\(/);
 });
 
+test("AI preparation does not hold the Mute and lifecycle cutover gate", () => {
+  const source = read("src-tauri/src/commands/meeting_session/audio_source.rs");
+  const facade = read("src-tauri/src/commands/meeting_session.rs");
+  const mute = source.slice(source.indexOf("pub(super) fn set_muted("), source.indexOf("fn finish_source_switch("));
+  assert.match(mute, /lifecycle::try_settings_mutation_guard\(\)/);
+  assert.doesNotMatch(mute, /SOURCE_CHANGE_LOCK/);
+  const switching = source.slice(source.indexOf("pub(super) fn set_source("));
+  const reserve = switching.indexOf("SOURCE_CHANGE_LOCK.get_or_init");
+  const expected = switching.indexOf("Some(generation) != expected_generation");
+  const probe = switching.indexOf("prepare_required_outbound_ai_runtime(generation)");
+  const cutover = switching.indexOf("let Ok(_cutover) = super::lifecycle::try_settings_mutation_guard()");
+  assert.ok(reserve >= 0 && expected > reserve && probe > expected && cutover > probe);
+  assert.match(switching, /SOURCE_CHANGE_LOCK\.get_or_init[\s\S]*?\.try_lock\(\)/);
+  assert.match(facade, /pub async fn set_meeting_audio_source\([\s\S]*?let expected_generation = observe_runtime_session[\s\S]*?spawn_blocking\(move \|\|[\s\S]*?set_source\(&source, expected_generation\)/);
+});
+
+test("Both source cutovers retain Mute until verified destination and reset", () => {
+  const source = read("src-tauri/src/commands/meeting_session/audio_source.rs");
+  const toTranslated = source.slice(source.indexOf('if requested == "translateit" {'), source.indexOf('return finish_source_switch(generation, &session_id, "translateit", was_muted)'));
+  const close = toTranslated.indexOf("set_output_muted(generation, true)");
+  const stop = toTranslated.indexOf("stop_original_voice_output(generation)");
+  const reset = toTranslated.indexOf("reset_finalized_outbound_speech_boundary(&session_id, generation)");
+  assert.ok(close >= 0 && stop > close && reset > stop);
+  const toOriginal = source.slice(source.indexOf('let output_device = match get_bound_virtual_mic_output_device'));
+  const rawClose = toOriginal.indexOf("set_output_muted(generation, true)");
+  const epoch = toOriginal.indexOf("next_original_epoch(generation)");
+  const begin = toOriginal.indexOf("original_voice_pcm::begin(generation, epoch)");
+  const rawReset = toOriginal.indexOf("reset_finalized_outbound_speech_boundary(&session_id, generation)");
+  const start = toOriginal.indexOf("start_original_voice_output(");
+  assert.ok(rawClose >= 0 && epoch > rawClose && begin > epoch && rawReset > begin && start > rawReset);
+  const finish = source.slice(source.indexOf("fn finish_source_switch("), source.indexOf("pub(super) fn set_source("));
+  assert.match(finish, /still_live\(generation, session_id\)[\s\S]*?live_source_matches\(generation, requested == "original"\)[\s\S]*?!was_muted && original_voice_pcm::set_output_muted\(generation, false\)/);
+});
+
 test("One session uses bounded cleanup, no silent raw speech fallback", () => {
   const source = read("src-tauri/src/commands/meeting_session/audio_source.rs");
   const output = read("src-tauri/src/engine/audio/original_voice_pcm.rs");
