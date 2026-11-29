@@ -2,6 +2,12 @@
   import { onMount } from "svelte";
   import { Database, FolderOpen, HardDrive, RefreshCw } from "@lucide/svelte";
   import { runtimeApi, type StorageInventory } from "../../app/bridge/runtimeApi";
+  import ManageStoredData from "./ManageStoredData.svelte";
+
+  let { onMeetingDataChanged }: { onMeetingDataChanged?: () => void | Promise<void> } = $props();
+  async function reconcileMeetingData(): Promise<void> {
+    try { await onMeetingDataChanged?.(); } finally { await refresh(); }
+  }
 
   let report = $state<StorageInventory | null>(null);
   let loading = $state(false);
@@ -71,7 +77,15 @@
           <h4 class="m-0 text-[14px] font-semibold">{row.name}</h4>
           <p class="m-0 mt-1 text-[13px] text-[var(--ti-text-muted)]">{row.description}</p>
         </div>
-        <span class="text-[14px] font-semibold tabular-nums">{loading ? "Checking..." : sizeLabel(row.category?.bytes ?? null)}</span>
+        <div class="flex flex-wrap items-center gap-3">
+          <span class="text-[14px] font-semibold tabular-nums">{loading ? "Checking..." : sizeLabel(row.category?.bytes ?? null)}</span>
+          {#if row.name === "Meetings"}
+            <ManageStoredData title="Manage Meetings" noun="meeting" description="Select meetings to delete."
+              confirmation="Selected local transcripts and app-owned HTML exports will be permanently deleted. External copies will remain."
+              loadPage={runtimeApi.listManagedMeetings} deleteItem={runtimeApi.deleteManagedMeeting}
+              onChanged={reconcileMeetingData} {sizeLabel}/>
+          {/if}
+        </div>
       </div>
     {/each}
     {#if other && (!other.complete || (other.bytes ?? 0) > 0)}

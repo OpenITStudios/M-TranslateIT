@@ -34,7 +34,7 @@ Current source groups device selection and Virtual Microphone in a single Device
 
 ## Saved Data (partially source-authored)
 
-Data now shows measured Meetings and Voice Models, remaining saved bytes when present, a separate unavailable Cache cleanup control and an explicit Open Folder action for the verified app data root. VoiceLab creation/recovery data is not treated as disposable; selected voice workspace is separated from personal model sizes. Selective deletion remains pending; no destructive controls are exposed here until their owner can verify eligibility and scope. Native verification remains NOT_EXECUTED.
+Data now shows measured Meetings and Voice Models, remaining saved bytes when present, a separate unavailable Cache cleanup control and an explicit Open Folder action for the verified app data root. VoiceLab creation/recovery data is not treated as disposable; selected voice workspace is separated from personal model sizes. Manage Meetings is now source-authored through the existing archive/catalog owner: explicit selection and confirmation, owned transcript and export groups, active/incomplete/unrecognized data protected, and no external-copy deletion. Voice model deletion remains pending; no unsupported destructive control is exposed. Native verification remains NOT_EXECUTED.
 
 - Show real on-disk sizes only when backend supplies verified data.
 - Distinguish transcripts, export files, cache, diagnostics and settings.

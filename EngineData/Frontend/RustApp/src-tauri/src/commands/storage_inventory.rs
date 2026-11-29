@@ -23,7 +23,7 @@ pub struct StorageInventory {
 
 const MAX_VISITS: usize = 250_000;
 
-fn linked(metadata: &fs::Metadata) -> bool {
+pub(crate) fn linked(metadata: &fs::Metadata) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
@@ -141,7 +141,7 @@ fn measure(name: &'static str, root: &Path, excluded: &[&Path]) -> StorageCatego
 
 // Inspect every component inside the established app data root before
 // measuring a nested category. Never bless a linked parent as an owned root.
-fn owned_directory(base: &Path, root: &Path) -> Result<bool, &'static str> {
+pub(crate) fn owned_directory(base: &Path, root: &Path) -> Result<bool, &'static str> {
     let relative = root.strip_prefix(base).map_err(|_| "Storage path is outside the app data root.")?;
     let mut path = base.to_path_buf();
     let check = |path: &Path| match fs::symlink_metadata(path) {
@@ -210,6 +210,31 @@ pub fn get_storage_inventory() -> StorageInventory {
         return StorageInventory { ok: false, categories: vec![], message: "Local storage root could not be verified.".into() };
     }
     inventory_at(Path::new(&paths.user_data_root), Path::new(&paths.user_saved_dir), Path::new(&paths.user_cache_dir))
+}
+
+// Read-only row contract shared by the Storage dialogs. Actual mutation
+// remains in the owning archive or voice subsystem, never in the scanner.
+#[derive(Debug, Serialize)]
+pub struct ManagedStorageItem {
+    pub id: String,
+    pub name: String,
+    pub bytes: Option<u64>,
+    pub created_unix_ms: Option<u64>,
+    pub protected_reason: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ManagedStoragePage {
+    pub ok: bool,
+    pub items: Vec<ManagedStorageItem>,
+    pub next_cursor: Option<String>,
+    pub message: String,
+}
+
+impl ManagedStoragePage {
+    pub(crate) fn failure(message: String) -> Self {
+        Self { ok: false, items: vec![], next_cursor: None, message }
+    }
 }
 
 #[derive(Serialize)]

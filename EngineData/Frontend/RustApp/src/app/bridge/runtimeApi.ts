@@ -34,6 +34,20 @@ export type StorageCategory = {
   note: string;
 };
 
+export type ManagedStorageItem = {
+  id: string;
+  name: string;
+  bytes: number | null;
+  created_unix_ms: number | null;
+  protected_reason: string | null;
+};
+export type ManagedStoragePage = {
+  ok: boolean;
+  items: ManagedStorageItem[];
+  next_cursor: string | null;
+  message: string;
+};
+
 export type StorageInventory = {
   ok: boolean;
   categories: StorageCategory[];
@@ -494,6 +508,16 @@ export const runtimeApi = {
       "get_storage_inventory", undefined,
       { ok: false, categories: [], message: "Storage inventory could not be verified." },
     );
+  },
+
+  async listManagedMeetings(after: string | null = null): Promise<ManagedStoragePage> {
+    return invokeOr<ManagedStoragePage>("list_managed_meetings", { after },
+      { ok: false, items: [], next_cursor: null, message: "Meeting storage could not be listed." });
+  },
+
+  async deleteManagedMeeting(sessionId: string): Promise<SavedMeetingActionResult> {
+    return invokeOr<SavedMeetingActionResult>("delete_managed_meeting", { sessionId },
+      { ok: false, message: "Deletion could not be confirmed. Check the remaining Meeting data." });
   },
 
   async openStorageFolder(): Promise<SavedMeetingActionResult> {

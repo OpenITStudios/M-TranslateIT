@@ -194,7 +194,7 @@ fn write(path: &Path, c: &Catalog) -> Result<(), String> {
     let _ = fs::remove_file(bak);
     Ok(())
 }
-fn default_title(session_id: &str) -> String {
+pub(super) fn default_title(session_id: &str) -> String {
     // Display-only UTC date derived from native session identity; source files
     // are never renamed. Custom names are independent of this fallback.
     let Some(ms) = session_id.split('_').nth(1).and_then(|v| v.parse::<u64>().ok()) else {
@@ -343,6 +343,27 @@ pub fn mutate(change: MeetingLibraryChange) -> MeetingLibrary {
         message: "Meeting library updated.".into(),
     }
 }
+// Data management uses existing catalog labels without rescanning every turn.
+// Caller holds the saved-session guard, as for other catalog mutations.
+pub(super) fn storage_labels(base: &Path) -> Result<std::collections::HashMap<String, String>, String> {
+    use crate::commands::storage_inventory::{linked, owned_directory};
+    let path = catalog_path();
+    let parent = path.parent().ok_or("Invalid Meeting library location.")?;
+    owned_directory(base, parent)?;
+    for candidate in [&path, &path.with_extension("json.bak"), &path.with_extension("json.tmp")] {
+        match fs::symlink_metadata(candidate) {
+            Ok(meta) if meta.is_file() && !linked(&meta) => {},
+            Ok(_) => return Err("Meeting library metadata is not a regular owned file.".into()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {},
+            Err(_) => return Err("Meeting library metadata could not be verified.".into()),
+        }
+    }
+    if fs::symlink_metadata(path.with_extension("json.tmp")).is_ok() {
+        return Err("Meeting library metadata needs recovery before deletion.".into());
+    }
+    Ok(load(&path)?.sessions.into_iter().map(|item| (item.session_id, item.display_name)).collect())
+}
+
 pub(super) fn forget_deleted_session(session_id: &str) -> Result<(), String> {
     let _guard = lock().lock().map_err(|_| "Meeting metadata lock unavailable.")?;
     let path = catalog_path();

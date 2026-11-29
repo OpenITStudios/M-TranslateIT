@@ -292,8 +292,12 @@ pub fn preview_saved_html(session_id: String) -> HtmlTranscriptPreview {
 }
 
 fn is_owned_partial_html(name: &str) -> bool {
+    name.strip_suffix(".partial").is_some_and(is_owned_final_html)
+}
+
+pub(super) fn is_owned_final_html(name: &str) -> bool {
     let Some(stem) = name.strip_prefix("Transcript_")
-        .and_then(|name| name.strip_suffix(".html.partial")) else {
+        .and_then(|name| name.strip_suffix(".html")) else {
         return false;
     };
     let mut parts = stem.split('_');

@@ -692,6 +692,191 @@ pub fn saved_session_preview(session_id: String) -> MeetingCommittedTurnsSnapsho
     }
 }
 
+// Data management extends the existing saved-session owner. The old channel
+// Delete keeps its transcript-only semantics. No generic path deletion.
+use crate::commands::storage_inventory::{linked, owned_directory, ManagedStorageItem, ManagedStoragePage};
+const MANAGE_PAGE_SIZE: usize = 50;
+const MANAGE_MAX_GROUPS: usize = 12_000;
+const MANAGE_MAX_ENTRIES: usize = 250_000;
+
+struct ManagedMeetingRoots {
+    base: PathBuf,
+    sessions: PathBuf,
+    exports: PathBuf,
+}
+
+impl ManagedMeetingRoots {
+    fn discover() -> Result<Self, String> {
+        let paths = ProjectPaths::discover();
+        if !paths.packaged_context_initialized && !paths.development_root_verified {
+            return Err("Local storage root could not be verified.".into());
+        }
+        let base = PathBuf::from(paths.user_data_root);
+        let transcripts = PathBuf::from(paths.user_saved_dir).join("Transcripts");
+        let sessions = transcripts.join("Sessions");
+        let exports = transcripts.join("Exports");
+        owned_directory(&base, &sessions)?;
+        owned_directory(&base, &exports)?;
+        Ok(Self { base, sessions, exports })
+    }
+}
+
+struct ManagedPart {
+    dir: PathBuf,
+    exists: bool,
+    bytes: u64,
+    files: Vec<PathBuf>,
+}
+
+fn managed_turn_name(name: &str) -> bool {
+    name.strip_prefix("turn_").and_then(|value| value.strip_suffix(".json"))
+        .is_some_and(|sequence| sequence.len() == 20 && sequence.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn inspect_managed_part(base: &Path, dir: PathBuf, transcript: bool, collect: bool, remaining: &mut usize)
+    -> Result<ManagedPart, String>
+{
+    let exists = owned_directory(base, &dir)?;
+    let mut part = ManagedPart { dir, exists, bytes: 0, files: vec![] };
+    if !exists { return Ok(part); }
+    let mut turn_count = 0usize;
+    let mut finished = false;
+    for entry in fs::read_dir(&part.dir).map_err(|_| "Meeting data could not be inspected.")? {
+        *remaining = remaining.checked_sub(1).ok_or("Meeting data inspection limit reached.")?;
+        let entry = entry.map_err(|_| "Meeting data entry could not be inspected.")?;
+        let name = entry.file_name();
+        let name = name.to_str().ok_or("Meeting data contains an unrecognized filename.")?;
+        let path = entry.path();
+        let meta = fs::symlink_metadata(&path).map_err(|_| "Meeting data file could not be verified.")?;
+        if linked(&meta) || !meta.is_file() {
+            return Err("Meeting data contains a linked or unsupported entry.".into());
+        }
+        if transcript {
+            if name == "finished" && meta.len() <= 1024 { finished = true; }
+            else if managed_turn_name(name) { turn_count += 1; }
+            else { return Err("Meeting transcript has unfinished or unrecognized files.".into()); }
+        } else if !super::transcript_export::is_owned_final_html(name) {
+            return Err("Meeting exports contain unfinished or unrecognized files.".into());
+        }
+        part.bytes = part.bytes.checked_add(meta.len()).ok_or("Meeting size could not be measured.")?;
+        if collect { part.files.push(path); }
+    }
+    if transcript && (!finished || !matches!(finished_receipt_count(&part.dir), Ok(Some(expected)) if expected == turn_count)) {
+        return Err("Meeting transcript completion could not be verified.".into());
+    }
+    Ok(part)
+}
+
+fn inspect_managed_group(roots: &ManagedMeetingRoots, id: &str, collect: bool, remaining: &mut usize)
+    -> Result<(ManagedPart, ManagedPart), String>
+{
+    if !valid_id(id) { return Err("Invalid Meeting identity.".into()); }
+    let runtime = latest_runtime_session_state();
+    if runtime.snapshot.as_ref().is_some_and(|session| session.session_id == id) {
+        return Err("Active Meeting · Protected".into());
+    }
+    if runtime.snapshot.is_none() && !runtime_confirmed_idle(&runtime) {
+        return Err("Meeting runtime state could not be verified.".into());
+    }
+    ensure_saved_session_writer_finished(id)?;
+    let session = inspect_managed_part(&roots.base, roots.sessions.join(id), true, collect, remaining)?;
+    let exports = inspect_managed_part(&roots.base, roots.exports.join(id), false, collect, remaining)?;
+    if !session.exists && !exports.exists {
+        return Err("Meeting data is no longer available.".into());
+    }
+    Ok((session, exports))
+}
+
+pub fn list_managed_meetings(after: Option<String>) -> Result<ManagedStoragePage, String> {
+    if after.as_deref().is_some_and(|id| !valid_id(id)) {
+        return Err("Invalid Meeting storage cursor.".into());
+    }
+    let _operation = saved_session_operation_guard()?;
+    let roots = ManagedMeetingRoots::discover()?;
+    let labels = super::meeting_catalog::storage_labels(&roots.base)?;
+    let mut ids = std::collections::BTreeSet::new();
+    let mut visited = 0usize;
+    let mut attention = false;
+    for root in [&roots.sessions, &roots.exports] {
+        if !owned_directory(&roots.base, root)? { continue; }
+        for entry in fs::read_dir(root).map_err(|_| "Meeting folders could not be listed.")? {
+            visited += 1;
+            if visited > MANAGE_MAX_GROUPS * 2 { return Err("Meeting folder limit reached.".into()); }
+            let entry = entry.map_err(|_| "Meeting folder could not be listed.")?;
+            let id = entry.file_name().to_string_lossy().into_owned();
+            if !valid_id(&id) { attention = true; continue; }
+            ids.insert(id);
+            if ids.len() > MANAGE_MAX_GROUPS { return Err("Meeting storage group limit reached.".into()); }
+        }
+    }
+    let page: Vec<_> = ids.into_iter().rev()
+        .filter(|id| after.as_deref().is_none_or(|cursor| id.as_str() < cursor))
+        .take(MANAGE_PAGE_SIZE + 1).collect();
+    let has_more = page.len() > MANAGE_PAGE_SIZE;
+    let mut remaining = MANAGE_MAX_ENTRIES;
+    let items: Vec<_> = page.into_iter().take(MANAGE_PAGE_SIZE).map(|id| {
+        let (bytes, protected_reason) = match inspect_managed_group(&roots, &id, false, &mut remaining) {
+            Ok((session, exports)) => match session.bytes.checked_add(exports.bytes) {
+                Some(bytes) => (Some(bytes), None),
+                None => (None, Some("Meeting size could not be measured.".into())),
+            },
+            Err(message) => (None, Some(message)),
+        };
+        ManagedStorageItem {
+            name: labels.get(&id).cloned().unwrap_or_else(|| super::meeting_catalog::default_title(&id)),
+            created_unix_ms: id.split('_').nth(1).and_then(|value| value.parse().ok()),
+            id, bytes, protected_reason,
+        }
+    }).collect();
+    Ok(ManagedStoragePage { ok: true, next_cursor: if has_more { items.last().map(|item| item.id.clone()) } else { None },
+        items, message: if attention { "Unrecognized entries are retained and not listed.".into() } else { String::new() } })
+}
+
+fn remove_managed_part(base: &Path, part: ManagedPart) -> Result<(), String> {
+    if !part.exists { return Ok(()); }
+    // Remove only previously inspected regular files and the empty directory.
+    // No recursive delete of unknown files, and never follow linked paths.
+    for path in part.files {
+        if !owned_directory(base, &part.dir)? {
+            return Err("Meeting folder changed during deletion.".into());
+        }
+        let meta = fs::symlink_metadata(&path).map_err(|_| "Meeting file changed during deletion.")?;
+        if !meta.is_file() || linked(&meta) {
+            return Err("Meeting file changed during deletion.".into());
+        }
+        fs::remove_file(path).map_err(|_| "Meeting file could not be removed.")?;
+    }
+    if !owned_directory(base, &part.dir)? { return Err("Meeting folder changed during deletion.".into()); }
+    fs::remove_dir(part.dir).map_err(|_| "Meeting folder is not empty or could not be removed.")?;
+    Ok(())
+}
+
+pub fn delete_managed_meeting(id: String) -> ArchiveActionResult {
+    let outcome = (|| -> Result<(), String> {
+        let _admission = crate::engine::runtime_state::admit_app_runtime_operation()
+            .map_err(|_| "Finish the application update before deleting Meeting data.")?;
+        let _operation = saved_session_operation_guard()?;
+        let roots = ManagedMeetingRoots::discover()?;
+        super::meeting_catalog::storage_labels(&roots.base)?;
+        let mut remaining = MANAGE_MAX_ENTRIES;
+        let (session, exports) = inspect_managed_group(&roots, &id, true, &mut remaining)?;
+        // If export cleanup fails, retain the transcript. If removal is
+        // interrupted, do not promise rollback; refresh the actual disk state.
+        remove_managed_part(&roots.base, exports)
+            .map_err(|message| format!("{message} Some export files may have been removed; the transcript was retained."))?;
+        remove_managed_part(&roots.base, session)
+            .map_err(|message| format!("{message} Deletion may be partial; check the remaining data."))?;
+        super::committed_turns::forget_ended_saved_session(&id);
+        super::meeting_catalog::forget_deleted_session(&id)
+            .map_err(|_| "Meeting files were removed, but metadata cleanup could not be verified.".to_string())?;
+        Ok(())
+    })();
+    match outcome {
+        Ok(()) => ArchiveActionResult { ok: true, message: "Selected Meeting data was deleted. External copies were not changed.".into() },
+        Err(message) => ArchiveActionResult { ok: false, message },
+    }
+}
+
 pub fn delete_saved_session(session_id: String) -> ArchiveActionResult {
     // Export may be streaming this session's files. Wait until publication
     // finishes before allowing explicit deletion of the source archive.
@@ -767,6 +952,30 @@ mod tests {
         assert!(!valid_id("meeting_../secret"));
         assert!(!valid_id("other_1760600000000_1"));
         assert_eq!(turn_name(22), "turn_00000000000000000022.json");
+    }
+
+    #[test]
+    fn managed_meeting_group_checks_exact_files_and_receipt() {
+        use super::{inspect_managed_part, remove_managed_part};
+        let root = std::env::temp_dir().join(format!("translateit-managed-meeting-{}", std::process::id()));
+        let session = root.join("Sessions").join("meeting_1");
+        let exports = root.join("Exports").join("meeting_1");
+        std::fs::create_dir_all(&session).unwrap();
+        std::fs::create_dir_all(&exports).unwrap();
+        std::fs::write(session.join(turn_name(1)), b"{}").unwrap();
+        write_finished_receipt(&session).unwrap();
+        std::fs::write(exports.join("Transcript_1_1.html"), b"html").unwrap();
+        let mut budget = 100;
+        let part = inspect_managed_part(&root, exports.clone(), false, true, &mut budget).unwrap();
+        assert_eq!(part.bytes, 4);
+        std::fs::write(exports.join("personal.html"), b"keep").unwrap();
+        assert!(inspect_managed_part(&root, exports.clone(), false, false, &mut budget).is_err());
+        assert!(remove_managed_part(&root, part).is_err());
+        assert!(exports.join("personal.html").exists());
+        assert!(inspect_managed_part(&root, session.clone(), true, false, &mut budget).is_ok());
+        std::fs::write(session.join("turn_00000000000000000002.tmp"), b"unfinished").unwrap();
+        assert!(inspect_managed_part(&root, session, true, false, &mut budget).is_err());
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

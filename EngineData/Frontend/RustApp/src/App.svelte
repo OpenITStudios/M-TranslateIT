@@ -193,9 +193,12 @@ import { discardLegacyOverlayCaption } from "./app/runtime/translationOverlaySta
   function reconcileSelectedMeetingLocation(current: MeetingLibrary): void {
     // Project category deletion / moving to Uncategorized must not leave
     // an active highlight in a Project that no longer owns this session.
-    if (current.ok && selectedSurface === "project" && selectedSessionId
-      && !current.sessions.some(s => s.session_id === selectedSessionId)) {
+    if (current.ok && selectedSessionId && !current.sessions.some(s => s.session_id === selectedSessionId)) {
       selectedSurface = "recent";
+      if (meetingSection === "session") {
+        selectedSessionId = null;
+        meetingSection = "live";
+      }
     }
   }
 
@@ -807,6 +810,7 @@ import { discardLegacyOverlayCaption } from "./app/runtime/translationOverlaySta
             onFixSetup={fixSetup}
             onMicTest={toggleMicTest}
             onNotice={setNotice}
+            onMeetingDataChanged={refreshMeetingLibrary}
           />
         {/if}
       </div>

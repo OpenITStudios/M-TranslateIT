@@ -37,6 +37,7 @@
     onFixSetup,
     onMicTest,
     onNotice,
+    onMeetingDataChanged,
   }: {
     tab: SettingsTab;
     voice: MeetingVoiceSelection;
@@ -50,6 +51,7 @@
     onFixSetup: () => void | Promise<void>;
     onMicTest: () => void | Promise<void>;
     onNotice: (message: string) => void;
+    onMeetingDataChanged?: () => void | Promise<void>;
   } = $props();
 
   let diagnosticsOpen = $state(false);
@@ -398,7 +400,7 @@
       </div>
     {:else}
       <div class="grid min-w-0 gap-5">
-        <SavedDataInventory />
+        <SavedDataInventory {onMeetingDataChanged} />
         <TranslationFeedbackReview {onNotice} />
       </div>
     {/if}

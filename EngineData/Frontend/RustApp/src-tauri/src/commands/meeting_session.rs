@@ -566,6 +566,24 @@ pub async fn get_saved_meeting_transcript_preview(session_id: String) -> Meeting
 }
 
 #[tauri::command]
+pub async fn list_managed_meetings(after: Option<String>) -> crate::commands::storage_inventory::ManagedStoragePage {
+    use crate::commands::storage_inventory::ManagedStoragePage;
+    match tauri::async_runtime::spawn_blocking(move || transcript_archive::list_managed_meetings(after)).await {
+        Ok(Ok(page)) => page,
+        Ok(Err(message)) => ManagedStoragePage::failure(message),
+        Err(_) => ManagedStoragePage::failure("Meeting storage listing was interrupted.".into()),
+    }
+}
+
+#[tauri::command]
+pub async fn delete_managed_meeting(session_id: String) -> transcript_archive::ArchiveActionResult {
+    tauri::async_runtime::spawn_blocking(move || transcript_archive::delete_managed_meeting(session_id))
+        .await.unwrap_or_else(|_| transcript_archive::ArchiveActionResult {
+            ok: false, message: "Meeting data deletion was interrupted; check the remaining data before retrying.".into(),
+        })
+}
+
+#[tauri::command]
 pub async fn delete_saved_meeting_transcript(session_id: String) -> transcript_archive::ArchiveActionResult {
     tauri::async_runtime::spawn_blocking(move || transcript_archive::delete_saved_session(session_id))
         .await
