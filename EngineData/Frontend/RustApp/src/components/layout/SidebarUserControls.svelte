@@ -429,8 +429,8 @@
         title="Choose physical microphone and incoming Meeting sound devices" disabled={previewReadOnly}
         onclick={() => togglePopup("devices")}><ChevronDown size={14}/></button>
     </div>
-    <button type="button" class={"ti-user-action shrink-0 " + (active === "settings" ? "is-active" : "")}
-      aria-label="Open Settings" aria-current={active === "settings" ? "page" : undefined}
+    <button type="button" class={"ti-user-action shrink-0 " + ((active === "settings" || active === "my-voice") ? "is-active" : "")}
+      aria-label="Open Settings" aria-current={(active === "settings" || active === "my-voice") ? "page" : undefined}
       title="Open application Settings" disabled={previewReadOnly} onclick={() => navigateTo("settings")}><Settings size={19}/></button>
   </div>
 </div>

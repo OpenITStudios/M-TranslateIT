@@ -248,25 +248,29 @@ test("bilingual bubble keeps statuses truthful, source and translation together,
   assert.match(css, /overflow-wrap: anywhere/);
 });
 
-test("Settings categories separate saved caption controls from read-only appearance defaults", () => {
+test("Settings and Setup share navigation and guarded return home", () => {
   const sidebar = readFileSync(new URL("../../src/components/layout/Sidebar.svelte", import.meta.url), "utf8");
   const settings = readFileSync(new URL("../../src/pages/Settings.svelte", import.meta.url), "utf8");
   const app = readFileSync(new URL("../../src/App.svelte", import.meta.url), "utf8");
-  assert.match(sidebar, /Meeting & Transcript/);
-  assert.match(sidebar, /Appearance/);
-  assert.match(sidebar, /Voice & Audio/);
-  assert.match(sidebar, /Help & Diagnostics/);
-  assert.match(app, /settingsTab = \$state<"meeting" \| "translation" \| "appearance" \| "advanced">/);
-  assert.match(settings, /Transcript Appearance/);
+  assert.match(sidebar, /active === "settings" \|\| active === "my-voice"/);
+  assert.match(sidebar, /label: "General"/);
+  assert.match(sidebar, /label: "Voice & Audio"/);
+  assert.match(sidebar, /label: "Data"/);
+  assert.match(sidebar, />SETUP<\/p>/);
+  assert.doesNotMatch(sidebar, /Back to Meeting|Help & Diagnostics|label: "Appearance"|label: "Keybinds"/);
+  assert.match(app, /function openSettingsTab\([\s\S]*?if \(voiceRecordingLock\)[\s\S]*?navigate\("settings"\)/);
+  assert.match(app, /onBackHome=\{\(\) => openMeetingSection\("live"\)\}/);
+  assert.match(header, /Back to Home/);
   assert.match(settings, /<TranscriptAppearanceSettings \{onNotice\}/);
-  assert.match(settings, /\{:else if tab === "appearance"\}/);
   assert.match(settings, /<FloatingCaptionPreferences \{onNotice\}/);
+  assert.match(settings, /aria-label="Setup recovery"/);
+  assert.match(settings, /<TranslationFeedbackReview \{onNotice\}/);
 });
 
 test("Settings device discovery is lazy and only runs in Voice & Audio", () => {
   const settings = readFileSync(new URL("../../src/pages/Settings.svelte", import.meta.url), "utf8");
   assert.match(settings, /import \{ tick, untrack \} from "svelte"/);
-  assert.match(settings, /if \(tab !== "meeting"\) return;/);
+  assert.match(settings, /if \(tab !== "meeting"\) \{ diagnosticsOpen = false; return; \}/);
   assert.match(settings, /untrack\(\(\) => \{/);
   assert.match(settings, /void loadDevices\(\)/);
   assert.match(settings, /void loadRouteStatus\(\)/);

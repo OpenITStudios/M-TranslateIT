@@ -18,8 +18,11 @@ Current normal navigation:
 
 ```text
 Meeting
-My Voice
 Settings
+  General
+  Voice & Audio
+  Data
+  Setup / My Voice
 ```
 
 Required outbound Meeting flow:

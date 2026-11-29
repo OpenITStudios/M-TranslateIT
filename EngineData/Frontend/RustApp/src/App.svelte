@@ -63,7 +63,7 @@ import { discardLegacyOverlayCaption } from "./app/runtime/translationOverlaySta
   let selectedSurface = $state<"recent" | "project">("recent");
   let library = $state<MeetingLibrary | null>(null);
   let libraryBusy = $state(false);
-  let settingsTab = $state<"meeting" | "translation" | "keybinds" | "saved-data" | "appearance" | "advanced">("meeting");
+  let settingsTab = $state<"meeting" | "translation" | "saved-data">("meeting");
   let muteBusy = $state(false);
   let voiceSelectionRevision = $state(0);
   let notice = $state<AppNotice>(appNotice("Getting TranslateIT ready...", "progress"));
@@ -137,6 +137,15 @@ import { discardLegacyOverlayCaption } from "./app/runtime/translationOverlaySta
       selectedSurface = "recent";
     }
     route = next;
+  }
+
+  function openSettingsTab(tab: "meeting" | "translation" | "saved-data"): void {
+    if (voiceRecordingLock) {
+      setKnownNotice("Stop the current My Voice recording before leaving My Voice.", "attention");
+      return;
+    }
+    settingsTab = tab;
+    navigate("settings");
   }
 
   function openMeetingSession(id: string, source: "recent" | "project" = "recent"): void {
@@ -735,7 +744,7 @@ import { discardLegacyOverlayCaption } from "./app/runtime/translationOverlaySta
       onOpenSession={openMeetingSession}
       onLibraryChange={changeMeetingLibrary}
       onDeleteSession={deleteMeetingChannel}
-      onSettingsTab={(tab) => { settingsTab = tab; }}
+      onSettingsTab={openSettingsTab}
       onToggleMute={toggleMeetingMute}
       onSettingsChange={applySettings}
       onRefresh={refreshSnapshot}
@@ -751,6 +760,7 @@ import { discardLegacyOverlayCaption } from "./app/runtime/translationOverlaySta
         selectedSessionName={library?.sessions.find(s => s.session_id === selectedSessionId)?.display_name ?? null}
         notice={displayedNotice}
         myVoiceRecording={voiceRecordingLock}
+        onBackHome={() => openMeetingSection("live")}
         onNavigate={navigate}
         onNotice={setNotice}
         onRefresh={refreshSnapshot}

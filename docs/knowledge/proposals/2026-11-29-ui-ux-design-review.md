@@ -13,6 +13,8 @@ lifecycle: ACTIVE
 
 ## 1. Status and continuity
 
+**Implementation increment 2a:** Settings/Setup navigation and guarded Back to Home authored; Diagnostics is contextual in Voice & Audio, legacy feedback remains in Data. Existing preference editors still present; their simplification and Voice Actor panel are next. No runtime change.
+
 **Implementation increment 1:** shared Settings panel/select styling, Devices with Virtual Microphone and direct Noise Suppression authored; all original device/repair/engine gates retained. Voice Actor, navigation, General, Data and My Voice remain pending. Build, tests and native validation NOT_EXECUTED.
 
 - Accepted design direction: compact Discord-inspired shell, Settings navigation, simplified General, grouped Voice & Audio, Data/selective-delete design, My Voice under Setup, Voice Library landing and dedicated creation workspace.

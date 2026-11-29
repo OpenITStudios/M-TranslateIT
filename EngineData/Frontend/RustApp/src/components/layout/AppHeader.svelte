@@ -2,7 +2,7 @@
   import { tick, untrack } from "svelte";
   import type { ProductRuntimeSnapshot } from "../../app/bridge/runtimeProductFacade";
   import type { AppRoute } from "../../app/shared/types";
-  import { Zap, Hash, Info, TriangleAlert, CircleAlert, Captions, ArrowLeftRight, MoreHorizontal } from "@lucide/svelte";
+  import { Zap, Hash, Info, TriangleAlert, CircleAlert, Captions, ArrowLeftRight, ArrowLeft, MoreHorizontal } from "@lucide/svelte";
   import type { AppNotice } from "../../app/runtime/applicationNotice";
   import UpdateAction from "../runtime/UpdateAction.svelte";
   import { toggleQuickAccess } from "../../app/runtime/quickAccessRuntime";
@@ -19,6 +19,7 @@
     selectedSessionName = null, previewReadOnly = false,
     showUpdateAction = true, onRefresh,
     onNavigate,
+    onBackHome,
     onNotice,
   }: {
     snapshot: ProductRuntimeSnapshot;
@@ -31,6 +32,7 @@
     myVoiceRecording: boolean;
     showUpdateAction?: boolean;
     onNavigate: (route: AppRoute) => void;
+    onBackHome?: () => void;
     onNotice: (message: string) => void;
   } = $props();
 
@@ -53,7 +55,7 @@
       ? meetingSection === "live" ? snapshot.meeting.live ? selectedSessionName ?? "Live Meeting" : "Live Meeting"
         : meetingSection === "session" ? selectedSessionName ?? "Meeting"
         : meetingSection === "last" ? "Last Meeting" : "Saved Meeting"
-      : route === "my-voice" ? "My Voice" : "Settings",
+      : "Settings",
   );
   const showBanner = $derived(notice.kind === "error" || notice.kind === "attention" || notice.kind === "unverified");
 
@@ -168,6 +170,12 @@
         </span>
       {/if}
     {/if}
+    {#if route !== "meeting"}
+      <button type="button" class="ti-button ti-button-secondary" disabled={previewReadOnly}
+        onclick={() => onBackHome ? onBackHome() : onNavigate("meeting")}>
+        <ArrowLeft size={16} aria-hidden="true"/> Back to Home
+      </button>
+    {:else}
     <div class="relative shrink-0" bind:this={moreRoot}>
       <button type="button" bind:this={moreButton}
         class="ti-sidebar-icon-button border border-[var(--ti-border)] bg-[var(--ti-surface-raised)]"
@@ -197,6 +205,7 @@
         </div>
       {/if}
     </div>
+    {/if}
     {#if showUpdateAction}
       <UpdateAction
         audioLocked={snapshot.resources.audio_locked}
@@ -206,7 +215,7 @@
         {onNotice}
       />
     {/if}
-    {#if meetingNeedsAttention || (snapshot.meeting.live && !(route === "meeting" && meetingSection === "live"))}
+    {#if meetingNeedsAttention || (snapshot.meeting.live && route === "meeting" && meetingSection !== "live")}
       <button type="button" class="flex min-h-9 shrink-0 items-center gap-2 rounded-[var(--ti-radius-md)] border border-[var(--ti-warning-border)] px-3 text-[12px] text-[var(--ti-warning)]"
         title="Return to active Meeting or Retry Stop" onclick={() => onNavigate("meeting")}>
         {meetingStopNeeded ? "Stop Needed" : meetingNeedsAttention ? "Check Meeting" : "Live Meeting"}

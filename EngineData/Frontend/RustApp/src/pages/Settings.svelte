@@ -18,11 +18,9 @@
   import TranslationFeedbackReview from "../components/settings/TranslationFeedbackReview.svelte";
   import SettingsDiagnostics from "../components/settings/SettingsDiagnostics.svelte";
   import SavedDataInventory from "../components/settings/SavedDataInventory.svelte";
-  import KeybindStatus from "../components/settings/KeybindStatus.svelte";
   import StatusBadge from "../components/ui/StatusBadge.svelte";
-  import StatusRow from "../components/ui/StatusRow.svelte";
 
-  type SettingsTab = "meeting" | "translation" | "keybinds" | "saved-data" | "appearance" | "advanced";
+  type SettingsTab = "meeting" | "translation" | "saved-data";
 
   let {
     tab,
@@ -211,7 +209,7 @@
   // when opening Appearance, transcript preferences, or diagnostics summaries.
   // untrack prevents the async loaders' own busy flags from retriggering this effect.
   $effect(() => {
-    if (tab !== "meeting") return;
+    if (tab !== "meeting") { diagnosticsOpen = false; return; }
     untrack(() => {
       void loadDevices();
       void loadRouteStatus();
@@ -220,16 +218,23 @@
 </script>
 
 <section class="min-h-0">
-  <div class={"ti-page " + (tab === "meeting" ? "max-w-[900px]" : "")}>
+  <div class="ti-page max-w-[900px]">
     <header class="ti-page-header">
       <div>
-        <h2 class="ti-page-title">{tab === "meeting" ? "Voice & Audio" : tab === "translation" ? "Meeting & Transcript" : tab === "keybinds" ? "Keybinds" : tab === "saved-data" ? "Saved Data" : tab === "appearance" ? "Appearance" : "Help & Diagnostics"}</h2>
-        <p class="ti-page-copy">{tab === "meeting" ? "Set up audio for translation." : tab === "translation" ? "Transcript presentation and floating caption preferences." : tab === "keybinds" ? "Review saved keyboard shortcuts. Editing is not available yet." : tab === "saved-data" ? "Review local storage usage without changing or deleting files." : tab === "appearance" ? "Review the current interface defaults." : "Review setup health and recovery options."}</p>
+        <h2 class="ti-page-title">{tab === "meeting" ? "Voice & Audio" : tab === "translation" ? "General" : "Data"}</h2>
+        {#if tab === "meeting"}<p class="ti-page-copy">Set up audio for translation.</p>{/if}
       </div>
     </header>
       <div id="settings-category-panel" class="min-w-0" role="region"
-        aria-label={tab === "meeting" ? "Voice & Audio settings" : tab === "translation" ? "Meeting & Transcript settings" : tab === "keybinds" ? "Keybind settings" : tab === "saved-data" ? "Saved Data settings" : tab === "appearance" ? "Appearance settings" : "Help and diagnostics"}>
-    {#if tab === "meeting"}
+        aria-label={tab === "meeting" ? "Voice & Audio settings" : tab === "translation" ? "General settings" : "Data settings"}>
+    {#if tab === "meeting" && diagnosticsOpen}
+      <SettingsDiagnostics
+        {snapshot} {setupBusy} {diagnosticsLoading}
+        refreshRevision={diagnosticsRefreshRevision}
+        onRefreshDiagnostics={refreshDiagnostics} {onSetupAction}
+        onBack={() => { diagnosticsOpen = false; }}
+      />
+    {:else if tab === "meeting"}
       <article class="grid min-w-0 gap-5 pt-2" aria-label="Voice and audio configuration">
         {#if engineNeedsReconfirmation || settings.translation_engine === "codex"}
           <MeetingTranslationEngine
@@ -362,6 +367,12 @@
             />
           </div>
         </section>
+        {#if !snapshot.readiness.meetingReady || routeCheck === "unavailable" || routeCheck === "setup_needed" || engineNeedsReconfirmation}
+          <div class="flex flex-wrap items-center justify-between gap-3" role="group" aria-label="Setup recovery">
+            <p class="m-0 text-[13px] text-[var(--ti-text-muted)]">Need help with setup?</p>
+            <button type="button" class="ti-button ti-button-secondary" disabled={diagnosticsLoading} onclick={() => void refreshDiagnostics()}>{diagnosticsLoading ? "Opening..." : "Open Diagnostics"}</button>
+          </div>
+        {/if}
       </article>
     {:else if tab === "translation"}
       <div class="grid min-w-0 gap-7">
@@ -376,67 +387,11 @@
           <FloatingCaptionPreferences {onNotice} />
         </section>
       </div>
-    {:else if tab === "keybinds"}
-      <KeybindStatus />
-    {:else if tab === "saved-data"}
-      <SavedDataInventory />
-    {:else if tab === "appearance"}
-      <section class="grid gap-5" aria-label="Current appearance">
-        <h3 class="m-0 text-[16px] font-semibold">Interface Appearance</h3>
-        <dl class="grid grid-cols-1 gap-x-6 gap-y-4 border-y border-[var(--ti-border)] py-4 sm:grid-cols-2">
-          <div>
-            <dt class="text-[12px] text-[var(--ti-text-muted)]">Color theme</dt>
-            <dd class="m-0 mt-1 text-[13px] font-medium">Dark</dd>
-          </div>
-          <div>
-            <dt class="text-[12px] text-[var(--ti-text-muted)]">Interface density</dt>
-            <dd class="m-0 mt-1 text-[13px] font-medium">Comfortable</dd>
-          </div>
-          <div>
-            <dt class="text-[12px] text-[var(--ti-text-muted)]">Motion</dt>
-            <dd class="m-0 mt-1 text-[13px] font-medium">Follows reduced-motion preference</dd>
-          </div>
-          <div>
-            <dt class="text-[12px] text-[var(--ti-text-muted)]">Selected accent</dt>
-            <dd class="m-0 mt-1 text-[13px] font-medium">TranslateIT blue</dd>
-          </div>
-        </dl>
-        <p class="m-0 text-[13px] leading-6 text-[var(--ti-text-muted)]">
-          These settings are read-only. Customize message bubbles in Meeting & Transcript.
-        </p>
-      </section>
-    {:else if !diagnosticsOpen}
-      <article class="ti-panel overflow-hidden">
-        <header class="border-b border-[var(--ti-border)] bg-[var(--ti-surface-soft)] px-5 py-4">
-          <h3 class="m-0 text-[16px] font-semibold">Meeting readiness</h3>
-          <p class="mb-0 mt-1 text-[13px] leading-5 text-[var(--ti-text-muted)]">Check the current setup. Open Diagnostics only if you need to investigate a problem.</p>
-        </header>
-
-        <div class="divide-y divide-[var(--ti-border)]">
-          <StatusRow
-            label="Meeting translation"
-            value="Indonesian voice → English voice"
-            detail="Checks the microphone, voice, and connection needed for calls."
-            status={snapshot.readiness.meetingReady ? "Ready" : snapshot.readiness.meetingStatus}
-            tone={snapshot.readiness.meetingReady ? "good" : snapshot.readiness.level === "unavailable" ? "danger" : snapshot.readiness.level === "checking" ? "neutral" : "warning"}
-          />
-        </div>
-
-        <footer class="flex justify-end border-t border-[var(--ti-border)] bg-[var(--ti-surface-soft)] px-5 py-4">
-          <button type="button" class="ti-button ti-button-secondary" disabled={diagnosticsLoading} onclick={() => void refreshDiagnostics()}>{diagnosticsLoading ? "Opening..." : "Open Diagnostics"}</button>
-        </footer>
-      </article>
-      <TranslationFeedbackReview {onNotice} />
     {:else}
-      <SettingsDiagnostics
-        {snapshot}
-        {setupBusy}
-        {diagnosticsLoading}
-        refreshRevision={diagnosticsRefreshRevision}
-        onRefreshDiagnostics={refreshDiagnostics}
-        {onSetupAction}
-        onBack={() => { diagnosticsOpen = false; }}
-      />
+      <div class="grid min-w-0 gap-5">
+        <SavedDataInventory />
+        <TranslationFeedbackReview {onNotice} />
+      </div>
     {/if}
       </div>
   </div>

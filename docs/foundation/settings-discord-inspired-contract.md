@@ -13,18 +13,9 @@ Scope: Settings IA, interaction safety, feature preservation. This is not a clai
 - Do not present simulated hardware, volume control, Push-to-Talk, keybinds, or data management as native functionality.
 - Keep Discord-inspired navigation, density, familiar icons and discoverability without copying branding.
 
-## Information architecture (target)
-1. Voice & Audio
-2. Translation
-3. Transcript
-4. Keybinds
-5. Saved Data
-6. Appearance
-7. Privacy
-8. Advanced / Diagnostics
-9. About
+## Information architecture
 
-Current source retains six categories: Voice & Audio, Meeting & Transcript, Keybinds, Saved Data, Appearance, and Help & Diagnostics. Keybinds, Saved Data and global Appearance remain read-only where editing is not implemented. The target list above is not an instruction to add empty tabs.
+Production source exposes Settings (General, Voice & Audio, Data) and Setup (My Voice) in one sidebar. Back to Home uses guarded Live Meeting navigation; Meeting controls and Ctrl+K are retained. General still uses existing transcript/caption editors pending the approved simplification. Diagnostics remains available on setup/readiness problems in Voice & Audio, and legacy saved feedback review remains in Data. Voice Actor and Data management extensions are pending. Source only; native behavior is not verified.
 
 ## Voice & Audio: one page, grouped sections
 A. Microphone Input — native input device selection, Windows Default, missing/ambiguous endpoint warnings, microphone test.

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { AudioLines, Captions, Mic, Settings, Palette, HardDrive, Keyboard, ArrowLeft, Hash } from "@lucide/svelte";
+  import { AudioLines, Mic, Settings, HardDrive, Hash } from "@lucide/svelte";
   import type { AppRoute } from "../../app/shared/types";
   import type { RuntimeSettings } from "../../app/shared/types";
   import SidebarUserControls from "./SidebarUserControls.svelte";
@@ -8,7 +8,7 @@
   import TranslateITMark from "../brand/TranslateITMark.svelte";
 
   type MeetingSection = "live" | "last" | "session";
-  type SettingsTab = "meeting" | "translation" | "keybinds" | "saved-data" | "appearance" | "advanced";
+  type SettingsTab = "meeting" | "translation" | "saved-data";
 
   let {
     active, presence, meetingSection, settingsTab, meetingLive = false,
@@ -49,12 +49,9 @@
   } = $props();
 
   const settingItems = [
+    { id: "translation" as const, label: "General", icon: Settings },
     { id: "meeting" as const, label: "Voice & Audio", icon: Mic },
-    { id: "translation" as const, label: "Meeting & Transcript", icon: Captions },
-    { id: "keybinds" as const, label: "Keybinds", icon: Keyboard },
-    { id: "saved-data" as const, label: "Saved Data", icon: HardDrive },
-    { id: "appearance" as const, label: "Appearance", icon: Palette },
-    { id: "advanced" as const, label: "Help & Diagnostics", icon: Settings },
+    { id: "saved-data" as const, label: "Data", icon: HardDrive },
   ];
 
   const startSelected = $derived(active === "meeting" && meetingSection === "live"
@@ -78,21 +75,25 @@
   </button>
 
   <nav class="ti-primary-navigation min-h-0 flex-1 overflow-y-auto px-2.5 py-4" aria-label="Workspace navigation">
-    {#if active === "settings"}
-      <button type="button" class="ti-channel-item mb-5 w-full" aria-label="Back to Live Meeting" onclick={() => onMeetingSection("live")}>
-        <ArrowLeft size={17} aria-hidden="true" />
-        <span>Back to Meeting</span>
-      </button>
-      <p class="ti-channel-heading mb-2 px-2 text-[11px] font-semibold uppercase tracking-[0.09em]">USER SETTINGS</p>
+    {#if active === "settings" || active === "my-voice"}
+      <p class="ti-channel-heading mb-2 px-2 text-[11px] font-semibold uppercase tracking-[0.09em]">SETTINGS</p>
       {#each settingItems as item}
         {@const Icon = item.icon}
-        <button type="button" class={"ti-channel-item mb-0.5 min-h-10 w-full rounded-[var(--ti-radius-md)] transition-colors " + (settingsTab === item.id ? "is-active" : "")}
-          aria-current={settingsTab === item.id ? "page" : undefined}
-          aria-label={item.label} aria-controls="settings-category-panel" onclick={() => onSettingsTab(item.id)}>
+        <button type="button" class={"ti-channel-item mb-0.5 min-h-10 w-full rounded-[var(--ti-radius-md)] transition-colors " + (active === "settings" && settingsTab === item.id ? "is-active" : "")}
+          aria-current={active === "settings" && settingsTab === item.id ? "page" : undefined}
+          aria-label={item.label} aria-controls={active === "settings" ? "settings-category-panel" : undefined} onclick={() => onSettingsTab(item.id)}>
           <Icon size={18} strokeWidth={1.8} aria-hidden="true" />
           <span class="truncate">{item.label}</span>
         </button>
       {/each}
+      <div class="mx-2 my-4 border-t border-[var(--ti-border)]"></div>
+      <p class="ti-channel-heading mb-2 px-2 text-[11px] font-semibold uppercase tracking-[0.09em]">SETUP</p>
+      <button type="button" class={"ti-channel-item w-full " + (active === "my-voice" ? "is-active" : "")}
+        aria-current={active === "my-voice" ? "page" : undefined}
+        onclick={() => onNavigate("my-voice")}>
+        <AudioLines size={18} strokeWidth={1.8} aria-hidden="true"/>
+        <span>My Voice</span>
+      </button>
     {:else}
       <p class="ti-channel-heading">HOME</p>
       <button type="button" class={"ti-channel-item w-full " + (startSelected ? "is-active" : "")}
@@ -101,12 +102,7 @@
         <Hash size={18} strokeWidth={1.8} aria-hidden="true"/>
         <span>Live Meeting</span>
       </button>
-      <button type="button" class={"ti-channel-item w-full " + (active === "my-voice" ? "is-active" : "")}
-        aria-current={active === "my-voice" ? "page" : undefined}
-        onclick={() => onNavigate("my-voice")}>
-        <AudioLines size={18} strokeWidth={1.8} aria-hidden="true"/>
-        <span>My Voice</span>
-      </button>
+
 
       {#if onOpenSession && onLibraryChange && onDeleteSession}
         <MeetingLibraryNavigation {library} selectedSessionId={navigationSessionId}
@@ -122,6 +118,6 @@
     {muteBusy} {voiceSelectionRevision} {settings} {resourcesLocked} {voiceSelectionLocked}
     {previewReadOnly} {onNavigate} {onToggleMute} {onSettingsChange}
     {onRefresh} {onVoiceChanged}
-    onOpenAudioSettings={() => { onSettingsTab("meeting"); onNavigate("settings"); }}
+    onOpenAudioSettings={() => onSettingsTab("meeting")}
     {onNotice} />
 </aside>
