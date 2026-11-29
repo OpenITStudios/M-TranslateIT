@@ -93,6 +93,24 @@ queue, polling cadence, dependency or transport is introduced.
 
 Microphone capture, optional Meeting Sound, both Meeting consumers and playback share one bounded thread-exit observation (500 ms per owner, 10 ms poll ceiling). Each original resource owner still retains its own handle, cancellation and cleanup decisions. Incoming and outbound consumers share their identical bounded join procedure, including sticky join failure and already-joined retry; their session/generation matching and producer/deferred cleanup remain separate. Playback and Original output still require a present join handle, unlike consumer retry after a verified join. Microphone Stop and failed Start retain the original owner on a failed join or unverified speech producer cleanup; Retry Stop never converts a panicked join into clean release. A confirmed join is not repeated, and verified producer cleanup is not repeated inside the same Stop. Source switching and normal Start share each outbound/playback allocation path under its owner lock; reuse is allowed only for the exact live thread/session/generation (and available playback sender). No automatic replacement, new queue, persistent stream, or change to native callback/scheduling policy.
 
+### Original to TranslateIT runtime reuse
+
+Original Start retains its no-AI behavior. An explicit Live Original source
+switch may initialize the existing helper lifecycle only while the exact
+Meeting session/generation and Local route remain admitted, under updater
+admission and the nonblocking helper mutex. Cold initialization requires no
+native owner, active request, or pending cleanup. It reuses the existing
+lifecycle capability projection and rechecks authority before publishing;
+it never restarts a retained owner or opens models. The public startup
+continues to require verified idle audio ownership. Warm healthy runtime
+and exact Meeting functional readiness retain their existing reuse path.
+The existing scoped functional probe owns model binding and inference.
+Before cutover, fresh canonical preflight, actor proof, Original stream
+health and source authority must still agree. No second simultaneous
+output probe stream or automatic fallback is introduced. Stop revocation
+continues to take priority; native output/cutover and power-race behavior
+remain unverified until integrated Windows acceptance.
+
 ### Meeting Start observation boundaries
 
 The initial Start preflight returns its checked virtual-route observation to

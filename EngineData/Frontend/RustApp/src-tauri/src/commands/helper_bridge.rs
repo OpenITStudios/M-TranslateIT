@@ -6,12 +6,13 @@ use std::sync::TryLockError;
 use crate::commands::diagnostic_trace::trace_command_error;
 use crate::engine::runtime_state::{
     admit_app_runtime_operation, latest_runtime_session_state,
-    runtime_generation_is_authoritative,
+    runtime_generation_is_authoritative, runtime_generation_matches_epoch,
+    observe_runtime_session, APPLICATION_MEETING_OWNER_ID,
 };
 
 use super::helper_bridge_runtime::{
     action_result, runtime, set_blocked, status_from_runtime, stop_child, unix_ms,
-    HelperBridgeActionResult, HelperBridgeStatus,
+    HelperBridgeActionResult, HelperBridgeStatus, HelperBridgeRuntime,
 };
 
 mod functional_probe;
@@ -334,9 +335,9 @@ fn public_worker_start_has_idle_audio_owner() -> bool {
         && state.blocker == "runtime_session:no_active_session"
 }
 
-// A Live Meeting recovery is the ONLY internal helper restart allowed while
-// a Meeting session is active. Recheck its exact generation under the helper
-// mutex, after the scheduler wait and again before process creation.
+// A Live Meeting recovery is the only internal restart path. Cold Original
+// source switching has a narrower empty-lifecycle admission below and never
+// restarts retained work. Recheck recovery generation under the helper mutex.
 fn worker_restart_generation_allowed(recovery_generation: Option<u64>) -> bool {
     recovery_generation
         .map(live_outbound_generation_is_authoritative)
@@ -356,6 +357,79 @@ fn helper_start_denied(
         generation_token,
         runtime_claim: claim.to_string(),
     }
+}
+
+// Both admitted cold paths publish the same lifecycle and capability facts.
+// This is not model residency or functional proof; binding stays scheduled.
+fn initialize_native_helper_lifecycle(runtime: &mut HelperBridgeRuntime) -> HelperBridgeActionResult {
+    #[cfg(windows)]
+    {
+        runtime.state = "ready".into();
+        runtime.last_error = None;
+        let _ = super::helper_bridge_runtime::project_candidate_status(runtime, false);
+        action_result(true, runtime)
+    }
+    #[cfg(not(windows))]
+    {
+        set_blocked(runtime, "Native CUDA requires Windows.", "native_inference:platform_unsupported")
+    }
+}
+
+fn live_original_meeting_scope(generation: u64, session_id: &str) -> bool {
+    !session_id.is_empty() && runtime_generation_matches_epoch(generation)
+        && observe_runtime_session(|snapshot| snapshot.is_some_and(|snapshot| {
+            snapshot.owner_id == APPLICATION_MEETING_OWNER_ID
+                && snapshot.generation == generation && snapshot.session_id == session_id
+                && snapshot.authority_active && snapshot.phase == "live"
+        })).unwrap_or(false)
+        && crate::engine::audio::original_voice_pcm::live_source_matches(generation, true)
+}
+
+// Unlike public idle recovery, a Live Original switch may initialize only
+// an empty cold lifecycle. Never close, replace or clear retained work here.
+fn cold_helper_is_unowned(host: &HelperBridgeRuntime) -> bool {
+    #[cfg(windows)]
+    if host.native_inference.is_some() { return false; }
+    matches!(host.state.as_str(), "not_started" | "stopped")
+        && !host.has_meeting_resources()
+        && host.active_task.is_none() && host.active_request_id.is_none()
+        && host.active_meeting_generation.is_none() && host.active_meeting_lane.is_none()
+        && host.last_error.as_deref() != Some("helper_bridge:cleanup_incomplete")
+}
+
+// Internal only: the explicit source-switch owner calls this while Original
+// is still active. Never use the public idle Start or the restart path here.
+// No model is opened; existing scoped functional preparation owns all inference.
+pub(super) fn initialize_helper_for_original_meeting(
+    generation: u64, session_id: &str,
+) -> Result<(), &'static str> {
+    let _update_admission = admit_app_runtime_operation()?;
+    let admitted = || live_original_meeting_scope(generation, session_id)
+        && super::meeting_session::local_translated_meeting_route_admitted();
+    if !admitted() { return Err("helper_source_switch:scope_not_admitted"); }
+    let mut host = runtime().try_lock().map_err(|_| "helper_source_switch:owner_unavailable")?;
+    if !admitted() || !cold_helper_is_unowned(&host) {
+        return Err("helper_source_switch:cold_owner_not_admitted");
+    }
+    host.generation_token = host.generation_token.saturating_add(1);
+    invalidate_required_outbound_ai_readiness();
+    let started = initialize_native_helper_lifecycle(&mut host);
+    // Capability inspection can race Stop or a power transition. No native
+    // owner was opened; withdraw this unpublished lifecycle before unlock.
+    if !admitted() {
+        host.state = "stopped".into();
+        host.message = "Original Meeting authority changed during helper initialization.".into();
+        host.provider_ready = false;
+        host.cuda_ready = false;
+        host.degraded_mode = false;
+        host.last_error = Some("helper_source_switch:scope_revoked".into());
+        host.updated_unix_ms = unix_ms();
+        return Err("helper_source_switch:scope_revoked");
+    }
+    if !started.ok || host.state != "ready" || !host.provider_ready {
+        return Err("helper_source_switch:capability_unavailable");
+    }
+    Ok(())
 }
 
 fn start_helper_bridge_internal(
@@ -467,17 +541,7 @@ fn start_helper_bridge_internal(
                 clear_any_meeting_outbound_pipeline();
             }
 
-            #[cfg(windows)]
-            {
-                runtime.state = "ready".into();
-                runtime.last_error = None;
-                let _ = super::helper_bridge_runtime::project_candidate_status(&mut runtime, false);
-                action_result(true, &runtime)
-            }
-            #[cfg(not(windows))]
-            {
-                set_blocked(&mut runtime, "Native CUDA requires Windows.", "native_inference:platform_unsupported")
-            }
+            initialize_native_helper_lifecycle(&mut runtime)
         }
         Err(_) => HelperBridgeActionResult {
             ok: false,
@@ -803,6 +867,7 @@ mod worker_restart_admission_tests {
     use super::{
         public_worker_start_has_idle_audio_owner, runtime, start_helper_bridge,
         start_helper_bridge_internal, worker_restart_generation_allowed,
+        cold_helper_is_unowned, live_original_meeting_scope,
     };
     use super::super::helper_bridge_runtime::{stop_child, HelperBridgeRuntime};
     use crate::engine::runtime_state::{
@@ -816,6 +881,61 @@ mod worker_restart_admission_tests {
         let mut owner = runtime().lock().expect("canonical helper lock");
         assert!(stop_child(&mut owner), "do not discard an unclosed native helper");
         *owner = HelperBridgeRuntime::default();
+    }
+
+    #[test]
+    fn cold_source_switch_requires_unowned_stopped_lifecycle() {
+        let mut host = HelperBridgeRuntime::default();
+        assert!(cold_helper_is_unowned(&host));
+        host.state = "stopped".into();
+        assert!(cold_helper_is_unowned(&host));
+        host.pending_meeting_cleanup_session_id = Some("old".into());
+        assert!(!cold_helper_is_unowned(&host));
+        host.pending_meeting_cleanup_session_id = None;
+        host.active_request_id = Some("standalone".into());
+        assert!(!cold_helper_is_unowned(&host));
+        host.active_request_id = None;
+        host.active_meeting_generation = Some(7);
+        assert!(!cold_helper_is_unowned(&host));
+        host.active_meeting_generation = None;
+        host.last_error = Some("helper_bridge:cleanup_incomplete".into());
+        assert!(!cold_helper_is_unowned(&host));
+        host.last_error = None;
+        for state in ["ready", "blocked", "error"] {
+            host.state = state.into();
+            assert!(!cold_helper_is_unowned(&host));
+        }
+    }
+
+    #[test]
+    fn cold_source_switch_scope_requires_exact_live_original_meeting() {
+        use crate::engine::audio::original_voice_pcm;
+        let _serial = runtime_test_guard();
+        let _ = clear_runtime_session_state();
+        let mic = begin_mic_test_session().snapshot.expect("mic owner");
+        assert!(!live_original_meeting_scope(mic.generation, &mic.session_id));
+        let _ = clear_runtime_session_if_generation(mic.generation);
+
+        let meeting = begin_application_meeting_session().snapshot.expect("Meeting owner");
+        let generation = meeting.generation;
+        let id = meeting.session_id;
+        original_voice_pcm::register_translated(generation).unwrap();
+        original_voice_pcm::begin(generation, 2).unwrap();
+        assert!(!live_original_meeting_scope(generation, &id), "Starting is not Live");
+        let live = commit_application_meeting_session_live(generation, false, "source switch fixture");
+        assert!(live.blocker.is_empty());
+        assert!(live_original_meeting_scope(generation, &id));
+        assert!(!live_original_meeting_scope(generation, "foreign"));
+        assert!(!live_original_meeting_scope(generation + 1, &id));
+        assert!(!start_helper_bridge().ok, "public startup remains idle-only");
+        original_voice_pcm::stop(generation);
+        assert!(!live_original_meeting_scope(generation, &id));
+        original_voice_pcm::begin(generation, 4).unwrap();
+        assert!(live_original_meeting_scope(generation, &id));
+        let _ = revoke_runtime_session_authority(generation, "fixture Stop");
+        assert!(!live_original_meeting_scope(generation, &id));
+        original_voice_pcm::stop(generation);
+        let _ = clear_runtime_session_if_generation(generation);
     }
 
     #[test]

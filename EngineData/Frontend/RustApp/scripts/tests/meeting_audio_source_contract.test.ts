@@ -57,6 +57,40 @@ test("Original mode starts under existing Meeting ownership without AI", () => {
   assert.match(sources, /prepare_required_outbound_ai_runtime\(generation\)/);
 });
 
+
+test("cold Original source activation reuses lifecycle without public restart or model loading", () => {
+  const helper = read("src-tauri/src/commands/helper_bridge.rs");
+  const source = read("src-tauri/src/commands/meeting_session/audio_source.rs");
+  const cold = helper.slice(helper.indexOf("pub(super) fn initialize_helper_for_original_meeting("), helper.indexOf("fn start_helper_bridge_internal("));
+  const scope = helper.slice(helper.indexOf("fn live_original_meeting_scope("), helper.indexOf("fn cold_helper_is_unowned("));
+  const empty = helper.slice(helper.indexOf("fn cold_helper_is_unowned("), helper.indexOf("pub(super) fn initialize_helper_for_original_meeting("));
+  assert.match(scope, /runtime_generation_matches_epoch\(generation\)/);
+  assert.match(scope, /snapshot\.generation == generation && snapshot\.session_id == session_id/);
+  assert.match(scope, /snapshot\.authority_active && snapshot\.phase == "live"/);
+  assert.match(scope, /live_source_matches\(generation, true\)/);
+  assert.match(empty, /host\.native_inference\.is_some\(\)/);
+  assert.match(empty, /!host\.has_meeting_resources\(\)/);
+  assert.match(empty, /host\.active_request_id\.is_none\(\)/);
+  assert.match(cold, /admit_app_runtime_operation\(\)\?/);
+  assert.match(cold, /local_translated_meeting_route_admitted\(\)/);
+  const lock = cold.indexOf("runtime().try_lock()");
+  const check = cold.indexOf("!admitted() || !cold_helper_is_unowned(&host)");
+  const init = cold.indexOf("initialize_native_helper_lifecycle(&mut host)");
+  const recheck = cold.indexOf("if !admitted()", init);
+  assert.ok(lock >= 0 && check > lock && init > check && recheck > init);
+  assert.match(cold.slice(recheck), /host\.state = "stopped"/);
+  assert.doesNotMatch(cold, /stop_child\(|clear_any_meeting_outbound_pipeline\(|open_voice_candidate\(|start_helper_bridge_internal\(/);
+  const switcher = source.slice(source.indexOf('if requested == "translateit" {'), source.indexOf("let Ok(epoch)"));
+  const activate = switcher.indexOf("initialize_helper_for_original_meeting(generation, &session_id)");
+  const probe = switcher.indexOf("prepare_required_outbound_ai_runtime(generation)");
+  const preflight = switcher.indexOf("build_preflight().ready_for_start");
+  const cutover = switcher.indexOf("stop_original_voice_output(generation)");
+  assert.ok(activate >= 0 && probe > activate && preflight > probe && cutover > preflight);
+  assert.match(switcher, /matches!\(helper\.state\.as_str\(\), "stopped" \| "not_started"\)/);
+  assert.match(switcher.slice(preflight, cutover), /original_voice_output_healthy\(generation\) != Some\(true\)/);
+  assert.doesNotMatch(switcher, /\bstart_helper_bridge\(/);
+});
+
 test("One session uses bounded cleanup, no silent raw speech fallback", () => {
   const source = read("src-tauri/src/commands/meeting_session/audio_source.rs");
   const output = read("src-tauri/src/engine/audio/original_voice_pcm.rs");

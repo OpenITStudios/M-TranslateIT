@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use crate::engine::audio::finalized_utterance::reset_finalized_outbound_speech_boundary;
 use crate::engine::audio::meeting_output::{
     cancel_meeting_output_for_generation, start_original_voice_output, stop_original_voice_output,
+    original_voice_output_healthy,
 };
 use crate::engine::audio::original_voice_pcm;
 use crate::engine::runtime_state::{
@@ -12,7 +13,7 @@ use crate::engine::runtime_state::{
 };
 use super::super::helper_bridge::{
     get_helper_bridge_status, prepare_required_outbound_ai_runtime,
-    required_outbound_voice_actor_token, start_helper_bridge,
+    required_outbound_voice_actor_token, initialize_helper_for_original_meeting,
 };
 use super::consumer_runtime::ensure_meeting_outbound_consumer;
 use super::playback_runtime::ensure_meeting_playback_runtime;
@@ -180,8 +181,7 @@ pub(super) fn set_source(requested: &str) -> MeetingAudioSourceActionResult {
         }
         let mut helper = get_helper_bridge_status();
         if matches!(helper.state.as_str(), "stopped" | "not_started") {
-            let started = start_helper_bridge();
-            if !started.ok {
+            if initialize_helper_for_original_meeting(generation, &session_id).is_err() {
                 return response(false, Some(generation),
                     "Translation runtime could not start. Original Microphone stays active.");
             }
@@ -211,10 +211,23 @@ pub(super) fn set_source(requested: &str) -> MeetingAudioSourceActionResult {
             return response(false, Some(generation),
                 "Translation output could not initialize. Original Microphone stays active.");
         }
-        if !still_live(generation, &session_id)
-            || reset_finalized_outbound_speech_boundary(&session_id, generation).is_none()
+        // Reuse canonical current preflight: the generation-bound virtual
+        // route, microphone, Local admission and functional capability must
+        // still hold after preparation. Do not open a second output probe
+        // stream while the verified Original stream owns the endpoint.
+        if !super::preflight::build_preflight().ready_for_start
+            || required_outbound_voice_actor_token(generation).is_none()
+            || original_voice_output_healthy(generation) != Some(true)
+            || !still_live(generation, &session_id)
+            || !original_voice_pcm::live_source_matches(generation, true)
         {
+            return response(false, Some(generation), "Translation prerequisites changed. Audio source was not switched.");
+        }
+        if reset_finalized_outbound_speech_boundary(&session_id, generation).is_none() {
             return response(false, Some(generation), "Could not reset the speech boundary.");
+        }
+        if !still_live(generation, &session_id) {
+            return response(false, Some(generation), "Meeting stopped during source switching.");
         }
         if !stop_original_voice_output(generation) {
             return require_stop(generation, "Original output cleanup failed during source switching.");

@@ -138,7 +138,9 @@ test("candidate readiness updates runtime directly and emits JSON only for expli
   assert.doesNotMatch(project, /worker_bool\(&projected|worker_text\(&projected/);
   const startup = readFileSync(new URL("../../src-tauri/src/commands/helper_bridge.rs", import.meta.url), "utf8");
   const native = readFileSync(new URL("../../src-tauri/src/commands/helper_bridge/transport/native.rs", import.meta.url), "utf8");
-  assert.match(startup, /project_candidate_status\(&mut runtime, false\)/);
+  assert.match(startup, /project_candidate_status\(runtime, false\)/);
+  assert.match(startup, /initialize_native_helper_lifecycle\(&mut runtime\)/);
+  assert.match(startup, /initialize_native_helper_lifecycle\(&mut host\)/);
   assert.match(native, /project_candidate_status\(&mut host, true\)/);
 });
 

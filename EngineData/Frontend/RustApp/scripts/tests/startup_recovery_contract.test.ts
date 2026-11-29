@@ -157,7 +157,7 @@ test("worker restart admission is native, generation-scoped, and updater-safe", 
 
   const recheck = internal.indexOf("helper_restart_denied_after_cleanup_generation_revoke");
   const markerReset = internal.indexOf("clear_any_meeting_outbound_pipeline();");
-  const ready = internal.indexOf('runtime.state = "ready".into();');
+  const ready = internal.indexOf("initialize_native_helper_lifecycle(&mut runtime)");
   assert.ok(recheck > 0 && markerReset > recheck && ready > markerReset,
     "a revoked Meeting generation cannot clear live admission or initialize a replacement native lifecycle");
   assert.doesNotMatch(internal, /command\.spawn\(|Command::new/);
@@ -275,7 +275,7 @@ test("no-snapshot Meeting orphan must be reconciled before native Stop and Close
     helper.indexOf("pub fn start_helper_bridge()"),
   );
   const lateGenerationCheck = workerStart.lastIndexOf("if !worker_restart_generation_allowed(recovery_generation)");
-  const workerReady = workerStart.indexOf('runtime.state = "ready".into();');
+  const workerReady = workerStart.indexOf("initialize_native_helper_lifecycle(&mut runtime)");
   assert.ok(lateGenerationCheck >= 0 && workerReady > lateGenerationCheck,
     "a revoked Live generation cannot initialize a replacement native lifecycle");
   assert.match(workerStart, /runtime\.has_meeting_resources\(\)/);
