@@ -120,6 +120,9 @@ pub(super) fn failed_required_outbound_task_invalidates_cache(
         && response.generation_token == 0 && response.task == task
         && (blocker.starts_with("helper_scheduler:admission_capacity_exceeded:")
             || blocker.starts_with("helper_scheduler:wait_deadline_exceeded:")
+            || (priority == HelperTaskPriority::MeetingOutbound
+                && task == "transcribe"
+                && blocker == crate::commands::helper_bridge_runtime::SCHEDULER_OUTBOUND_EXPIRED)
             || (task == "status" && blocker == "helper_bridge:status_busy"))
     {
         return false;

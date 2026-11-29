@@ -5,6 +5,7 @@ use crate::engine::runtime_state::runtime_generation_matches_epoch;
 
 pub(crate) const SCHEDULER_SCOPE_REVOKED: &str = "helper_scheduler:meeting_scope_revoked";
 pub(crate) const SCHEDULER_DEFERRED_EXPIRED: &str = "helper_scheduler:deferred_incoming_expired";
+pub(crate) const SCHEDULER_OUTBOUND_EXPIRED: &str = "helper_scheduler:outbound_admission_expired";
 pub(crate) const SCHEDULER_INCOMING_DEFERRED: &str = "helper_scheduler:incoming_deferred_for_outbound";
 
 pub const HELPER_SCHEDULER_TOTAL_ADMISSION_CAP: u32 = 8;
@@ -31,7 +32,7 @@ impl HelperTaskPriority {
         }
     }
 
-    fn scheduler_wait_deadline_ms(self) -> u64 {
+    pub(crate) fn scheduler_wait_deadline_ms(self) -> u64 {
         match self {
             Self::MeetingOutbound => HELPER_SCHEDULER_MEETING_OUTBOUND_WAIT_MS,
             Self::MeetingIncoming => HELPER_SCHEDULER_MEETING_INCOMING_WAIT_MS,
@@ -201,7 +202,7 @@ fn acquire_scoped_permit_with_deadline(
     priority: HelperTaskPriority,
     wait_deadline: Duration,
     generation: Option<u64>,
-    deferred_deadline: Option<Instant>,
+    admission_deadline: Option<Instant>,
     source_epoch: Option<u64>,
 ) -> Result<HelperTaskPermit, String> {
     let wait_started = Instant::now();
@@ -218,8 +219,13 @@ fn acquire_scoped_permit_with_deadline(
     if scope_revoked() {
         return Err(SCHEDULER_SCOPE_REVOKED.to_string());
     }
-    if deferred_deadline.is_some_and(|deadline| Instant::now() >= deadline) {
-        return Err(SCHEDULER_DEFERRED_EXPIRED.to_string());
+    let age_blocker = if source_epoch.is_some() {
+        SCHEDULER_OUTBOUND_EXPIRED
+    } else {
+        SCHEDULER_DEFERRED_EXPIRED
+    };
+    if admission_deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+        return Err(age_blocker.to_string());
     }
     let incoming_must_yield = || priority == HelperTaskPriority::MeetingIncoming
         && generation.is_some()
@@ -248,17 +254,17 @@ fn acquire_scoped_permit_with_deadline(
             return Err(SCHEDULER_SCOPE_REVOKED.to_string());
         }
         let remaining = wait_deadline.saturating_sub(wait_started.elapsed());
-        let deferred_remaining = deferred_deadline.map(|deadline| deadline.saturating_duration_since(Instant::now()));
-        let deferred_expired = deferred_remaining.is_some_and(|budget| budget.is_zero());
-        if deferred_expired || remaining.is_zero() {
+        let age_remaining = admission_deadline.map(|deadline| deadline.saturating_duration_since(Instant::now()));
+        let age_expired = age_remaining.is_some_and(|budget| budget.is_zero());
+        if age_expired || remaining.is_zero() {
             if registered {
                 scheduler_waiting_decrement(&mut state, priority);
                 wake.notify_all();
             }
-            return Err(if deferred_expired { SCHEDULER_DEFERRED_EXPIRED.to_string() }
+            return Err(if age_expired { age_blocker.to_string() }
                 else { scheduler_wait_deadline_error(priority, wait_deadline) });
         }
-        let remaining = deferred_remaining.map_or(remaining, |budget| remaining.min(budget));
+        let remaining = age_remaining.map_or(remaining, |budget| remaining.min(budget));
 
         // A waiting optional request yields before claiming a permit. The
         // transport's post-permit fence still covers a concurrent claim.
@@ -337,11 +343,11 @@ pub fn acquire_helper_task_permit(
 // Callers establish exact session authority before queuing. The epoch is
 // only a cancellation fence; the existing post-permit authority check stays.
 pub(crate) fn acquire_scoped_helper_task_permit(
-    priority: HelperTaskPriority, generation: Option<u64>, deferred_deadline: Option<Instant>,
+    priority: HelperTaskPriority, generation: Option<u64>, admission_deadline: Option<Instant>,
     source_epoch: Option<u64>,
 ) -> Result<HelperTaskPermit, String> {
     acquire_scoped_permit_with_deadline(
-        priority, Duration::from_millis(priority.scheduler_wait_deadline_ms()), generation, deferred_deadline, source_epoch,
+        priority, Duration::from_millis(priority.scheduler_wait_deadline_ms()), generation, admission_deadline, source_epoch,
     )
 }
 
@@ -679,6 +685,40 @@ mod scheduler_policy_tests {
         let next = acquire_helper_task_permit(HelperTaskPriority::Text).unwrap();
         assert_eq!(next.request_id(), "helper-2");
         drop(next);
+        let _ = clear_runtime_session_if_generation(generation);
+        reset_scheduler();
+    }
+
+    #[test]
+    fn outbound_admission_age_expires_without_claiming_a_permit() {
+        use crate::engine::audio::original_voice_pcm;
+        use crate::engine::runtime_state::{begin_application_meeting_session,
+            clear_runtime_session_state, clear_runtime_session_if_generation};
+        let _serial = scheduler_test_guard();
+        reset_scheduler();
+        let _ = clear_runtime_session_state();
+        let generation = begin_application_meeting_session().snapshot.expect("Meeting").generation;
+        original_voice_pcm::register_translated(generation).unwrap();
+        let epoch = original_voice_pcm::translated_epoch(generation).unwrap();
+        let expired = acquire_scoped_permit_with_deadline(
+            HelperTaskPriority::MeetingOutbound, Duration::from_secs(1),
+            Some(generation), Some(Instant::now()), Some(epoch),
+        );
+        assert_eq!(expired.err().as_deref(), Some(SCHEDULER_OUTBOUND_EXPIRED));
+        let active = acquire_helper_task_permit(HelperTaskPriority::Diagnostic).unwrap();
+        let expired = acquire_scoped_permit_with_deadline(
+            HelperTaskPriority::MeetingOutbound, Duration::from_secs(1),
+            Some(generation), Some(Instant::now() + Duration::from_millis(25)), Some(epoch),
+        );
+        assert_eq!(expired.err().as_deref(), Some(SCHEDULER_OUTBOUND_EXPIRED));
+        {
+            let state = scheduler().0.lock().unwrap();
+            assert!(state.active);
+            assert_eq!(state.waiting_meeting_outbound, 0);
+            assert_eq!(state.next_request_sequence, 1);
+        }
+        drop(active);
+        original_voice_pcm::stop(generation);
         let _ = clear_runtime_session_if_generation(generation);
         reset_scheduler();
     }

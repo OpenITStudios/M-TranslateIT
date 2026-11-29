@@ -3,7 +3,7 @@ use std::cell::{Cell, RefCell};
 
 #[cfg(windows)]
 mod native;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crate::engine::audio::finalized_utterance::{finalized_asr_frame_rejection, FinalizedMeetingUtterance};
 
@@ -23,7 +23,7 @@ use super::{
     worker_message, HelperBridgeWorkerResponse,
 };
 use super::super::helper_bridge_runtime::{
-    acquire_scoped_helper_task_permit, apply_inference_result, clear_active_request, SCHEDULER_SCOPE_REVOKED, SCHEDULER_DEFERRED_EXPIRED, SCHEDULER_INCOMING_DEFERRED,
+    acquire_scoped_helper_task_permit, apply_inference_result, clear_active_request, SCHEDULER_SCOPE_REVOKED, SCHEDULER_DEFERRED_EXPIRED, SCHEDULER_OUTBOUND_EXPIRED, SCHEDULER_INCOMING_DEFERRED,
     runtime, runtime_claim, unix_ms,
     worker_response_deadline_for_priority,
     HelperBridgeRuntime, HelperTaskPermit, HelperTaskPriority,
@@ -116,6 +116,12 @@ fn expired_deferred_response(task: &str, request_id: &str, priority: HelperTaskP
     standalone_blocked_response(task, request_id, priority, "expired",
         SCHEDULER_DEFERRED_EXPIRED,
         "Deferred incoming Meeting work expired before native inference.")
+}
+
+fn expired_outbound_admission_response(task: &str, request_id: &str, priority: HelperTaskPriority) -> HelperBridgeWorkerResponse {
+    standalone_blocked_response(task, request_id, priority, "expired",
+        SCHEDULER_OUTBOUND_EXPIRED,
+        "Finalized outbound speech expired before inference admission.")
 }
 
 fn incoming_deferred_response(task: &str, request_id: &str) -> HelperBridgeWorkerResponse {
@@ -270,13 +276,18 @@ enum NativeVoiceIo<'a> {
 pub(in crate::commands) struct OutboundTransaction<'a> {
     turn: MeetingTurnIdentity<'a>,
     source_epoch: u64,
+    admission_deadline: Instant,
     next_stage: usize,
     permit: Option<HelperTaskPermit>,
 }
 
 impl<'a> OutboundTransaction<'a> {
-    pub(in crate::commands) fn new(turn: MeetingTurnIdentity<'a>, source_epoch: u64) -> Self {
-        Self { turn, source_epoch, next_stage: 0, permit: None }
+    pub(in crate::commands) fn new(turn: MeetingTurnIdentity<'a>, source_epoch: u64, finalized_at: Instant) -> Self {
+        // Reuse the existing outbound admission ceiling. Time already spent
+        // in finalized PCM/backpressure cannot renew that waiting budget.
+        let budget = Duration::from_millis(HelperTaskPriority::MeetingOutbound.scheduler_wait_deadline_ms());
+        let admission_deadline = finalized_at.checked_add(budget).unwrap_or(finalized_at);
+        Self { turn, source_epoch, admission_deadline, next_stage: 0, permit: None }
     }
 
     fn matches_stage(&self, turn: MeetingTurnIdentity<'_>, task: &str) -> bool {
@@ -308,12 +319,16 @@ fn send_worker_task_inner(task: &str, mut payload: RequestPayload<'_>, input: Op
         session_id: meeting_session_id, lane: meeting_lane } = admission;
     let deferred_deadline = input.and_then(MeetingInput::deferred_deadline);
     let source_epoch = transaction.as_ref().map(|transaction| transaction.source_epoch);
+    let outbound_admission_deadline = transaction.as_ref()
+        .filter(|transaction| transaction.next_stage == 0)
+        .map(|transaction| transaction.admission_deadline);
+    let admission_deadline = outbound_admission_deadline.or(deferred_deadline);
     let mut local_permit = None;
     let slot = transaction.map(|transaction| &mut transaction.permit).unwrap_or(&mut local_permit);
     let admitted = if slot.is_some() {
         slot.as_mut().expect("existing transaction permit").advance_stage()
     } else {
-        acquire_scoped_helper_task_permit(priority, wait_generation, deferred_deadline, source_epoch)
+        acquire_scoped_helper_task_permit(priority, wait_generation, admission_deadline, source_epoch)
             .map(|permit| { *slot = Some(permit); })
     };
     match admitted {
@@ -323,6 +338,9 @@ fn send_worker_task_inner(task: &str, mut payload: RequestPayload<'_>, input: Op
         }
         Err(error) if error == SCHEDULER_DEFERRED_EXPIRED => {
             return expired_deferred_response(task, "scheduler-expired-before-admission", priority);
+        }
+        Err(error) if error == SCHEDULER_OUTBOUND_EXPIRED => {
+            return expired_outbound_admission_response(task, "scheduler-outbound-expired", priority);
         }
         Err(error) if error == SCHEDULER_SCOPE_REVOKED => {
             let stale = if meeting_generation.is_some() { StaleMeetingScope::Generation } else { StaleMeetingScope::Session };
@@ -349,6 +367,9 @@ fn send_worker_task_inner(task: &str, mut payload: RequestPayload<'_>, input: Op
     let response = (|| -> HelperBridgeWorkerResponse {
     if deferred_deadline_elapsed(deferred_deadline) {
         return expired_deferred_response(task, request_id, priority);
+    }
+    if outbound_admission_deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+        return expired_outbound_admission_response(task, request_id, priority);
     }
     // An incoming request may have entered the scheduler before outbound claimed the
     // pipeline. Re-check after permit acquisition so queued optional work cannot slip
@@ -614,7 +635,10 @@ mod outbound_transaction_tests {
         let turn = MeetingTurnIdentity {
             session_id: "meeting-a", generation: Some(7), event_sequence: 3, utterance_id: 11,
         };
-        let mut transaction = OutboundTransaction::new(turn, 2);
+        let finalized_at = std::time::Instant::now();
+        let mut transaction = OutboundTransaction::new(turn, 2, finalized_at);
+        assert_eq!(transaction.admission_deadline.duration_since(finalized_at),
+            std::time::Duration::from_millis(super::HelperTaskPriority::MeetingOutbound.scheduler_wait_deadline_ms()));
         assert!(transaction.matches_stage(turn, "transcribe"));
         assert!(!transaction.matches_stage(turn, "translate"));
         for foreign in [

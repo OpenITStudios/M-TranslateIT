@@ -114,7 +114,7 @@ test("finalized Meeting PCM enters the existing scheduler and only native infere
   assert.doesNotMatch(incoming, /utterance\.clone\(|drop\(utterance\.frame\)/);
   assert.doesNotMatch(outbound, /utterance\.clone\(|drop\(utterance\.frame\)/);
   const inner = transport.indexOf("fn send_worker_task_inner(");
-  const permit = transport.indexOf("acquire_scoped_helper_task_permit(priority, wait_generation, deferred_deadline, source_epoch)", inner);
+  const permit = transport.indexOf("acquire_scoped_helper_task_permit(priority, wait_generation, admission_deadline, source_epoch)", inner);
   const defer = transport.indexOf("return incoming_deferred_response", permit);
   const nativeDispatch = transport.indexOf("return native::dispatch(", defer);
   const metadata = transport.indexOf("return native::control(", nativeDispatch);
@@ -191,6 +191,18 @@ test("outbound source revocation wakes scheduler admission without releasing ano
   assert.match(scheduler, /fn muted_source_waiter_releases_priority_without_releasing_active_permit/);
 });
 
+test("outbound admission age includes finalized queue time without changing stage deadlines", () => {
+  const scheduler = source("src-tauri/src/commands/helper_bridge_runtime/scheduler.rs");
+  const readiness = source("src-tauri/src/commands/helper_bridge/functional_readiness.rs");
+  assert.match(transport, /finalized_at\.checked_add\(budget\)/);
+  assert.match(transport, /\.filter\(\|transaction\| transaction\.next_stage == 0\)[\s\S]*?\.map\(\|transaction\| transaction\.admission_deadline\)/);
+  assert.match(transport, /outbound_admission_deadline\.or\(deferred_deadline\)/);
+  assert.match(transport, /if outbound_admission_deadline\.is_some_and\([\s\S]*?expired_outbound_admission_response/);
+  assert.match(scheduler, /age_remaining\.map_or\(remaining, \|budget\| remaining\.min\(budget\)\)/);
+  assert.match(scheduler, /fn outbound_admission_age_expires_without_claiming_a_permit/);
+  assert.match(readiness, /priority == HelperTaskPriority::MeetingOutbound\s*&& task == "transcribe"\s*&& blocker == crate::commands::helper_bridge_runtime::SCHEDULER_OUTBOUND_EXPIRED/);
+});
+
 test("outbound transaction retains one admission across stages and releases before playback", () => {
   assert.match(transport, /struct OutboundTransaction[\s\S]*?permit: Option<HelperTaskPermit>/);
   assert.match(transport, /slot\.as_mut\(\)\.expect\("existing transaction permit"\)\.advance_stage\(\)/);
@@ -198,7 +210,7 @@ test("outbound transaction retains one admission across stages and releases befo
   assert.match(transport, /\(RequestPayload::Meeting\(turn\), None\) => turn\.generation\.is_none\(\)/);
   assert.match(transport, /transaction\.complete_stage\(response\.ok\)/);
   assert.match(transport, /self\.next_stage = usize::MAX;\s*drop\(self\.permit\.take\(\)\)/);
-  assert.match(outbound, /OutboundTransaction::new\(turn, source_epoch\)/);
+  assert.match(outbound, /OutboundTransaction::new\(turn, source_epoch, utterance\.finalized_at\)/);
   assert.equal([...outbound.matchAll(/Some\(&mut transaction\)/g)].length, 2);
   const tts = outbound.indexOf("let (tts, native_pcm) = synthesize_meeting_voice(");
   const release = outbound.indexOf("drop(transaction);", tts);

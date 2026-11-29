@@ -50,7 +50,7 @@ test("dequeued outbound PCM cannot acquire a replacement translated source epoch
   assert.match(facade, /process_outbound_pcm\(utterance, source_epoch, noise_suppression_enabled, timing\)/);
   const admission = pipeline.slice(pipeline.indexOf("pub(super) fn process_outbound_pcm("), pipeline.indexOf("fn process_outbound_transcript("));
   assert.doesNotMatch(admission, /translated_epoch\(generation\)/);
-  assert.match(admission, /OutboundTransaction::new\(turn, source_epoch\)/);
+  assert.match(admission, /OutboundTransaction::new\(turn, source_epoch, utterance\.finalized_at\)/);
 });
 
 test("unknown bridge state preserves a safe literal translated-mode fallback", () => {

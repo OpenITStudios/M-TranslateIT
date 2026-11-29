@@ -209,7 +209,7 @@ pub(super) fn process_outbound_pcm(
     let turn = MeetingTurnIdentity {
         session_id, generation: Some(generation), event_sequence, utterance_id,
     };
-    let mut transaction = OutboundTransaction::new(turn, source_epoch);
+    let mut transaction = OutboundTransaction::new(turn, source_epoch, utterance.finalized_at);
     let (asr, _) = send_helper_worker_pcm_task(
         turn,
         "id",

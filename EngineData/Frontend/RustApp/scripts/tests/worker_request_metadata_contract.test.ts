@@ -9,7 +9,7 @@ const native = read("helper_bridge/transport/native.rs");
 const startup = read("helper_bridge.rs");
 
 test("native requests retain scheduler identity, exact Meeting scope and a bounded deadline", () => {
-  assert.match(transport, /acquire_scoped_helper_task_permit\(priority, wait_generation, deferred_deadline, source_epoch\)/);
+  assert.match(transport, /acquire_scoped_helper_task_permit\(priority, wait_generation, admission_deadline, source_epoch\)/);
   assert.match(transport, /permit\.request_id\(\)/);
   assert.match(native, /checked_add\(Duration::from_millis\(ms\)\)/);
   assert.match(native, /scope\(payload\)/);
