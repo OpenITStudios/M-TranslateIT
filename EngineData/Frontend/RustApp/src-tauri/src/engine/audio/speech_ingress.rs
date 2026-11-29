@@ -1,5 +1,6 @@
 //! Owned CPU transport for the canonical finalized producer, never another capture.
 use super::*;
+use crate::engine::audio::evidence::speech_window_levels;
 use crate::engine::audio::pcm_handoff::{PcmDrain, PcmHandoff, PcmLane};
 use crate::engine::audio::silero::{Silero, SpeechWindows};
 use std::sync::atomic::AtomicBool;
@@ -111,19 +112,27 @@ impl SpeechIngress {
                                 break;
                             }
                             state.input_sample_cursor = state.input_sample_cursor.saturating_add(native.len() as u64);
-                            let evidence = AudioEvidenceReport::from_samples(&native);
-                            let accepted = probability >= if state.in_utterance { 0.35 } else { 0.5 };
-                            let clipping = evidence.clipping_ratio > state.profile.gate.max_clipping_ratio;
-                            let gate = VadGateResult { accepted: accepted && !clipping,
-                                reason: if clipping { "rejected_clipping" } else if accepted {
-                                    "silero_speech" } else { "silero_silence" }.to_string(),
-                                evidence };
+                            let levels = speech_window_levels(&native);
+                            let observation = SpeechWindow::from_silero(probability, state.in_utterance,
+                                levels.clipping_ratio > state.profile.gate.max_clipping_ratio);
+                            // Keep the detailed fixture receipt out of production.
                             #[cfg(test)]
                             if let Ok(mut observations) = worker_observations.lock() {
+                                let gate = VadGateResult {
+                                    accepted: observation == SpeechWindow::Speech,
+                                    reason: match observation {
+                                        SpeechWindow::Speech => "silero_speech",
+                                        SpeechWindow::Silence => "silero_silence",
+                                        SpeechWindow::Uncertain => "rejected_clipping",
+                                    }.to_owned(),
+                                    evidence: AudioEvidenceReport::from_samples(&native),
+                                };
                                 observations.push(serde_json::json!({"input_end_sample": state.input_sample_cursor,
                                     "probability": probability, "gate": gate}));
                             }
-                            if ingest_observation(state, &native, &gate.evidence, &gate)? { sync.ready.notify_one(); }
+                            if ingest_speech_window(state, &native, observation, levels.rms, levels.peak)? {
+                                sync.ready.notify_one();
+                            }
                         }
                         #[cfg(test)]
                         worker_processed.fetch_add(pcm.len() as u64, Ordering::Release);

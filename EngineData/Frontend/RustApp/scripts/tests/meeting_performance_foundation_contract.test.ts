@@ -244,3 +244,20 @@ test("Meeting critical path borrows session authority without building diagnosti
   assert.match(status, /observe_runtime_session\(\|snapshot\| incoming_status_update_allowed/);
   assert.match(status, /status\.timing\.take\(\)/);
 });
+
+
+test("production Silero windows compute only clipping and adaptive-boundary levels", () => {
+  const producer = source("src-tauri/src/engine/audio/finalized_utterance.rs");
+  const ingress = source("src-tauri/src/engine/audio/speech_ingress.rs");
+  const evidence = source("src-tauri/src/engine/audio/evidence.rs");
+  const levels = evidence.slice(evidence.indexOf("pub(super) fn speech_window_levels("), evidence.indexOf("// Finalization needs only nonzero peak"));
+  assert.equal((levels.match(/for &sample in samples/g) ?? []).length, 1);
+  assert.match(levels, /sum_square \+= value \* value/);
+  assert.match(levels, /level >= 0\.98/);
+  assert.doesNotMatch(levels, /frame_metrics|AudioEvidenceReport|noise_like_impulse/);
+  assert.match(ingress, /let levels = speech_window_levels\(&native\)/);
+  assert.match(ingress, /#\[cfg\(test\)\]\s*if let Ok\(mut observations\)[\s\S]*?evidence: AudioEvidenceReport::from_samples\(&native\)/);
+  assert.match(ingress, /ingest_speech_window\(state, &native, observation, levels\.rms, levels\.peak\)/);
+  assert.match(producer, /if clipping \{ Self::Uncertain \}[\s\S]*?probability >= if in_utterance \{ 0\.35 \} else \{ 0\.5 \}/);
+  assert.match(producer, /adaptive_end_silence_ms\(&state\.profile, rms, peak\)/);
+});

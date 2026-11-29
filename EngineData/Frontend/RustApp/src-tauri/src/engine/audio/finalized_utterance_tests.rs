@@ -351,6 +351,21 @@ fn preroll_bound_resample_and_safe_retention_are_deterministic() {
 }
 
 #[test]
+fn silero_window_classification_preserves_hysteresis_and_clipping_priority() {
+    for in_utterance in [false, true] {
+        for probability in [0.0, 0.349999, 0.35, 0.499999, 0.5, 1.0, f32::NAN] {
+            for clipping in [false, true] {
+                let accepted = probability >= if in_utterance { 0.35 } else { 0.5 };
+                let expected = if clipping { SpeechWindow::Uncertain }
+                    else if accepted { SpeechWindow::Speech }
+                    else { SpeechWindow::Silence };
+                assert_eq!(SpeechWindow::from_silero(probability, in_utterance, clipping), expected);
+            }
+        }
+    }
+}
+
+#[test]
 fn clipped_burst_during_active_speech_does_not_become_a_silence_boundary() {
     // Pure producer state: no global Meeting generation or audio device needed.
     let mut state = FinalizedProducerState {

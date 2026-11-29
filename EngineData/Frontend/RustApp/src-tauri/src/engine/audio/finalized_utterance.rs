@@ -3,12 +3,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use super::evidence::{finalized_speech_rejected, AudioEvidenceReport};
+use super::evidence::finalized_speech_rejected;
+#[cfg(test)]
+use super::evidence::AudioEvidenceReport;
 use super::resample::MonoFft;
 use super::pcm::{convert_and_downmix, downmix_f32, pcm_i16, safe_sample};
-use super::vad::{runtime_vad_profile, RuntimeVadProfile, VadGateResult};
+use super::vad::{runtime_vad_profile, RuntimeVadProfile};
 #[cfg(test)]
-use super::vad::evaluate_vad_gate;
+use super::vad::{evaluate_vad_gate, VadGateResult};
 use super::{duration_ms, AudioFrame, TARGET_CHANNELS, TARGET_SAMPLE_RATE_HZ};
 use crate::engine::runtime_state::runtime_generation_is_authoritative;
 
@@ -940,6 +942,23 @@ pub fn try_take_finalized_incoming_utterance(
     state.pending.pop_front()
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SpeechWindow {
+    Speech,
+    Silence,
+    Uncertain,
+}
+
+impl SpeechWindow {
+    fn from_silero(probability: f32, in_utterance: bool, clipping: bool) -> Self {
+        if clipping { Self::Uncertain }
+        else if probability >= if in_utterance { 0.35 } else { 0.5 } { Self::Speech }
+        else { Self::Silence }
+    }
+}
+
+// Preserve energy-classified mechanical fixtures; no production fallback.
+#[cfg(test)]
 fn ingest_observation(
     state: &mut FinalizedProducerState,
     samples: &[f32],
@@ -947,11 +966,25 @@ fn ingest_observation(
     gate: &VadGateResult,
 ) -> Result<bool, String> {
     let speech_like = gate.accepted;
-    // A failed quality gate is not itself an end-of-speech observation.
     let silence_like = gate.reason == "silero_silence" || (!speech_like
         && gate.reason != "rejected_clipping"
         && matches!(evidence.reason.as_str(),
             "rejected_silence" | "rejected_low_energy" | "rejected_low_snr"));
+    let observation = if speech_like { SpeechWindow::Speech }
+        else if silence_like { SpeechWindow::Silence }
+        else { SpeechWindow::Uncertain };
+    ingest_speech_window(state, samples, observation, evidence.rms, evidence.peak)
+}
+
+fn ingest_speech_window(
+    state: &mut FinalizedProducerState,
+    samples: &[f32],
+    observation: SpeechWindow,
+    rms: f32,
+    peak: f32,
+) -> Result<bool, String> {
+    let speech_like = observation == SpeechWindow::Speech;
+    let silence_like = observation == SpeechWindow::Silence;
     if !state.in_utterance {
         if speech_like {
             state.in_utterance = true;
@@ -1015,7 +1048,7 @@ fn ingest_observation(
     state.trailing_silence_samples = state.trailing_silence_samples.saturating_add(samples.len());
     let speech_duration_ms = duration_ms(state.speech_samples, state.sample_rate_hz);
     let silence_duration_ms = duration_ms(state.trailing_silence_samples, state.sample_rate_hz);
-    let required_silence_ms = adaptive_end_silence_ms(&state.profile, evidence);
+    let required_silence_ms = adaptive_end_silence_ms(&state.profile, rms, peak);
 
     if silence_duration_ms < required_silence_ms {
         return Ok(false);
@@ -1161,15 +1194,15 @@ fn finalize_current_utterance(state: &mut FinalizedProducerState) -> Result<bool
     Ok(true)
 }
 
-fn adaptive_end_silence_ms(profile: &RuntimeVadProfile, evidence: &AudioEvidenceReport) -> u32 {
+fn adaptive_end_silence_ms(profile: &RuntimeVadProfile, rms: f32, peak: f32) -> u32 {
     let base = profile.minimum_silence_duration_ms.max(1);
     let rms_ratio = if profile.gate.min_rms > 0.0 {
-        evidence.rms / profile.gate.min_rms
+        rms / profile.gate.min_rms
     } else {
         0.0
     };
     let peak_ratio = if profile.gate.min_peak > 0.0 {
-        evidence.peak / profile.gate.min_peak
+        peak / profile.gate.min_peak
     } else {
         0.0
     };

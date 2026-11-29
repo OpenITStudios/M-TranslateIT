@@ -167,6 +167,32 @@ impl AudioEvidenceReport {
     }
 }
 
+// The native speech detector supplies speech presence independently.
+// Only these levels affect clipping and adaptive end-of-speech duration.
+pub(super) struct SpeechWindowLevels {
+    pub rms: f32,
+    pub peak: f32,
+    pub clipping_ratio: f32,
+}
+
+pub(super) fn speech_window_levels(samples: &[f32]) -> SpeechWindowLevels {
+    let mut sum_square = 0.0_f32;
+    let mut peak = 0.0_f32;
+    let mut clipping_count = 0usize;
+    for &sample in samples {
+        let value = safe_sample(sample);
+        let level = value.abs();
+        sum_square += value * value;
+        peak = peak.max(level);
+        if level >= 0.98 { clipping_count += 1; }
+    }
+    SpeechWindowLevels {
+        rms: safe_metric((sum_square / samples.len() as f32).sqrt()).clamp(0.0, 1.0),
+        peak: safe_metric(peak).clamp(0.0, 1.0),
+        clipping_ratio: safe_ratio(clipping_count, samples.len()),
+    }
+}
+
 // Finalization needs only nonzero peak and the exact clipping ratio.
 // Preserve the report's sample sanitization and ratio, but do not calculate
 // unrelated frame energy, RMS, or speech classification a second time.
@@ -370,6 +396,26 @@ mod tests {
         assert_close(direct.zero_crossing_rate, reference.zero_crossing_rate);
         assert_close(direct.impulse_edge_ratio, reference.impulse_edge_ratio);
         assert_close(direct.clipping_ratio, reference.clipping_ratio);
+    }
+
+    #[test]
+    fn speech_window_levels_match_full_report_without_unused_metrics() {
+        let mut exact = vec![0.12_f32; 640];
+        exact[..16].fill(0.98);
+        let mut over = exact.clone();
+        over[16] = -0.98;
+        let mixed = (0..6144).map(|i| (i as f32 * 0.037).sin() * 0.25).collect::<Vec<_>>();
+        for samples in [
+            vec![], vec![0.0; 512], vec![0.0005; 256], vec![0.003; 1024],
+            vec![f32::NAN, f32::INFINITY, -2.0, 2.0, -0.0, 0.98, 0.979],
+            exact, over, mixed,
+        ] {
+            let full = AudioEvidenceReport::from_samples(&samples);
+            let levels = speech_window_levels(&samples);
+            assert_eq!(levels.rms.to_bits(), full.rms.to_bits());
+            assert_eq!(levels.peak.to_bits(), full.peak.to_bits());
+            assert_eq!(levels.clipping_ratio.to_bits(), full.clipping_ratio.to_bits());
+        }
     }
 
     #[test]
