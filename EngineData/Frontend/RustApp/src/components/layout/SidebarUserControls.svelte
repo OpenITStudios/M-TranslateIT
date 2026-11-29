@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { onMount, tick } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import { AudioLines, Check, ChevronDown, Mic, MicOff, Settings, CircleAlert, RotateCw } from "@lucide/svelte";
-  import { myVoiceBuildApi, type MyVoiceBuildStatus } from "../../app/bridge/myVoiceBuildApi";
+  import { meetingBuiltins, type MeetingVoiceSelection } from "./meetingVoiceSelection.svelte.ts";
   import { runtimeApi, type VirtualMicRouteContractStatus } from "../../app/bridge/runtimeApi";
   import { runtimeProductFacade } from "../../app/bridge/runtimeProductFacade";
   import { deviceId } from "../../app/shared/state";
@@ -9,16 +9,11 @@
 
   type DeviceKind = "microphone" | "meeting-sound";
   type Popup = "voice" | "devices" | null;
-  type BuiltinVoice = "MaleVoice" | "FemaleVoice";
-  const builtins: ReadonlyArray<{ id: BuiltinVoice; label: string }> = [
-    { id: "MaleVoice", label: "Built-in Male" },
-    { id: "FemaleVoice", label: "Built-in Female" },
-  ];
 
   let {
-    presence, active, meetingLive, meetingMuted, muteBusy, voiceSelectionRevision = 0, settings, resourcesLocked,
+    presence, active, meetingLive, meetingMuted, muteBusy, voiceSelectionRevision = 0, voice, settings, resourcesLocked,
     voiceSelectionLocked, previewReadOnly = false, onNavigate, onToggleMute,
-    onSettingsChange, onRefresh, onVoiceChanged, onOpenAudioSettings, onNotice,
+    onSettingsChange, onRefresh, onOpenAudioSettings, onNotice,
   }: {
     presence: string;
     active: AppRoute;
@@ -26,6 +21,7 @@
     meetingMuted: boolean;
     muteBusy: boolean;
     voiceSelectionRevision?: number;
+    voice: MeetingVoiceSelection;
     settings: RuntimeSettings;
     resourcesLocked: boolean;
     voiceSelectionLocked: boolean;
@@ -34,7 +30,6 @@
     onToggleMute: () => void | Promise<void>;
     onSettingsChange: (next: RuntimeSettings) => void | Promise<void>;
     onRefresh: (message?: string) => void | Promise<void>;
-    onVoiceChanged: (message?: string) => void | Promise<void>;
     onOpenAudioSettings: () => void;
     onNotice: (message: string) => void;
   } = $props();
@@ -45,31 +40,14 @@
   let voiceTrigger = $state<HTMLButtonElement>();
   let devicesTrigger = $state<HTMLButtonElement>();
   let popup = $state<Popup>(null);
-  let voiceStatus = $state<MyVoiceBuildStatus | null>(null);
-  let voiceLoading = $state(false);
-  let voiceBusy = $state(false);
-  let pendingVoice = $state<BuiltinVoice | null>(null);
   let deviceReport = $state<AudioDeviceListReport | null>(null);
   let routeReport = $state<VirtualMicRouteContractStatus | null>(null);
   let devicesLoading = $state(false);
   let deviceBusy = $state(false);
   let popupMessage = $state("");
   let disposed = false;
-  let voiceReadRevision = 0;
   let deviceReadRevision = 0;
 
-  const voiceVerified = $derived(Boolean(voiceStatus && voiceStatus.phase !== "unavailable"
-    && voiceStatus.selected_voice_kind !== "unknown"));
-  const voiceLabel = $derived(
-    !voiceVerified ? "Voice unverified"
-      : voiceStatus?.selected_voice_kind === "personal" ? "My Voice"
-      : voiceStatus?.selected_builtin_voice_id === "MaleVoice" ? "Built-in Male"
-      : voiceStatus?.selected_builtin_voice_id === "FemaleVoice" ? "Built-in Female"
-      : "Choose a voice",
-  );
-  const canChangeVoice = $derived(!previewReadOnly && voiceVerified && !voiceBusy && !voiceLoading
-    && !voiceSelectionLocked && !resourcesLocked
-    && !voiceStatus?.active && !voiceStatus?.preview_active);
   const canChangeDevice = $derived(!previewReadOnly && !deviceBusy && !devicesLoading
     && !resourcesLocked && deviceReport?.ok === true && routeReport?.ok === true);
   const statusHint = $derived(
@@ -98,29 +76,16 @@
   ]);
 
   onMount(() => {
-    if (!previewReadOnly) void readVoice();
-    return () => { disposed = true; voiceReadRevision++; deviceReadRevision++; };
+    if (!previewReadOnly) void voice.refresh();
+    return () => { disposed = true; deviceReadRevision++; voice.cancelConfirmation("sidebar"); };
   });
   $effect(() => {
-    if (voiceSelectionRevision > 0 && !previewReadOnly) void readVoice();
+    if (voiceSelectionRevision > 0 && !previewReadOnly) untrack(() => { void voice.refresh(); });
   });
 
-  async function readVoice(): Promise<boolean> {
-    if (previewReadOnly) return false;
-    const revision = ++voiceReadRevision;
-    voiceLoading = true;
-    try {
-      const observed = await myVoiceBuildApi.getStatus();
-      if (disposed || revision !== voiceReadRevision) return false;
-      voiceStatus = observed;
-      return observed.phase !== "unavailable" && observed.selected_voice_kind !== "unknown";
-    } catch {
-      if (!disposed && revision === voiceReadRevision) voiceStatus = null;
-      return false;
-    } finally {
-      if (!disposed && revision === voiceReadRevision) voiceLoading = false;
-    }
-  }
+  $effect(() => {
+    if (voice.blocked) untrack(() => voice.cancelConfirmation("sidebar"));
+  });
 
   async function readDevices(): Promise<void> {
     if (previewReadOnly) return;
@@ -154,16 +119,16 @@
   }
 
   function togglePopup(target: Exclude<Popup, null>): void {
-    if (popup === target) { popup = null; pendingVoice = null; return; }
+    if (popup === target) { closePopup(); return; }
     popup = target;
-    pendingVoice = null;
+    voice.cancelConfirmation("sidebar");
     popupMessage = "";
-    if (target === "voice") void readVoice();
+    if (target === "voice") void voice.refresh();
     if (target === "devices") void readDevices();
     void focusPopup(target);
   }
 
-  function closePopup(): void { popup = null; pendingVoice = null; popupMessage = ""; }
+  function closePopup(): void { popup = null; voice.cancelConfirmation("sidebar"); popupMessage = ""; }
   async function dismissPopup(): Promise<void> {
     const opened = popup;
     closePopup();
@@ -180,75 +145,12 @@
   function navigateTo(route: AppRoute): void { closePopup(); onNavigate(route); }
   function openAudioSettings(): void { closePopup(); onOpenAudioSettings(); }
 
-  function voiceChosen(id: BuiltinVoice): boolean {
-    return voiceVerified && voiceStatus?.selected_voice_kind === "built_in"
-      && voiceStatus.selected_builtin_voice_id === id;
+  async function chooseVoice(id: "MaleVoice" | "FemaleVoice" | "personal"): Promise<void> {
+    if (await voice.choose(id, "sidebar") && popup === "voice") closePopup();
   }
 
-  async function selectBuiltin(id: BuiltinVoice, confirmed = false): Promise<void> {
-    if (!canChangeVoice || voiceChosen(id)) return;
-    voiceBusy = true;
-    let accepted = false;
-    try {
-      const result = await myVoiceBuildApi.selectBuiltin(id, confirmed);
-      if (disposed) return;
-      if (result.state === "approval_required") {
-        pendingVoice = id;
-        return;
-      }
-      pendingVoice = null;
-      if (result.state === "frontend_bridge_error" || result.build.phase === "unavailable") {
-        voiceStatus = null;
-        onNotice("Voice selection is unverified. Check My Voice before trying again.");
-        return;
-      }
-      if (!result.ok) { onNotice(result.message); return; }
-      accepted = true;
-      const verified = await readVoice();
-      if (!verified || !voiceChosen(id)) {
-        onNotice("Voice selection was accepted, but the selected voice could not be verified.");
-        return;
-      }
-      await onVoiceChanged(result.message);
-      closePopup();
-    } catch {
-      if (!disposed) onNotice(accepted
-        ? "The voice changed, but the display could not be refreshed."
-        : "The voice change could not be verified. Check My Voice.");
-    } finally {
-      voiceBusy = false;
-    }
-  }
-
-  async function selectPersonal(): Promise<void> {
-    if (!canChangeVoice || !voiceStatus?.saved_personal_voice_available
-      || voiceStatus.selected_voice_kind === "personal") return;
-    voiceBusy = true;
-    let accepted = false;
-    try {
-      const result = await myVoiceBuildApi.selectSavedPersonalVoice();
-      if (disposed) return;
-      if (result.state === "frontend_bridge_error" || result.build.phase === "unavailable") {
-        voiceStatus = null;
-        onNotice("My Voice selection could not be verified. Check My Voice.");
-        return;
-      }
-      if (!result.ok) { onNotice(result.message); return; }
-      accepted = true;
-      const verified = await readVoice();
-      if (!verified || voiceStatus?.selected_voice_kind !== "personal") {
-        onNotice("My Voice was accepted, but its selection could not be verified.");
-        return;
-      }
-      await onVoiceChanged(result.message);
-      closePopup();
-    } catch {
-      if (!disposed) onNotice(accepted
-        ? "My Voice changed, but the display could not be refreshed."
-        : "My Voice selection could not be verified.");
-    } finally {
-      voiceBusy = false;
-    }
+  async function confirmVoice(): Promise<void> {
+    if (await voice.confirm("sidebar") && popup === "voice") closePopup();
   }
 
   function unsafeDevice(kind: DeviceKind, device: AudioDeviceSummary, ambiguous: string[]): boolean {
@@ -301,48 +203,48 @@
         <button type="button" class="ti-user-popup-close" aria-label="Close Voice Actor menu" onclick={() => void dismissPopup()}>×</button>
       </header>
       <div class="max-h-[min(420px,calc(100vh-135px))] overflow-y-auto p-2">
-        {#if voiceVerified}
+        {#if voice.verified}
           <p class="ti-user-menu-heading">SELECTED VOICE</p>
-          <p class="mx-2 mb-3 mt-0 text-[12px] font-semibold text-[var(--ti-text)]">{voiceLabel}</p>
+          <p class="mx-2 mb-3 mt-0 text-[12px] font-semibold text-[var(--ti-text)]">{voice.label}</p>
           <p class="ti-user-menu-heading">AVAILABLE VOICES</p>
         {/if}
-        {#if voiceLoading}
+        {#if voice.loading}
           <p class="px-2 py-3 text-xs text-[var(--ti-text-muted)]" role="status">Checking selected voice...</p>
-        {:else if !voiceVerified}
+        {:else if !voice.verified}
           <p class="px-2 py-3 text-xs leading-5 text-[var(--ti-warning)]" role="status">Current voice is unverified. Check status before choosing another voice.</p>
-          <button type="button" class="ti-user-menu-option" onclick={() => void readVoice()}><RotateCw size={15}/> Retry status</button>
+          <button type="button" class="ti-user-menu-option" onclick={() => void voice.refresh()}><RotateCw size={15}/> Retry status</button>
         {:else}
-          {#each builtins as actor (actor.id)}
-            <button type="button" class="ti-user-menu-option" aria-pressed={voiceChosen(actor.id)}
-              disabled={!canChangeVoice || voiceChosen(actor.id)}
-              onclick={() => void selectBuiltin(actor.id)}>
+          {#each meetingBuiltins as actor (actor.id)}
+            <button type="button" class="ti-user-menu-option" aria-pressed={voice.value === actor.id}
+              disabled={!voice.canChange || voice.pending !== null || voice.value === actor.id}
+              onclick={() => void chooseVoice(actor.id)}>
               <AudioLines size={17} aria-hidden="true"/>
               <span class="min-w-0 flex-1 truncate text-left">{actor.label}</span>
-              {#if voiceChosen(actor.id)}<Check size={16} class="text-[var(--ti-success)]" aria-hidden="true"/>{/if}
+              {#if voice.value === actor.id}<Check size={16} class="text-[var(--ti-success)]" aria-hidden="true"/>{/if}
             </button>
           {/each}
-          {#if voiceStatus?.saved_personal_voice_available}
+          {#if voice.status?.saved_personal_voice_available}
             <button type="button" class="ti-user-menu-option"
-              aria-pressed={voiceStatus.selected_voice_kind === "personal"}
-              disabled={!canChangeVoice || voiceStatus.selected_voice_kind === "personal"}
-              onclick={() => void selectPersonal()}>
+              aria-pressed={voice.status.selected_voice_kind === "personal"}
+              disabled={!voice.canChange || voice.pending !== null || voice.status.selected_voice_kind === "personal"}
+              onclick={() => void chooseVoice("personal")}>
               <AudioLines size={17} aria-hidden="true"/>
               <span class="min-w-0 flex-1 truncate text-left">My Voice</span>
-              {#if voiceStatus.selected_voice_kind === "personal"}<Check size={16} class="text-[var(--ti-success)]" aria-hidden="true"/>{/if}
+              {#if voice.status.selected_voice_kind === "personal"}<Check size={16} class="text-[var(--ti-success)]" aria-hidden="true"/>{/if}
             </button>
           {/if}
         {/if}
-        {#if voiceSelectionLocked || resourcesLocked || voiceStatus?.active || voiceStatus?.preview_active}
+        {#if voiceSelectionLocked || resourcesLocked || voice.status?.active || voice.status?.preview_active}
           <p class="mx-2 my-2 flex gap-2 text-xs leading-5 text-[var(--ti-warning)]"><CircleAlert size={15} class="shrink-0"/> Voice changes are locked during Meeting, recording or voice creation.</p>
         {/if}
-        {#if pendingVoice}
+        {#if voice.pending?.surface === "sidebar"}
           <div class="mt-2 rounded-md border border-[var(--ti-warning-border)] bg-[var(--ti-warning-surface)] p-3" role="group" aria-label="Confirm voice replacement">
             <strong class="text-[13px]">Replace the current voice?</strong>
-            <p class="my-2 text-xs leading-5">The new actor will be used for future translated speech.</p>
+            <p class="my-2 text-xs leading-5">{voice.pending.id === "MaleVoice" ? "Built-in Male" : "Built-in Female"} will be used for future translated speech.</p>
             <div class="flex justify-end gap-2">
-              <button type="button" class="ti-user-menu-utility" onclick={() => pendingVoice = null}>Cancel</button>
-              <button type="button" class="ti-button min-h-9 px-3 text-xs" disabled={!canChangeVoice}
-                onclick={() => { if (pendingVoice) void selectBuiltin(pendingVoice, true); }}>Confirm</button>
+              <button type="button" class="ti-user-menu-utility" onclick={() => voice.cancelConfirmation("sidebar")}>Cancel</button>
+              <button type="button" class="ti-button min-h-9 px-3 text-xs" disabled={!voice.canChange}
+                onclick={() => void confirmVoice()}>Confirm</button>
             </div>
           </div>
         {/if}
@@ -409,7 +311,7 @@
         <span class={"absolute -bottom-0.5 -right-0.5 size-2.5 rounded-full border-2 border-[var(--ti-surface-soft)] " + presenceColor} aria-hidden="true"></span>
       </span>
       <span class="grid min-w-0 flex-1 gap-0">
-        <strong class="truncate text-[12px] font-semibold leading-4">{voiceLabel}</strong>
+        <strong class="truncate text-[12px] font-semibold leading-4">{voice.label}</strong>
         <span class="truncate text-[10px] leading-4 text-[var(--ti-text-muted)]">{statusHint}</span>
       </span>
     </button>

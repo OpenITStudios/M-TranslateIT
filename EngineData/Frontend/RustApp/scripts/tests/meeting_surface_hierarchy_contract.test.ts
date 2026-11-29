@@ -189,9 +189,12 @@ test("Discord-like footer groups Voice Actor, Mute, device dropdown and Settings
   assert.match(controls, /aria-label="Choose audio input and meeting sound devices"/);
   assert.match(controls, /aria-label="Open Settings"/);
   assert.doesNotMatch(controls, /Deafen|Undeafen|Headphones/);
-  assert.match(controls, /myVoiceBuildApi\.getStatus\(\)/);
-  assert.match(controls, /myVoiceBuildApi\.selectBuiltin\(id, confirmed\)/);
-  assert.match(controls, /result\.state === "approval_required"/);
+  const voiceOwner = readFileSync(new URL("../../src/components/layout/meetingVoiceSelection.svelte.ts", import.meta.url), "utf8");
+  assert.match(voiceOwner, /myVoiceBuildApi\.getStatus\(\)/);
+  assert.match(voiceOwner, /myVoiceBuildApi\.selectBuiltin\(id, confirmed\)/);
+  assert.match(voiceOwner, /result\.state === "approval_required"/);
+  assert.match(controls, /voice\.choose\(id, "sidebar"\)/);
+  assert.doesNotMatch(controls, /myVoiceBuildApi\.(?:getStatus|selectBuiltin|selectSavedPersonalVoice)/);
   assert.match(controls, /resourcesLocked/);
   assert.match(controls, /runtimeProductFacade\.selectProductAudioDevice\(kind, requestedId, settings\)/);
   assert.match(controls, /unsafeDevice\(kind, candidate/);
@@ -430,4 +433,33 @@ test("Transcript display mode only changes presentation; failures retain origina
   assert.match(bubble, /preferences\.textMode === "translation-only"/);
   assert.match(bubble, /turn\.translation_state === "translated"/);
   assert.match(bubble, /\[original, translation\]/);
+});
+
+
+test("Settings and sidebar share one shell-scoped voice selection owner", () => {
+  const app = readFileSync(new URL("../../src/App.svelte", import.meta.url), "utf8");
+  const settings = readFileSync(new URL("../../src/pages/Settings.svelte", import.meta.url), "utf8");
+  const actor = readFileSync(new URL("../../src/components/settings/MeetingVoiceActor.svelte", import.meta.url), "utf8");
+  const owner = readFileSync(new URL("../../src/components/layout/meetingVoiceSelection.svelte.ts", import.meta.url), "utf8");
+  assert.equal((app.match(/new MeetingVoiceSelection\(/g) ?? []).length, 1);
+  assert.match(app, /<Sidebar[\s\S]*?\{voice\}/);
+  assert.match(app, /<Settings[\s\S]*?\{voice\}/);
+  assert.match(settings, /<MeetingVoiceActor \{voice\}/);
+  assert.match(actor, /voice\.choose\(id, "settings"\)/);
+  assert.match(actor, /voice\.confirm\("settings"\)/);
+  assert.match(actor, /onDestroy\(\(\) => \{ voice\.cancelConfirmation\("settings"\); voice\.stopPreview\(\);/);
+  assert.match(owner, /getBuiltinPreviewAudio\(id\)/);
+  assert.match(owner, /this\.status = null/);
+  assert.match(owner, /this\.previewReadOnly/);
+  assert.doesNotMatch(actor, /myVoiceBuildApi/);
+});
+
+test("Voice confirmation cancellation is surface-specific and status refresh is not reactive polling", () => {
+  const owner = readFileSync(new URL("../../src/components/layout/meetingVoiceSelection.svelte.ts", import.meta.url), "utf8");
+  const controls = readFileSync(new URL("../../src/components/layout/SidebarUserControls.svelte", import.meta.url), "utf8");
+  assert.match(owner, /confirmationRevision\[surface\]/);
+  assert.match(owner, /this\.confirmationRevision\.sidebar\+\+/);
+  assert.match(owner, /this\.confirmationRevision\.settings\+\+/);
+  assert.match(owner, /this\.readPromise\) return this\.readPromise/);
+  assert.match(controls, /untrack\(\(\) => \{ void voice\.refresh\(\); \}\)/);
 });

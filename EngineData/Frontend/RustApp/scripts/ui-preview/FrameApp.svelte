@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { MeetingVoiceSelection } from "../../src/components/layout/meetingVoiceSelection.svelte.ts";
   import { appNotice } from "../../src/app/runtime/applicationNotice";
   import type { AppRoute } from "../../src/app/shared/types";
   import Sidebar from "../../src/components/layout/Sidebar.svelte";
@@ -26,6 +27,7 @@
   // All production controls below are inert. These callbacks never simulate success.
   function noOperation(): void {}
   function noNavigation(_route: AppRoute): void {}
+  const voice = new MeetingVoiceSelection(() => true, noOperation, noOperation, true);
 </script>
 
 <!-- All app UI is inert. Only outer selector controls can alter which fixture is rendered. -->
@@ -36,11 +38,11 @@
     meetingMuted={fixture.meetingStatus.muted}
     settings={fixture.snapshot.settings}
     resourcesLocked={fixture.snapshot.resources.audio_locked}
-    voiceSelectionLocked={true} previewReadOnly={true}
+    {voice} voiceSelectionLocked={true} previewReadOnly={true}
     onNavigate={noNavigation} onMeetingSection={noOperation}
     onSettingsTab={noOperation} onToggleMute={noOperation}
     onSettingsChange={noOperation} onRefresh={noOperation}
-    onVoiceChanged={noOperation} onNotice={noOperation}/>
+    onNotice={noOperation}/>
   <main class="flex min-w-0 flex-1 flex-col overflow-hidden">
     <AppHeader snapshot={fixture.snapshot} route={voiceFixture ? "my-voice" : "meeting"} meetingSection="live"
       {notice} myVoiceRecording={false} showUpdateAction={false}

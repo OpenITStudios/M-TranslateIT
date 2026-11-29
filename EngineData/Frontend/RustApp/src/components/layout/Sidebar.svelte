@@ -3,6 +3,7 @@
   import type { AppRoute } from "../../app/shared/types";
   import type { RuntimeSettings } from "../../app/shared/types";
   import SidebarUserControls from "./SidebarUserControls.svelte";
+  import type { MeetingVoiceSelection } from "./meetingVoiceSelection.svelte.ts";
   import MeetingLibraryNavigation from "./MeetingLibraryNavigation.svelte";
   import type { MeetingLibrary, MeetingLibraryChange } from "../../app/bridge/runtimeApi";
   import TranslateITMark from "../brand/TranslateITMark.svelte";
@@ -12,10 +13,10 @@
 
   let {
     active, presence, meetingSection, settingsTab, meetingLive = false,
-    meetingMuted = false, muteBusy = false, voiceSelectionRevision = 0, settings, resourcesLocked = false,
+    meetingMuted = false, muteBusy = false, voiceSelectionRevision = 0, voice, settings, resourcesLocked = false,
     voiceSelectionLocked = false, previewReadOnly = false, onNavigate,
     onMeetingSection, onSettingsTab, onToggleMute, onSettingsChange,
-    onRefresh, onVoiceChanged, onNotice,
+    onRefresh, onNotice,
     library = null, selectedSessionId = null, liveSessionId = null, selectedSurface = "recent",
     onOpenSession, onLibraryChange, onDeleteSession,
   }: {
@@ -27,6 +28,7 @@
     meetingMuted?: boolean;
     muteBusy?: boolean;
     voiceSelectionRevision?: number;
+    voice: MeetingVoiceSelection;
     settings: RuntimeSettings;
     resourcesLocked?: boolean;
     voiceSelectionLocked?: boolean;
@@ -37,7 +39,6 @@
     onToggleMute: () => void | Promise<void>;
     onSettingsChange: (next: RuntimeSettings) => void | Promise<void>;
     onRefresh: (message?: string) => void | Promise<void>;
-    onVoiceChanged: (message?: string) => void | Promise<void>;
     onNotice: (message: string) => void;
     library?: MeetingLibrary | null;
     selectedSessionId?: string | null;
@@ -115,9 +116,9 @@
   </nav>
 
   <SidebarUserControls {active} {presence} {meetingLive} {meetingMuted}
-    {muteBusy} {voiceSelectionRevision} {settings} {resourcesLocked} {voiceSelectionLocked}
+    {muteBusy} {voiceSelectionRevision} {voice} {settings} {resourcesLocked} {voiceSelectionLocked}
     {previewReadOnly} {onNavigate} {onToggleMute} {onSettingsChange}
-    {onRefresh} {onVoiceChanged}
+    {onRefresh}
     onOpenAudioSettings={() => onSettingsTab("meeting")}
     {onNotice} />
 </aside>

@@ -14,7 +14,7 @@ Do not add dead preview controls, duplicate state, fake native operations, or un
 
 - App shell: `src/App.svelte`
 - Sidebar: `src/components/layout/Sidebar.svelte`
-- Voice Actor, mute and audio footer: `src/components/layout/SidebarUserControls.svelte`
+- Voice Actor selection: one shell-scoped `src/components/layout/meetingVoiceSelection.svelte.ts`, used by `SidebarUserControls.svelte` and `src/components/settings/MeetingVoiceActor.svelte`; mute and device footer remain in SidebarUserControls.
 - Recent Meetings and Projects: `src/components/layout/MeetingLibraryNavigation.svelte`
 - Header and audio selector: `src/components/layout/AppHeader.svelte`
 - Meeting and Start/Stop dock: `src/pages/Meeting.svelte`

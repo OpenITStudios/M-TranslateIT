@@ -13,6 +13,8 @@ lifecycle: ACTIVE
 
 ## 1. Status and continuity
 
+**Implementation increment 3:** Voice Actor panel before Devices and shared selection owner with sidebar. Native status, replacement confirmation, saved personal selection and built-in audio preview reuse existing APIs. Direct saved personal model preview is not exposed because no existing command supports it. No native change or background polling. Remaining: My Voice workflow, optional-playback approval contract, safe Data and metadata, integrated review. Tests/build/native NOT_EXECUTED.
+
 **Implementation increment 2b:** General now contains Display (three choices), Auto-scroll, Floating Captions (meeting visibility, click-through and Show captions), and Quick Access read-only shortcut. Existing persisted presentation/accessibility preferences are preserved; new installs use existing defaults. No implicit reset or persistence schema migration. Voice Actor, Data management and My Voice remain pending.
 
 **Implementation increment 2a:** Settings/Setup navigation and guarded Back to Home authored; Diagnostics is contextual in Voice & Audio, legacy feedback remains in Data. Existing preference editors still present; their simplification and Voice Actor panel are next. No runtime change.

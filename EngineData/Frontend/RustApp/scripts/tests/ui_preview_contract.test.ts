@@ -59,8 +59,10 @@ test("native, updater, network and app interactions stay isolated from preview f
   assert.match(frame, /showUpdateAction=\{false\}/);
   assert.match(frame, /previewReadOnly=\{true\}/);
   const sidebarControls = src("src/components/layout/SidebarUserControls.svelte");
-  assert.match(sidebarControls, /if \(!previewReadOnly\) void readVoice\(\)/);
-  assert.match(sidebarControls, /if \(previewReadOnly\) return false/);
+  assert.match(sidebarControls, /if \(!previewReadOnly\) void voice\.refresh\(\)/);
+  const voiceOwner = src("src/components/layout/meetingVoiceSelection.svelte.ts");
+  assert.match(voiceOwner, /if \(this\.previewReadOnly \|\| this\.disposed\) return Promise\.resolve\(false\)/);
+  assert.match(frame, /new MeetingVoiceSelection\(\(\) => true, noOperation, noOperation, true\)/);
   assert.match(sidebarControls, /if \(previewReadOnly\) return;/);
   assert.match(sidebarControls, /disabled=\{previewReadOnly\}/);
   assert.match(header, /showUpdateAction = true/);

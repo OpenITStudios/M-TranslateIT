@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, onDestroy } from "svelte";
+  import { MeetingVoiceSelection } from "./components/layout/meetingVoiceSelection.svelte.ts";
   import { toggleQuickAccess } from "./app/runtime/quickAccessRuntime";
   import { appUpdateApi } from "./app/update/appUpdateApi";
   import { runtimeApi, type MeetingSessionStatus, type MeetingLibrary, type MeetingLibraryChange } from "./app/bridge/runtimeApi";
@@ -79,6 +80,12 @@ import { discardLegacyOverlayCaption } from "./app/runtime/translationOverlaySta
   const voiceRecordingLock = $derived(
     myVoiceRecording || snapshot?.resources.owner_kind === "voice_recording",
   );
+  const voice = new MeetingVoiceSelection(
+    () => !snapshot || voiceRecordingLock || snapshot.voiceBuildActive || snapshot.resources.audio_locked,
+    setNotice,
+    syncMeetingVoice,
+  );
+  onDestroy(() => voice.dispose());
   const setupRequired = $derived(applicationState.setupRequired);
   const setupSettings = $derived(applicationState.setupSettings);
   const meetingStatus = $derived(snapshot?.meetingSession ?? null);
@@ -734,7 +741,7 @@ import { discardLegacyOverlayCaption } from "./app/runtime/translationOverlaySta
     <Sidebar
       active={route} {presence} {meetingSection} {settingsTab}
       meetingLive={snapshot.meeting.live} meetingMuted={Boolean(meetingStatus?.muted)}
-      {muteBusy} {voiceSelectionRevision} settings={snapshot.settings}
+      {muteBusy} {voiceSelectionRevision} {voice} settings={snapshot.settings}
       resourcesLocked={snapshot.resources.audio_locked}
       voiceSelectionLocked={voiceRecordingLock || snapshot.voiceBuildActive || snapshot.resources.audio_locked}
       onNavigate={navigate}
@@ -748,7 +755,6 @@ import { discardLegacyOverlayCaption } from "./app/runtime/translationOverlaySta
       onToggleMute={toggleMeetingMute}
       onSettingsChange={applySettings}
       onRefresh={refreshSnapshot}
-      onVoiceChanged={syncMeetingVoice}
       onNotice={setNotice}
     />
 
@@ -789,6 +795,7 @@ import { discardLegacyOverlayCaption } from "./app/runtime/translationOverlaySta
         {:else}
           <Settings
             tab={settingsTab}
+            {voice}
             {snapshot}
             settings={snapshot.settings}
             setupBusy={setupActionBusy}

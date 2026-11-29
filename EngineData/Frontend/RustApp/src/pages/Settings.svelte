@@ -19,11 +19,14 @@
   import SettingsDiagnostics from "../components/settings/SettingsDiagnostics.svelte";
   import SavedDataInventory from "../components/settings/SavedDataInventory.svelte";
   import StatusBadge from "../components/ui/StatusBadge.svelte";
+  import MeetingVoiceActor from "../components/settings/MeetingVoiceActor.svelte";
+  import type { MeetingVoiceSelection } from "../components/layout/meetingVoiceSelection.svelte.ts";
 
   type SettingsTab = "meeting" | "translation" | "saved-data";
 
   let {
     tab,
+    voice,
     snapshot,
     settings,
     setupBusy = false,
@@ -36,6 +39,7 @@
     onNotice,
   }: {
     tab: SettingsTab;
+    voice: MeetingVoiceSelection;
     snapshot: ProductRuntimeSnapshot;
     settings: RuntimeSettings;
     setupBusy?: boolean;
@@ -255,6 +259,8 @@
             <strong>Meeting readiness:</strong> {snapshot.readiness.meetingStatus}
           </p>
         {/if}
+
+        <MeetingVoiceActor {voice} />
 
         <section aria-labelledby="audio-devices-heading" class="ti-panel ti-settings-panel">
           <header class="ti-settings-panel-head">
