@@ -22,6 +22,19 @@ test("watchdog thresholds stay above normal worker deadlines", () => {
   assert.match(watchdog, /WORKER_SYNTHESIS_RESPONSE_DEADLINE_MS \+ WATCHDOG_GRACE_MS/);
 });
 
+test("watchdog accounts for scheduler admission separately from active native execution", () => {
+  assert.match(watchdog, /HelperTaskPriority\.MeetingIncoming|HelperTaskPriority::MeetingIncoming\.scheduler_wait_deadline_ms\(\)/);
+  assert.match(watchdog, /HelperTaskPriority::MeetingOutbound\.scheduler_wait_deadline_ms\(\)/);
+  assert.match(watchdog, /u128::from\(wait_ms\) \+ WORKER_INFERENCE_RESPONSE_DEADLINE_MS \+ WATCHDOG_GRACE_MS/);
+  assert.match(watchdog, /helper\.active_meeting_generation == meeting\.generation/);
+  assert.match(watchdog, /helper\.active_meeting_session_id == meeting\.session_id/);
+  assert.match(watchdog, /meeting\.lifecycle != "live" \|\| !meeting\.authority_active/);
+  assert.match(watchdog, /if translated && outbound_matches/);
+  assert.match(watchdog, /if required_resource_failed \|\| \(translated && outbound_matches/);
+  assert.ok(watchdog.indexOf('"runtime_watchdog:helper_meeting_task_stalled"') < watchdog.indexOf('"runtime_watchdog:incoming_progress_stalled"'));
+  assert.ok(watchdog.indexOf("if required_resource_failed ||") < watchdog.indexOf('"runtime_watchdog:incoming_progress_stalled"'));
+});
+
 test("reliability diagnostics surfaces watchdog and crash recovery together", () => {
   assert.match(diagnostics, /getRuntimeWatchdogStatus/);
   assert.match(diagnostics, /getStartupRecoveryStatus/);
