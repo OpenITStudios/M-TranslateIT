@@ -104,6 +104,25 @@ fn sequence_is_monotonic(last_sequence: u64, candidate: u64) -> bool {
     candidate > last_sequence
 }
 
+// Reuse the existing maximum playback admission budget from the moment
+// PCM is prepared, not from each queue wait. Delivery has its own deadline.
+fn prepared_playback_deadline(prepared_at: Instant) -> Instant {
+    prepared_at.checked_add(Duration::from_millis(MAX_DELIVERY_DEADLINE_MS))
+        .unwrap_or(prepared_at)
+}
+
+fn expire_prepared_playback(job: &mut PreparedPlaybackJob) {
+    cleanup_job(job);
+    let _ = update_committed_turn_delivery_state(
+        &job.session_id, job.generation, job.event_sequence, job.utterance_id, "output_failed",
+    );
+    update_outbound_status(
+        job.generation, &job.session_id, "attention_needed", job.event_sequence,
+        false, false, "meeting_playback:prepared_audio_expired",
+        "Prepared voice expired before playback. Its transcript remains available; audio was not replayed.",
+    );
+}
+
 fn process_playback_job(mut job: PreparedPlaybackJob, last_sequence: &mut u64) {
     if !sequence_is_monotonic(*last_sequence, job.event_sequence) {
         cleanup_job(&mut job);
@@ -154,6 +173,11 @@ fn process_playback_job(mut job: PreparedPlaybackJob, last_sequence: &mut u64) {
         &timing.metrics,
     );
 
+    let deadline = prepared_playback_deadline(job.prepared_at);
+    if Instant::now() >= deadline {
+        expire_prepared_playback(&mut job);
+        return;
+    }
     let bound_output_device = match get_bound_virtual_mic_output_device(job.generation) {
         Ok(device) => device,
         Err(blocker) => {
@@ -189,6 +213,10 @@ fn process_playback_job(mut job: PreparedPlaybackJob, last_sequence: &mut u64) {
     }
 
     // Monotonic queue order is not sufficient authorization to speak.
+    if Instant::now() >= deadline {
+        expire_prepared_playback(&mut job);
+        return;
+    }
     if !begin_committed_playback(
         &job.session_id,
         job.generation,
@@ -230,22 +258,25 @@ fn process_playback_job(mut job: PreparedPlaybackJob, last_sequence: &mut u64) {
         }
     };
 
+    if !original_voice_pcm::translated_epoch_matches(job.generation, job.source_epoch)
+        || !super::local_translated_meeting_route_admitted()
+    {
+        cleanup_job(&mut job);
+        mark_interrupted(&job);
+        drop(suppression_guard);
+        return;
+    }
+    if Instant::now() >= deadline {
+        expire_prepared_playback(&mut job);
+        drop(suppression_guard);
+        return;
+    }
     set_outbound_playback_activity(
         job.generation,
         &job.session_id,
         job.event_sequence,
         true,
     );
-
-    if !original_voice_pcm::translated_epoch_matches(job.generation, job.source_epoch)
-        || !super::local_translated_meeting_route_admitted()
-    {
-        cleanup_job(&mut job);
-        mark_interrupted(&job);
-        set_outbound_playback_activity(job.generation, &job.session_id, job.event_sequence, false);
-        drop(suppression_guard);
-        return;
-    }
     let delivery_started_at = Instant::now();
     let route = deliver_meeting_output_native_pcm_for_source(
         std::mem::take(&mut job.audio), Some(bound_output_device.as_str()),
@@ -422,35 +453,31 @@ fn enqueue_with_deadline<T>(
     sender: &SyncSender<T>,
     wake: &PlaybackWake,
     mut value: T,
-    wait_budget: Duration,
+    deadline: Instant,
     mut still_authoritative: impl FnMut() -> bool,
 ) -> Result<(), (T, &'static str)> {
-    let started = Instant::now();
     // Atomic-only predicate. Notifiers acquire this same mutex to avoid
     // losing a slot/cancel wake between try_send and Condvar wait.
     let mut guard = match wake.0.lock() {
         Ok(guard) => guard,
         Err(_) => return Err((value, "meeting_playback:runtime_state_lock_failed")),
     };
-    let mut waited = false;
     loop {
         if !still_authoritative() {
             return Err((value, "meeting_playback:generation_not_authoritative"));
         }
-        // Preserve immediate zero-budget admission to an empty slot, but
-        // never grant a waiting request after its deadline has elapsed.
-        if waited && started.elapsed() >= wait_budget {
+        // Expired prepared work may not claim even an immediately free slot.
+        if Instant::now() >= deadline {
             return Err((value, "meeting_playback:enqueue_wait_deadline_exceeded"));
         }
         match sender.try_send(value) {
             Ok(()) => return Ok(()),
             Err(TrySendError::Full(returned)) => {
                 value = returned;
-                let remaining = wait_budget.saturating_sub(started.elapsed());
+                let remaining = deadline.saturating_duration_since(Instant::now());
                 if remaining.is_zero() {
                     return Err((value, "meeting_playback:enqueue_wait_deadline_exceeded"));
                 }
-                waited = true;
                 guard = match wake.1.wait_timeout(guard, remaining) {
                     Ok((guard, _)) => guard,
                     Err(_) => return Err((value, "meeting_playback:runtime_state_lock_failed")),
@@ -497,11 +524,12 @@ pub(super) fn enqueue_meeting_playback(mut job: PreparedPlaybackJob) -> Result<(
         }
     };
 
+    let deadline = prepared_playback_deadline(job.prepared_at);
     match enqueue_with_deadline(
         &sender,
         playback_wake(),
         job,
-        Duration::from_millis(MAX_DELIVERY_DEADLINE_MS),
+        deadline,
         || runtime_generation_matches_epoch(generation)
             && original_voice_pcm::translated_epoch_matches(generation, source_epoch),
     ) {
@@ -613,7 +641,7 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc;
     use std::thread;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     #[test]
     fn unconfirmed_playback_exit_does_not_force_blocking_join() {
@@ -630,7 +658,7 @@ mod tests {
         let wake: PlaybackWake = (Mutex::new(()), Condvar::new());
         let (sender, receiver) = mpsc::sync_channel(1);
         sender.try_send(1_u8).expect("fill pending slot");
-        assert_eq!(enqueue_with_deadline(&sender, &wake, 2_u8, Duration::ZERO, || true),
+        assert_eq!(enqueue_with_deadline(&sender, &wake, 2_u8, Instant::now(), || true),
             Err((2, "meeting_playback:enqueue_wait_deadline_exceeded")));
         assert_eq!(receiver.try_recv(), Ok(1));
 
@@ -641,7 +669,7 @@ mod tests {
             let (result_tx, result_rx) = mpsc::channel();
             let (sender, wake, authority) = (&sender, &wake, &authority);
             scope.spawn(move || {
-                let result = enqueue_with_deadline(sender, wake, 4_u8, Duration::from_secs(3), || {
+                let result = enqueue_with_deadline(sender, wake, 4_u8, Instant::now() + Duration::from_secs(3), || {
                     let _ = checked_tx.send(());
                     authority.load(Ordering::Acquire)
                 });
@@ -655,12 +683,34 @@ mod tests {
         });
         assert_eq!(receiver.try_recv(), Ok(3));
         drop(receiver);
-        assert_eq!(enqueue_with_deadline(&sender, &wake, 5_u8, Duration::ZERO, || true),
+        assert_eq!(enqueue_with_deadline(&sender, &wake, 5_u8, Instant::now() + Duration::from_secs(3), || true),
             Err((5, "meeting_playback:runtime_disconnected")));
 
         let (sender, receiver) = mpsc::sync_channel(1);
-        enqueue_with_deadline(&sender, &wake, 6_u8, Duration::ZERO, || true).unwrap();
-        assert_eq!(receiver.try_recv(), Ok(6));
+        assert_eq!(enqueue_with_deadline(&sender, &wake, 6_u8, Instant::now(), || true),
+            Err((6, "meeting_playback:enqueue_wait_deadline_exceeded")));
+        assert_eq!(receiver.try_recv(), Err(mpsc::TryRecvError::Empty));
+        enqueue_with_deadline(&sender, &wake, 7_u8, Instant::now() + Duration::from_secs(3), || true).unwrap();
+        assert_eq!(receiver.try_recv(), Ok(7));
+    }
+
+    #[test]
+    fn prepared_queue_budget_is_absolute_and_does_not_renew_after_enqueue() {
+        let prepared_at = Instant::now();
+        let deadline = super::prepared_playback_deadline(prepared_at);
+        assert_eq!(deadline.duration_since(prepared_at),
+            Duration::from_millis(super::MAX_DELIVERY_DEADLINE_MS));
+        assert_eq!(super::prepared_playback_deadline(prepared_at), deadline);
+        let wake: PlaybackWake = (Mutex::new(()), Condvar::new());
+        let (sender, receiver) = mpsc::sync_channel(1);
+        sender.try_send(1_u8).unwrap();
+        let expired = Instant::now();
+        assert_eq!(enqueue_with_deadline(&sender, &wake, 2_u8, expired, || true),
+            Err((2, "meeting_playback:enqueue_wait_deadline_exceeded")));
+        assert_eq!(receiver.try_recv(), Ok(1));
+        assert_eq!(enqueue_with_deadline(&sender, &wake, 2_u8, expired, || true),
+            Err((2, "meeting_playback:enqueue_wait_deadline_exceeded")));
+        assert_eq!(receiver.try_recv(), Err(mpsc::TryRecvError::Empty));
     }
 
     #[test]
@@ -673,7 +723,7 @@ mod tests {
             let (result_tx, result_rx) = mpsc::channel();
             let (sender, wake) = (&sender, &wake);
             scope.spawn(move || {
-                let result = enqueue_with_deadline(sender, wake, 2_u8, Duration::from_secs(3), || {
+                let result = enqueue_with_deadline(sender, wake, 2_u8, Instant::now() + Duration::from_secs(3), || {
                     let _ = checked_tx.send(());
                     true
                 });

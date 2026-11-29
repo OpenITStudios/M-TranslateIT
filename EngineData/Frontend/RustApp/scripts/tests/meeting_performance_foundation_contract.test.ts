@@ -186,6 +186,19 @@ test("playback capacity waits for receiver and cancellation notifications", () =
   assert.match(state, /crate::commands::meeting_session::wake_playback_waiters\(\)/);
 });
 
+test("prepared playback shares one absolute admission age until delivery begins", () => {
+  assert.match(playback, /fn prepared_playback_deadline\(prepared_at: Instant\) -> Instant \{[\s\S]*?prepared_at\.checked_add\(Duration::from_millis\(MAX_DELIVERY_DEADLINE_MS\)\)/);
+  const enqueue = playback.slice(playback.indexOf("fn enqueue_with_deadline"), playback.indexOf("pub(super) fn stop_meeting_playback_runtime"));
+  assert.match(enqueue, /if Instant::now\(\) >= deadline[\s\S]*?sender\.try_send\(value\)/);
+  assert.match(enqueue, /deadline\.saturating_duration_since\(Instant::now\(\)\)/);
+  assert.match(enqueue, /let deadline = prepared_playback_deadline\(job\.prepared_at\)/);
+  const process = playback.slice(playback.indexOf("fn process_playback_job("), playback.indexOf("pub(super) fn ensure_meeting_playback_runtime("));
+  assert.match(process, /let deadline = prepared_playback_deadline\(job\.prepared_at\)/);
+  assert.ok(process.lastIndexOf("expire_prepared_playback(&mut job)") < process.indexOf("let delivery_started_at"));
+  assert.match(playback, /fn expire_prepared_playback[\s\S]*?"output_failed"[\s\S]*?"meeting_playback:prepared_audio_expired"/);
+  assert.match(playback, /fn prepared_queue_budget_is_absolute_and_does_not_renew_after_enqueue/);
+});
+
 test("native output cancellation wakes the existing completion channel", () => {
   assert.match(output, /control\.cancel_requested\.store\(true, Ordering::Release\);\s*\/\/[^\n]*\n\s*let _ = control\.completion_tx\.try_send\(Duration::ZERO\)/);
   assert.match(output, /wait_for_output_tail\(&completion_rx, tail,/);
