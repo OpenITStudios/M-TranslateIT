@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick } from "svelte";
+  import { onDestroy, onMount, tick } from "svelte";
 
   import type { MeetingCommittedTurn, MeetingCommittedTurnsSnapshot, MeetingSessionStatus } from "../../app/bridge/runtimeApi";
   import { mapProductMeetingState } from "../../app/bridge/productMeetingState";
@@ -26,6 +26,12 @@
   let transcriptScroller = $state<HTMLDivElement>();
   let appearance = $state<TranscriptPreferences>({ ...DEFAULT_TRANSCRIPT_PREFERENCES });
   let displayError = $state("");
+  let copyRevision = 0;
+  let copyTimer: ReturnType<typeof setTimeout> | undefined;
+  onDestroy(() => {
+    copyRevision++;
+    if (copyTimer !== undefined) clearTimeout(copyTimer);
+  });
 
   onMount(() => {
     // Browser preview fixtures stay deterministic and never read saved preferences.
@@ -73,10 +79,14 @@
     return { label: "Audio status unavailable", detail: "Check Meeting status.", warning: true };
   });
 
-  const latestSequence = $derived(orderedTurns[orderedTurns.length - 1]?.sequence ?? 0);
   $effect(() => {
     const sessionId = status.session_id;
-    const sequence = latestSequence;
+    // Track the actual turn collection: an ASR source can grow when its
+    // translation arrives without changing the last sequence number.
+    const sequence = orderedTurns[orderedTurns.length - 1]?.sequence ?? 0;
+    appearance.textMode;
+    appearance.textOrder;
+    appearance.density;
     const autoFollow = appearance.followLatest;
     const atLatest = followingLatest;
     if (!sequence) return;
@@ -125,15 +135,21 @@
   async function copyTurn(turn: MeetingCommittedTurn): Promise<void> {
     if (previewReadOnly) return;
     const value = formatMeetingTurn(turn);
+    const sessionId = status.session_id;
+    const revision = ++copyRevision;
+    if (copyTimer !== undefined) clearTimeout(copyTimer);
+    copiedSequence = null;
     copyFailedSequence = null;
     try {
       if (!navigator.clipboard?.writeText) throw new Error("Clipboard unavailable");
       await navigator.clipboard.writeText(value);
+      if (revision !== copyRevision || status.session_id !== sessionId) return;
       copiedSequence = turn.sequence;
-      window.setTimeout(() => {
-        if (copiedSequence === turn.sequence) copiedSequence = null;
+      copyTimer = setTimeout(() => {
+        if (revision === copyRevision && status.session_id === sessionId) copiedSequence = null;
       }, 1400);
     } catch {
+      if (revision !== copyRevision || status.session_id !== sessionId) return;
       copiedSequence = null;
       copyFailedSequence = turn.sequence;
     }

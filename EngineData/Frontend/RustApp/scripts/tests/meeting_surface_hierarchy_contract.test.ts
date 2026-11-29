@@ -465,3 +465,10 @@ test("Voice confirmation cancellation is surface-specific and status refresh is 
   assert.match(owner, /this\.readPromise\) return this\.readPromise/);
   assert.match(controls, /untrack\(\(\) => \{ void voice\.refresh\(\); \}\)/);
 });
+
+test("Live transcript follows updated turn content and scopes copy feedback", () => {
+  const live = readFileSync(new URL("../../src/components/meeting/MeetingActivity.svelte", import.meta.url), "utf8");
+  assert.match(live, /\$effect\(\(\) => \{[\s\S]*?const sequence = orderedTurns\[orderedTurns\.length - 1\]\?\.sequence/);
+  assert.match(live, /revision !== copyRevision \|\| status\.session_id !== sessionId/);
+  assert.match(live, /onDestroy\(\(\) => \{[\s\S]*?clearTimeout\(copyTimer\)/);
+});

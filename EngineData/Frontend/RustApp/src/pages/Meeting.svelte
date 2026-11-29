@@ -76,6 +76,7 @@
     && !primaryControl.enabled && !meeting.busy && !actionBusy);
   const originalAvailable = $derived(
     currentSource === "original" && !meeting.hasSession && meeting.lifecycle === "idle"
+    && !snapshot.resources.audio_locked && !snapshot.voiceBuildActive
     && snapshot.readiness.microphoneReady === true
     && snapshot.readiness.meetingRouteReady === true
   );

@@ -27,9 +27,14 @@
   let feedbackRegion: HTMLDivElement | undefined;
   let disposed = false;
   let actionRevision = 0;
+  let readRevision = 0;
+  let lastNativeRevision = 0;
   let closeTask: ReturnType<typeof setTimeout> | null = null;
 
-  const meeting = $derived(snapshot?.meeting ?? null);
+  const verified = $derived(Boolean(snapshot && snapshot.revision > 0
+    && snapshot.lifecycle !== "unavailable" && snapshot.meeting.lifecycle !== "unavailable"
+    && snapshot.meeting.runtime_claim !== "frontend_bridge_unavailable"));
+  const meeting = $derived(verified ? snapshot?.meeting ?? null : null);
   const owned = $derived(meeting?.owner_id === APPLICATION_MEETING_OWNER_ID);
   const resourceFailed = $derived(Boolean(owned && meeting?.authority_active && meeting?.lifecycle === "live"
     && meeting?.blocker === "meeting_session:required_resource_failed"));
@@ -46,7 +51,7 @@
   const selectedVoiceReady = $derived(snapshot?.summaries.voice.approved_voice_ready === true);
   const canStart = $derived(Boolean(snapshot && snapshot.revision > 0 && setupComplete
     && meeting && !meeting.has_session && meeting.lifecycle === "idle"
-    && !snapshot.resources.audio_locked
+    && !snapshot.resources.audio_locked && !snapshot.summaries.voice.build_active
     && meeting.preflight.microphone_ready && meeting.preflight.meeting_route_ready
     && (choice === "original" || (selectedVoiceReady && meeting.preflight.start_eligible))));
   const canStop = $derived(Boolean(meeting && !stopping && !foreignOwner
@@ -64,7 +69,8 @@
   );
   // Presentation only: the native snapshot remains the source of Meeting truth.
   const statusPresentation = $derived.by((): { label: string; tone: "good" | "warning" | "danger" | "neutral" } => {
-    if (!snapshot || snapshot.revision <= 0 || !meeting) return { label: "Checking", tone: "neutral" };
+    if (!snapshot) return { label: "Checking", tone: "neutral" };
+    if (!verified || !meeting) return { label: "Unavailable", tone: "danger" };
     if (needsStop || resourceFailed) return { label: "Stop Needed", tone: "warning" };
     if (meeting.lifecycle === "unavailable" || meeting.runtime_claim === "frontend_bridge_unavailable") return { label: "Unavailable", tone: "danger" };
     if (stopping) return { label: meeting.lifecycle === "starting" ? "Starting" : "Stopping", tone: "neutral" };
@@ -95,7 +101,24 @@
   function syncFromNative(next: ApplicationSnapshot): void {
     // Native application snapshots carry a monotonic observation revision.
     // A delayed poll or event cannot overwrite a newer confirmed source state.
-    if (snapshot && next.revision < snapshot.revision) return;
+    const available = next.revision > 0 && next.lifecycle !== "unavailable"
+      && next.meeting.lifecycle !== "unavailable"
+      && next.meeting.runtime_claim !== "frontend_bridge_unavailable";
+    if (!available) {
+      // Failed reads are not older valid observations. Disable native actions
+      // until a new verified snapshot arrives; keep the revision high-water.
+      snapshot = next;
+      confirmingStop = false;
+      return;
+    }
+    if (next.revision < lastNativeRevision) return;
+    lastNativeRevision = next.revision;
+    if (confirmingStop && (next.meeting.session_id !== snapshot?.meeting.session_id
+      || next.meeting.generation !== snapshot?.meeting.generation
+      || next.meeting.lifecycle !== snapshot?.meeting.lifecycle
+      || next.meeting.owner_id !== snapshot?.meeting.owner_id)) {
+      confirmingStop = false;
+    }
     snapshot = next;
     if (!next.meeting.has_session && next.meeting.lifecycle !== "cleanup_incomplete") {
       confirmingStop = false;
@@ -108,24 +131,38 @@
   }
 
   async function refresh(): Promise<void> {
-    const [current, visible] = await Promise.all([
-      applicationRuntimeApi.getSnapshot(), captionWindowIsVisible(),
-    ]);
-    if (!disposed && !busy) {
-      syncFromNative(current);
+    if (disposed || busy) return;
+    const revision = ++readRevision;
+    const observedNativeRevision = lastNativeRevision;
+    try {
+      const [current, visible] = await Promise.all([
+        applicationRuntimeApi.getSnapshot(), captionWindowIsVisible(),
+      ]);
+      if (disposed || busy || revision !== readRevision) return;
+      // An unavailable poll that started before a newer native event cannot
+      // revoke that newer observation. All current failures fail closed.
+      if (current.revision > 0 || observedNativeRevision === lastNativeRevision) syncFromNative(current);
       captionsVisible = visible;
+    } catch {
+      if (disposed || busy || revision !== readRevision || observedNativeRevision !== lastNativeRevision) return;
+      snapshot = null;
+      confirmingStop = false;
+      captionsVisible = null;
+      errorArea = "meeting";
+      errorMessage = "Meeting status could not be checked. Open TranslateIT or try again.";
     }
   }
 
   function cancelAutoClose(): void {
     actionRevision += 1;
+    readRevision += 1;
     if (closeTask !== null) { clearTimeout(closeTask); closeTask = null; }
   }
 
-  function closeAfterSuccess(): void {
+  function closeAfterSuccess(startRevision: number): void {
     // A background action can finish after the user moved back to the call.
     // Never arm an old timer capable of closing a later popup invocation.
-    if (!document.hasFocus()) return;
+    if (!document.hasFocus() || startRevision !== actionRevision) return;
     const token = ++actionRevision;
     if (closeTask !== null) clearTimeout(closeTask);
     closeTask = setTimeout(() => {
@@ -144,11 +181,15 @@
     if (busy || !canSelectSource || !meeting || choice === requested) return;
     errorArea = "source";
     cancelAutoClose();
+    const startRevision = actionRevision;
     busy = true;
     errorMessage = "";
     resultMessage = "Switching audio source...";
+    const wasLive = live;
+    const sessionId = meeting.session_id;
+    const generation = meeting.generation;
     try {
-      const result = live
+      const result = wasLive
         ? await runtimeApi.selectMeetingAudioSource(requested)
         : meeting.lifecycle === "idle" && !meeting.has_session
           ? await runtimeApi.selectMeetingPreferredAudioSource(requested)
@@ -157,14 +198,18 @@
       if (!disposed) syncFromNative(native);
       const actual = snapshot?.meeting ?? native.meeting;
       if (!result?.ok || actual.audio_source !== requested
-        || (live ? actual.lifecycle !== "live" : actual.lifecycle !== "idle")) {
+        || (wasLive ? actual.lifecycle !== "live" || !actual.authority_active
+          || actual.session_id !== sessionId || actual.generation !== generation
+          : actual.lifecycle !== "idle" || actual.has_session)) {
         errorMessage = result?.message ?? "Could not confirm the selected audio source.";
         resultMessage = "";
       } else {
         resultMessage = `${MEETING_SOURCE_LABELS[requested]} selected.`;
-        closeAfterSuccess();
+        closeAfterSuccess(startRevision);
       }
     } catch {
+      snapshot = null;
+      confirmingStop = false;
       errorMessage = "Audio source could not be verified. Check the current Meeting status.";
       resultMessage = "";
     } finally { busy = false; await focusErrorIfLost(); }
@@ -183,11 +228,14 @@
     if (!disposed && document.activeElement === document.body) feedbackRegion?.focus();
   }
 
-  async function meetingAction(): Promise<void> {
+  async function meetingAction(confirm = false): Promise<void> {
     if (busy || stopping || foreignOwner || (!canStart && !canStop) || !meeting) return;
+    // A click on a removed confirmation button cannot become Start or Stop
+    // for a different native session after an intervening window event.
+    if (confirm && (!confirmingStop || !canStop)) return;
     errorArea = "meeting";
     const stop = canStop;
-    if (stop && !confirmingStop) {
+    if (stop && !confirm) {
       confirmingStop = true;
       await tick();
       if (!disposed && document.hasFocus()) confirmStopButton?.focus();
@@ -196,26 +244,31 @@
     if (stop && confirmingStop && document.hasFocus()) feedbackRegion?.focus();
     confirmingStop = false;
     cancelAutoClose();
+    const startRevision = actionRevision;
     busy = true;
     errorMessage = "";
     resultMessage = stop ? "Stopping Meeting..." : "Starting microphone...";
+    const requestedSource = choice;
     try {
       const result = await applicationRuntimeApi.dispatchIntent(
-        stop ? "stop_meeting" : choice === "original" ? "start_original_meeting" : "start_meeting",
+        stop ? "stop_meeting" : requestedSource === "original" ? "start_original_meeting" : "start_meeting",
       );
       if (!disposed) syncFromNative(result.snapshot);
       const actual = snapshot?.meeting ?? result.snapshot.meeting;
       if (!result.ok
         || (stop && (actual.has_session || actual.lifecycle !== "idle"))
         || (!stop && (actual.lifecycle !== "live"
-          || actual.audio_source !== choice))) {
+          || !actual.authority_active || actual.owner_id !== APPLICATION_MEETING_OWNER_ID
+          || actual.audio_source !== requestedSource))) {
         errorMessage = result.message || "Meeting state was not confirmed. Try again.";
         resultMessage = "";
       } else {
         resultMessage = stop ? "TranslateIT Meeting stopped." : "Microphone is live.";
-        closeAfterSuccess();
+        closeAfterSuccess(startRevision);
       }
     } catch {
+      snapshot = null;
+      confirmingStop = false;
       errorMessage = "The Meeting action could not be confirmed. Check its status before retrying.";
       resultMessage = "";
     } finally { busy = false; await focusErrorIfLost(); }
@@ -225,9 +278,12 @@
     if (busy || !live || !meeting) return;
     errorArea = "mute";
     cancelAutoClose();
+    const startRevision = actionRevision;
     busy = true;
     errorMessage = "";
     const desired = !meeting.muted;
+    const sessionId = meeting.session_id;
+    const generation = meeting.generation;
     resultMessage = desired ? "Muting microphone..." : "Unmuting microphone...";
     try {
       const response = await runtimeApi.setMeetingOutputMuted(desired);
@@ -235,23 +291,27 @@
       if (!disposed) syncFromNative(native);
       const actual = snapshot?.meeting ?? native.meeting;
       if (!response?.ok || actual.muted !== desired
-        || actual.lifecycle !== "live") {
+        || actual.lifecycle !== "live" || !actual.authority_active
+        || actual.session_id !== sessionId || actual.generation !== generation) {
         errorMessage = response?.message ?? "Mute status could not be confirmed.";
         resultMessage = "";
       } else {
         resultMessage = desired ? "Microphone muted." : "Microphone unmuted.";
-        closeAfterSuccess();
+        closeAfterSuccess(startRevision);
       }
     } catch {
+      snapshot = null;
+      confirmingStop = false;
       errorMessage = "Mute could not be verified. Check Meeting status.";
       resultMessage = "";
     } finally { busy = false; await focusErrorIfLost(); }
   }
 
   async function toggleCaptions(): Promise<void> {
-    if (busy) return;
+    if (busy || captionsVisible === null) return;
     errorArea = "captions";
     cancelAutoClose();
+    const startRevision = actionRevision;
     busy = true;
     errorMessage = "";
     const desired = captionsVisible === false;
@@ -264,9 +324,10 @@
         resultMessage = "";
       } else {
         resultMessage = actual ? "Floating Captions shown." : "Floating Captions hidden.";
-        closeAfterSuccess();
+        closeAfterSuccess(startRevision);
       }
     } catch {
+      captionsVisible = null;
       errorMessage = "Floating Captions could not be verified. Open Settings for recovery.";
       resultMessage = "";
     } finally { busy = false; await focusErrorIfLost(); }
@@ -389,7 +450,7 @@
           <span>{MEETING_SOURCE_LABELS.translateit}</span>
         </button>
       </div>
-      <p class="qa-feedback mt-2">{choice === "original" ? "Direct microphone · No translation" : "Indonesian → English · Translation required"}</p>
+      <p class="qa-feedback mt-2">{!verified ? "Audio source not verified" : choice === "original" ? "Direct microphone · No translation" : "Indonesian → English · Translation required"}</p>
     </div>
 
     <div class="qa-section flex items-center justify-between gap-3">
@@ -397,7 +458,7 @@
         <Mic size={17} aria-hidden="true" />
         <div>
           <p class="m-0 text-[13px] font-semibold">Microphone Mute</p>
-          <p class="qa-feedback">{meeting?.muted ? "Virtual output muted" : live ? "Virtual output unmuted" : "Available during Meeting"}</p>
+          <p class="qa-feedback">{!verified ? "Status unavailable" : meeting?.muted ? "Virtual output muted" : live ? "Virtual output unmuted" : "Available during Meeting"}</p>
         </div>
       </div>
       <button type="button" class="qa-caption-toggle" role="switch"
@@ -442,7 +503,7 @@
         <p class="qa-feedback">Another feature is using audio. Finish that action in TranslateIT before changing the source here.</p>
       {:else if stopping}
         <p class="qa-feedback">Meeting is {meeting?.lifecycle === "starting" ? "starting" : "stopping"}. Audio controls remain unavailable until its status is confirmed.</p>
-      {:else if !snapshot || snapshot.revision <= 0}
+      {:else if !verified}
         <p class="qa-feedback">Meeting status is not confirmed yet. Open TranslateIT → Meeting to check the current state if this continues.</p>
       {:else if !live && !canStart}
         <p class="qa-feedback">{!setupComplete
@@ -463,7 +524,7 @@
           <button type="button" class="ti-button ti-button-secondary min-h-10 px-2 text-[13px]"
             onclick={() => void cancelStopConfirmation()}>Cancel</button>
           <button type="button" class="ti-button ti-button-danger min-h-10 px-2 text-[13px]"
-            bind:this={confirmStopButton} disabled={busy} onclick={() => void meetingAction()}>{needsStop ? "Confirm Retry Stop" : "Confirm Stop Meeting"}</button>
+            bind:this={confirmStopButton} disabled={busy || !canStop} onclick={() => void meetingAction(true)}>{needsStop ? "Confirm Retry Stop" : "Confirm Stop Meeting"}</button>
         </div>
       {:else}
         <button type="button" class={"ti-button min-h-10 px-3 text-[13px] " + (canStop ? "ti-button-danger" : "")}

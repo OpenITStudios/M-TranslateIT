@@ -391,6 +391,8 @@ import { discardLegacyOverlayCaption } from "./app/runtime/translationOverlaySta
     );
     const startOriginal = source === "original"
       && !snapshot.meeting.hasSession && snapshot.meeting.lifecycle === "idle"
+      && !snapshot.resources.audio_locked && !snapshot.voiceBuildActive
+      && !["new", "deferred"].includes(snapshot.settings.meeting_setup_state)
       && snapshot.readiness.microphoneReady === true
       && snapshot.readiness.meetingRouteReady === true;
     if ((!control.enabled || !control.action) && !startOriginal) {

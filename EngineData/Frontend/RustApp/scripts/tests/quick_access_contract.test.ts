@@ -90,7 +90,7 @@ test("Quick Access controls captions through the existing overlay only", () => {
 
 
 test("Late status observations cannot overwrite a newer confirmed source", () => {
-  assert.match(popup, /next\.revision < snapshot\.revision/);
+  assert.match(popup, /next\.revision < lastNativeRevision/);
   assert.match(popup, /const actual = snapshot\?\.meeting \?\? native\.meeting/);
   assert.match(popup, /actual\.audio_source !== requested/);
 });
@@ -219,4 +219,14 @@ test("Mute and source changes broadcast one native snapshot to all active window
 test("Quick Access caption recovery points to the renamed Meeting & Transcript category", () => {
   assert.match(popup, /Open TranslateIT → Settings → Meeting & Transcript/);
   assert.doesNotMatch(popup, /Settings → Meeting Captions/);
+});
+
+test("Quick Access rejects unavailable and stale snapshots, scopes Stop and confirms captured source", () => {
+  assert.match(popup, /if \(!available\) \{[\s\S]*?snapshot = next;\s*confirmingStop = false;\s*return;/);
+  assert.match(popup, /revision !== readRevision/);
+  assert.match(popup, /next\.meeting\.generation !== snapshot\?\.meeting\.generation/);
+  assert.match(popup, /if \(confirm && \(!confirmingStop \|\| !canStop\)\) return/);
+  assert.match(popup, /actual\.audio_source !== requestedSource/);
+  assert.match(popup, /startRevision !== actionRevision/);
+  assert.match(popup, /!snapshot\.resources\.audio_locked && !snapshot\.summaries\.voice\.build_active/);
 });
