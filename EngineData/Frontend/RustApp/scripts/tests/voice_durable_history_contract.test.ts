@@ -105,3 +105,17 @@ test("recording observations resolve storage once per call, not once per prompt"
   }
   assert.equal((state.match(/prompt_metadata\(\*line_id\)/g) ?? []).length, 1);
 });
+
+test("native version activation verifies the same bounded payload once before semantic review", () => {
+  const history = readFileSync(new URL("../../src-tauri/src/commands/voice_lab/storage/actor_history.rs", import.meta.url), "utf8");
+  const verify = history.slice(history.indexOf("fn verify_version("), history.indexOf("pub(super) fn selected_actor_matches_version("));
+  const native = verify.indexOf("if stored.engine_revision == NATIVE_REVISION");
+  const legacy = verify.indexOf("hash_regular_file(&dir.join(name), limit)");
+  assert.ok(native >= 0 && legacy > native);
+  assert.match(verify.slice(native, legacy), /read_verified_native_payload\(dir, &stored\)\?;[\s\S]*?return .*validate_saved_profile\(&profile, &reference\)/);
+  const payload = history.slice(history.indexOf("pub(super) fn native_version_payload("), history.indexOf("const PAGE_SIZE"));
+  assert.match(payload, /hash_bytes\(&receipt_bytes\) != id/);
+  assert.match(payload, /read_verified_native_payload\(&dir, &receipt\)/);
+  assert.match(payload, /bytes\.len\(\) as u64 != expected\.bytes \|\| hash_bytes\(bytes\) != expected\.sha256/);
+  assert.match(payload, /fn native_payload_reader_checks_exact_bytes_and_length_for_both_consumers/);
+});

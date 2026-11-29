@@ -182,6 +182,14 @@ fn verify_version(dir: &Path, expected: &VersionReceipt, id: &str) -> Result<(),
     if expected.files.len() != expected_names.len() {
         return Err("voice_lab:version_file_list_invalid".into());
     }
+    // The native payload is small, and semantic verification must use the
+    // exact bytes whose size and digest were checked. Do not stream-hash
+    // those same files before reopening them for semantic validation.
+    #[cfg(windows)]
+    if stored.engine_revision == NATIVE_REVISION {
+        let (profile, reference) = read_verified_native_payload(dir, &stored)?;
+        return crate::commands::voice_lab_build::native_review::validate_saved_profile(&profile, &reference);
+    }
     for (file, &(name, limit)) in expected.files.iter().zip(expected_names) {
         if file.name != name || !valid_id(&file.sha256) {
             return Err("voice_lab:version_file_identity_invalid".into());
@@ -192,21 +200,9 @@ fn verify_version(dir: &Path, expected: &VersionReceipt, id: &str) -> Result<(),
         }
     }
     if stored.engine_revision == NATIVE_REVISION {
-        #[cfg(windows)]
-        {
-            let profile = read_regular_bounded(&dir.join(NATIVE_PROFILE), MAX_NATIVE_PROFILE_BYTES)?;
-            let reference = read_regular_bounded(&dir.join(REFERENCE_WAV_FILE), MAX_REFERENCE_BYTES)?;
-            // Verify the exact bytes used for semantic validation too.
-            if hash_bytes(&profile) != stored.files[0].sha256 || hash_bytes(&reference) != stored.files[1].sha256 {
-                return Err("voice_lab:version_file_integrity_failed".into());
-            }
-            crate::commands::voice_lab_build::native_review::validate_saved_profile(&profile, &reference)?;
-        }
-        #[cfg(not(windows))]
         return Err("voice_lab:native_profile_windows_only".into());
-    } else {
-        validate_actor_package(dir)?;
     }
+    validate_actor_package(dir)?;
     Ok(())
 }
 
@@ -369,14 +365,55 @@ pub(super) fn native_version_payload(storage: &VoiceLabStoragePaths, id: &str) -
         || hash_bytes(&receipt_bytes) != id {
         return Err("voice_lab:version_receipt_mismatch".into());
     }
+    read_verified_native_payload(&dir, &receipt)
+}
+
+// Both callers have already authenticated the receipt and its identity.
+// Keep the exact payload verification in one owner; no cached voice bytes.
+#[cfg(windows)]
+fn read_verified_native_payload(dir: &Path, receipt: &VersionReceipt) -> Result<(Vec<u8>, Vec<u8>), String> {
+    if !receipt_shape(receipt) || receipt.engine_revision != NATIVE_REVISION {
+        return Err("voice_lab:version_receipt_mismatch".into());
+    }
     let profile = read_regular_bounded(&dir.join(NATIVE_PROFILE), MAX_NATIVE_PROFILE_BYTES)?;
     let reference = read_regular_bounded(&dir.join(REFERENCE_WAV_FILE), MAX_REFERENCE_BYTES)?;
     for (bytes, expected) in [profile.as_slice(), reference.as_slice()].into_iter().zip(&receipt.files) {
-        if hash_bytes(bytes) != expected.sha256 || bytes.len() as u64 != expected.bytes {
+        if bytes.len() as u64 != expected.bytes || hash_bytes(bytes) != expected.sha256 {
             return Err("voice_lab:version_file_integrity_failed".into());
         }
     }
     Ok((profile, reference))
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn native_payload_reader_checks_exact_bytes_and_length_for_both_consumers() {
+    let root = std::env::temp_dir().join(format!("translateit-native-payload-{}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    let profile = b"profile fixture";
+    let reference = b"reference fixture";
+    fs::write(root.join(NATIVE_PROFILE), profile).unwrap();
+    fs::write(root.join(REFERENCE_WAV_FILE), reference).unwrap();
+    let mut receipt = VersionReceipt {
+        schema_version: HISTORY_SCHEMA,
+        engine_revision: NATIVE_REVISION.into(),
+        files: [(NATIVE_PROFILE, profile.as_slice()), (REFERENCE_WAV_FILE, reference.as_slice())]
+            .into_iter().map(|(name, bytes)| FileFingerprint {
+                name: name.into(), sha256: hash_bytes(bytes), bytes: bytes.len() as u64,
+            }).collect(),
+    };
+    assert_eq!(read_verified_native_payload(&root, &receipt).unwrap(),
+        (profile.to_vec(), reference.to_vec()));
+    receipt.files[0].bytes += 1;
+    assert_eq!(read_verified_native_payload(&root, &receipt).unwrap_err(),
+        "voice_lab:version_file_integrity_failed");
+    receipt.files[0].bytes -= 1;
+    let mut changed = reference.to_vec();
+    changed[0] ^= 1;
+    fs::write(root.join(REFERENCE_WAV_FILE), changed).unwrap();
+    assert_eq!(read_verified_native_payload(&root, &receipt).unwrap_err(),
+        "voice_lab:version_file_integrity_failed");
+    fs::remove_dir_all(root).unwrap();
 }
 
 const PAGE_SIZE: usize = 12;
