@@ -231,9 +231,11 @@ test("Mute blocks new VAD speech in all supported capture formats", () => {
   const capture = read("src-tauri/src/engine/audio/live_capture.rs");
   const source = read("src-tauri/src/commands/meeting_session/audio_source.rs");
   assert.equal(
-    (capture.match(/let translated_epoch = if finalized_outbound_enabled/g) ?? []).length, 3,
+    (capture.match(/let source = if finalized_outbound_enabled/g) ?? []).length, 3,
   );
-  assert.equal((capture.match(/generation, translated_epoch,/g) ?? []).length, 4);
+  assert.equal((capture.match(/generation, source,/g) ?? []).length, 4);
+  assert.equal((capture.match(/original_voice_pcm::capture_source\(generation\)/g) ?? []).length, 3);
+  assert.match(capture, /CaptureSource::Translated\(epoch\)[\s\S]*?observe_finalized_outbound_mono_f32_samples\(samples_mono, sample_rate_hz, generation, epoch\)/);
   const finalizer = read("src-tauri/src/engine/audio/finalized_utterance.rs");
   const reset = finalizer.slice(finalizer.indexOf("pub fn reset_finalized_outbound_speech_boundary("), finalizer.indexOf("pub fn reset_finalized_incoming_speech_boundary("));
   assert.ok(reset.indexOf("sync.ingress.write()") >= 0 && reset.indexOf("sync.ingress.write()") < reset.indexOf("sync.state.lock()"));
@@ -246,8 +248,10 @@ test("Mute blocks new VAD speech in all supported capture formats", () => {
 test("Original capture retains its revision across conversion without reopening the stream", () => {
   const capture = read("src-tauri/src/engine/audio/live_capture.rs");
   const pcm = read("src-tauri/src/engine/audio/original_voice_pcm.rs");
-  assert.equal((capture.match(/let original_revision = if finalized_outbound_enabled/g) ?? []).length, 3);
-  assert.equal((capture.match(/generation, translated_epoch, original_revision,/g) ?? []).length, 4);
+  assert.match(capture, /CaptureSource::Original\(revision\)[\s\S]*?try_push_mono\(samples_mono, sample_rate_hz, generation, revision\)/);
+  const source = pcm.slice(pcm.indexOf("pub(super) fn capture_source("), pcm.indexOf("pub(crate) fn original_capture_revision("));
+  assert.match(source, /runtime_generation_matches_epoch\(generation\)[\s\S]*?if ACTIVE\.load\(Ordering::Acquire\) \{\s*original_capture_revision\(generation\)\.map\(CaptureSource::Original\)\s*\} else \{\s*translated_epoch\(generation\)\.map\(CaptureSource::Translated\)/);
+  assert.doesNotMatch(capture, /let (translated_epoch|original_revision) = if finalized_outbound_enabled/);
   assert.match(capture, /try_push_mono\(samples_mono, sample_rate_hz, generation, revision\)/);
   const push = pcm.slice(pcm.indexOf("pub fn try_push_mono("), pcm.indexOf("pub fn try_render_native"));
   assert.match(push, /queue\.try_lock\(\)[\s\S]*?original_capture_revision\(generation\) == Some\(revision\)[\s\S]*?state\.push/);

@@ -257,6 +257,25 @@ pub fn stop(generation: u64) {
     state.clear();
 }
 
+/// One callback carries at most one admitted source. If the selected branch
+/// changes during observation, discard instead of trying the other source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum CaptureSource {
+    Original(u64),
+    Translated(u64),
+}
+
+pub(super) fn capture_source(generation: u64) -> Option<CaptureSource> {
+    if !crate::engine::runtime_state::runtime_generation_matches_epoch(generation) {
+        return None;
+    }
+    if ACTIVE.load(Ordering::Acquire) {
+        original_capture_revision(generation).map(CaptureSource::Original)
+    } else {
+        translated_epoch(generation).map(CaptureSource::Translated)
+    }
+}
+
 /// Snapshot Original admission at callback entry, before conversion. The
 /// revision changes on every Original activation and first Mute.
 pub(crate) fn original_capture_revision(generation: u64) -> Option<u64> {
@@ -440,9 +459,12 @@ mod tests {
         let stream_epoch = super::next_original_epoch(generation).unwrap();
         super::begin(generation, stream_epoch).unwrap();
         let before = super::original_capture_revision(generation).unwrap();
+        assert_eq!(super::capture_source(generation), Some(super::CaptureSource::Original(before)));
+        assert_eq!(super::capture_source(generation + 1), None);
         super::try_push_mono(&[0.5; 4], 48_000, generation, before);
         super::set_output_muted(generation, true).unwrap();
         assert!(super::original_capture_revision(generation).is_none());
+        assert_eq!(super::capture_source(generation), None);
         super::set_output_muted(generation, false).unwrap();
         let after = super::original_capture_revision(generation).unwrap();
         assert_ne!(before, after);
@@ -456,7 +478,10 @@ mod tests {
         assert_eq!(output, [0.25; 2], "same Original stream resumes with fresh PCM");
         super::stop(generation);
         assert!(super::original_capture_revision(generation).is_none());
+        let translated = super::translated_epoch(generation).unwrap();
+        assert_eq!(super::capture_source(generation), Some(super::CaptureSource::Translated(translated)));
         let _ = clear_runtime_session_state();
+        assert_eq!(super::capture_source(generation), None);
     }
 
     #[test]
