@@ -141,3 +141,15 @@ test("only the claimed Start binds the exact observed route and cleanup stays ge
   assert.match(lifecycle, /let route_cleanup_ok = sequence_cleanup_ok\s*&& verified_idle_for_orphan_cleanup\(\)\s*&& clear_idle_virtual_mic_route\(\)/);
   assert.match(route, /fn route_release_is_generation_scoped_and_idempotent/);
 });
+
+test("route validator follows owned native PCM, retaining independent WAV boundary checks", () => {
+  const validator = readFileSync(new URL("../validate_virtual_route_contract.mjs", import.meta.url), "utf8");
+  const commands = new URL("../../src-tauri/src/commands/", import.meta.url);
+  const playback = readFileSync(new URL("meeting_session/playback_runtime.rs", commands), "utf8");
+  const output = readFileSync(new URL("../../src-tauri/src/engine/audio/meeting_output_runtime.rs", import.meta.url), "utf8");
+  assert.match(playback, /let route = deliver_meeting_output_native_pcm_for_source\(\s*std::mem::take\(&mut job\.audio\)/);
+  assert.match(output, /MeetingAudioInput::NativePcm\(samples\), selected_output_device, generation, Some\(source_epoch\)/);
+  assert.match(output, /MeetingAudioInput::Opened\(source_audio_file\)/);
+  assert.match(validator, /forbidMarkers\(source\.playbackRuntime, "native Meeting PCM must not round-trip via WAV", \[\s*"deliver_meeting_output_open_wav_for_source\("/);
+  assert.match(validator, /"Meeting WAV RIFF boundary"/);
+});

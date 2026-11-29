@@ -72,7 +72,8 @@ requireMarkers(source.meeting, "Meeting session output orchestration facade", [
   "mod lifecycle;",
   "mod outbound_pipeline;",
   "mod playback_runtime;",
-  "process_outbound_wav",
+  "process_authoritative_finalized_outbound_pcm",
+  "process_outbound_pcm(utterance, noise_suppression_enabled, timing)",
 ]);
 requireMarkers(source.runtimeCommands, "Meeting facade delegates route ownership", [
   "meeting_session::start_meeting_translation",
@@ -94,14 +95,17 @@ forbidMarkers(source.meetingLifecycle, "duplicate Meeting route preparation", [
   "prepare_current_virtual_mic_route_for_meeting",
 ]);
 requireMarkers(source.outboundPipeline, "Meeting outbound AI preparation ownership", [
-  "pub(super) fn process_outbound_wav(",
+  "pub(super) fn process_outbound_pcm(",
+  "synthesize_meeting_voice(",
+  "native_voice_pcm_receipt_matches(",
   "enqueue_meeting_playback",
   "PreparedPlaybackJob",
 ]);
 requireMarkers(source.playbackRuntime, "Meeting bounded playback ownership", [
   "PLAYBACK_QUEUE_CAPACITY",
   "mpsc::sync_channel::<PreparedPlaybackJob>(PLAYBACK_QUEUE_CAPACITY)",
-  "let route = deliver_meeting_output_open_wav_for_source(",
+  "let route = deliver_meeting_output_native_pcm_for_source(",
+  "std::mem::take(&mut job.audio)",
   "get_bound_virtual_mic_output_device",
 ]);
 forbidMarkers(`${source.meeting}\n${source.meetingLifecycle}\n${source.outboundPipeline}\n${source.playbackRuntime}`, "retired Python route ownership", [
@@ -116,19 +120,28 @@ requireMarkers(source.meetingOutput, "Meeting output facade", [
   "deliver_meeting_output_wav,",
   "pub(crate) use runtime::{",
   "deliver_meeting_output_open_wav_for_source,",
+  "deliver_meeting_output_native_pcm_for_source,",
 ]);
 requireMarkers(source.meetingOutputRuntime, "native Meeting output runtime", [
   "pub fn prepare_meeting_output_device(",
   "pub fn deliver_meeting_output_wav(",
   "pub(crate) fn deliver_meeting_output_open_wav_for_source(",
-  "MeetingWavInput::Opened(source_audio_file)",
-  "let wav = match decode_meeting_wav_input(input)",
+  "MeetingAudioInput::Opened(source_audio_file)",
+  "pub(crate) fn deliver_meeting_output_native_pcm_for_source(",
+  "MeetingAudioInput::NativePcm(samples), selected_output_device, generation, Some(source_epoch)",
+  "let source = match decode_meeting_audio_input(input)",
   "pub fn cancel_meeting_output_for_generation(",
   ".build_output_stream(",
   "runtime_generation_is_authoritative",
   "meeting_output:delivery_deadline_exceeded",
   "decode_wav_bytes",
   "prepare_output_samples",
+]);
+// Normal Meeting must not recreate the retired WAV handoff. The independent
+// WAV adapters and RIFF decoder below remain checked for their own callers.
+forbidMarkers(source.playbackRuntime, "native Meeting PCM must not round-trip via WAV", [
+  "deliver_meeting_output_open_wav_for_source(",
+  "deliver_meeting_output_wav_for_source(",
 ]);
 requireMarkers(source.meetingOutputAudioFormat, "Meeting WAV RIFF boundary", [
   "fn decode_wav_bytes(",
@@ -723,7 +736,7 @@ requireMarkers(source.nativeRustPacing, "reuse one Meeting worker with bounded P
 ]);
 forbidMarkers(source.brokerService, "broker must not become a second translation engine", [
   "start_helper_bridge(", "synthesize(", "launch_worker(",
-  "process_outbound_wav(", "llama.cpp",
+  "process_outbound_wav(", "process_outbound_pcm(", "llama.cpp",
 ]);
 forbidMarkers(
   [source.route, source.pairSelection, source.meetingLifecycle, source.playbackRuntime,
