@@ -1,5 +1,6 @@
 use serde::Serialize;
 use serde_json::{json, Value};
+use std::borrow::Cow;
 use std::sync::TryLockError;
 
 use crate::commands::diagnostic_trace::trace_command_error;
@@ -55,26 +56,35 @@ where
     serializer.serialize_str(&value.to_string())
 }
 
-fn clean_helper_text(value: &str, max_chars: usize) -> String {
-    let mut cleaned = value
-        .trim()
-        .chars()
-        .filter(|character| {
-            *character != '\0'
-                && !('\u{0001}'..='\u{0008}').contains(character)
-                && !('\u{000b}'..='\u{001f}').contains(character)
-                && *character != '\u{007f}'
-        })
-        .take(max_chars)
-        .collect::<String>();
-    // Filtering or truncation can expose whitespace at either edge.
-    // Trim the owned buffer in place, preserving the old Unicode semantics.
-    cleaned.truncate(cleaned.trim_end().len());
-    let start = cleaned.len() - cleaned.trim_start().len();
-    if start != 0 {
-        cleaned.drain(..start);
+fn clean_helper_text(value: &str, max_chars: usize) -> Cow<'_, str> {
+    let value = value.trim();
+    let keep = |character: char| {
+        character != '\0'
+            && !('\u{0001}'..='\u{0008}').contains(&character)
+            && !('\u{000b}'..='\u{001f}').contains(&character)
+            && character != '\u{007f}'
+    };
+    let mut end = 0;
+    for (count, (offset, character)) in value.char_indices().take(max_chars).enumerate() {
+        if !keep(character) {
+            // Only removing an interior character requires new storage.
+            // The prefix has already passed the filter; count retained
+            // characters, not input bytes, against the original limit.
+            let mut cleaned = value[..offset].to_owned();
+            cleaned.extend(value[offset + character.len_utf8()..].chars()
+                .filter(|character| keep(*character))
+                .take(max_chars - count));
+            cleaned.truncate(cleaned.trim_end().len());
+            let start = cleaned.len() - cleaned.trim_start().len();
+            if start != 0 {
+                cleaned.drain(..start);
+            }
+            return Cow::Owned(cleaned);
+        }
+        end = offset + character.len_utf8();
     }
-    cleaned
+    // Trimming and a character-boundary truncation are borrowed slices.
+    Cow::Borrowed(value[..end].trim())
 }
 
 // Native identity is admitted only from the Rust-owned outer receipt,
@@ -104,7 +114,7 @@ pub(super) fn meeting_translation_compute_admitted(response: &HelperBridgeWorker
         && value.get("translation_fallback_reason").and_then(Value::as_str) == Some("")
 }
 
-fn worker_text(value: &Value, key: &str) -> Option<String> {
+fn worker_text<'a>(value: &'a Value, key: &str) -> Option<Cow<'a, str>> {
     value
         .get(key)
         .and_then(Value::as_str)
@@ -116,6 +126,7 @@ fn worker_message(task: &str, response: &Value) -> String {
     worker_text(response, "note")
         .or_else(|| worker_text(response, "blocker"))
         .or_else(|| worker_text(response, "stage"))
+        .map(Cow::into_owned)
         .unwrap_or_else(|| format!("Helper worker task {task} completed."))
 }
 
@@ -948,8 +959,29 @@ mod c4_functional_readiness_tests {
             ("aé日", 2, "aé"),
             ("abc", 0, ""),
         ] {
-            assert_eq!(super::clean_helper_text(source, limit), expected);
+            assert_eq!(super::clean_helper_text(source, limit).as_ref(), expected);
         }
+
+        // Compare the borrowed fast path and the filtered fallback against
+        // the previous filter-then-limit algorithm, including Unicode edges.
+        for source in ["  café 日  ", "\u{0001} \u{2003}ab\u{007f} c", "a\tb\nc",
+            "ab\0cd", "a\u{0007}é日", "\u{001f} ", "a\u{007f}"] {
+            for limit in 0..=8 {
+                let oracle: String = source.trim().chars().filter(|&c|
+                    c != '\0' && !('\u{0001}'..='\u{0008}').contains(&c)
+                        && !('\u{000b}'..='\u{001f}').contains(&c) && c != '\u{007f}'
+                ).take(limit).collect();
+                assert_eq!(super::clean_helper_text(source, limit).as_ref(), oracle.trim(),
+                    "{source:?}, limit={limit}");
+            }
+        }
+
+        let ordinary = "  good morning  ";
+        let cleaned = super::clean_helper_text(ordinary, 4);
+        assert!(matches!(cleaned, std::borrow::Cow::Borrowed("good")));
+        assert_eq!(cleaned.as_ptr(), ordinary.trim_start().as_ptr());
+        assert!(matches!(super::clean_helper_text("a\0b", 2),
+            std::borrow::Cow::Owned(ref text) if text == "ab"));
     }
 
     #[test]
@@ -1011,10 +1043,10 @@ mod c4_functional_readiness_tests {
             true,
             r#"{"ok":true,"direction_pair":"id->en","complete":true,"finished_with_eos":true,"translated_text":"good morning"}"#,
         );
-        assert_eq!(
-            functional_translation_output(&complete).as_deref(),
-            Some("good morning")
-        );
+        let output = functional_translation_output(&complete).unwrap();
+        assert!(matches!(&output, std::borrow::Cow::Borrowed("good morning")));
+        assert_eq!(output.as_ptr(),
+            complete.worker_response_json["translated_text"].as_str().unwrap().as_ptr());
 
         let incomplete = response(
             true,

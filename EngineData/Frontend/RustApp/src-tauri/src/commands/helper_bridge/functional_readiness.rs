@@ -1,4 +1,5 @@
 use serde_json::Value;
+use std::borrow::Cow;
 use std::sync::{Mutex, OnceLock};
 
 use crate::engine::runtime_state::runtime_generation_is_authoritative;
@@ -80,7 +81,7 @@ pub(super) fn invalidate_required_outbound_ai_readiness() {
     }
 }
 
-pub(super) fn functional_translation_output(response: &HelperBridgeWorkerResponse) -> Option<String> {
+pub(super) fn functional_translation_output(response: &HelperBridgeWorkerResponse) -> Option<Cow<'_, str>> {
     if !response.ok {
         return None;
     }
@@ -137,14 +138,14 @@ pub(super) fn failed_required_outbound_task_invalidates_cache(
         // User/input contract failures do not prove the translation runtime itself
         // became unusable. Other failures conservatively invalidate the cache.
         "translate" => !matches!(
-            blocker.as_str(),
+            blocker.as_ref(),
             "translation:empty_text"
                 | "translation:text_too_large"
                 | "translation:input_too_long_for_model"
                 | "translation:direction_not_supported"
         ),
         "voice_actor_synthesize" => !matches!(
-            blocker.as_str(),
+            blocker.as_ref(),
             "voice_actor:empty_text" | "voice_actor:text_too_large"
         ),
         _ => false,

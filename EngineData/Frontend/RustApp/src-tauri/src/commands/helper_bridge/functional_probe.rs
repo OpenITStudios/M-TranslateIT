@@ -92,9 +92,9 @@ pub(super) fn run_required_outbound_ai_probe(
     let (voice, samples) = super::transport::synthesize_native_voice(json!({
         "meeting_start_prepare": meeting_start_prepare,
         "meeting_generation": meeting_generation,
-    }), &translated_fixture, &actor_token);
+    }), translated_fixture.as_ref(), actor_token.as_ref());
     if !same_probe_inference(&voice, generation_token, native_device)
-        || !super::native_voice_pcm_receipt_matches(&voice, &actor_token, samples.as_deref()) {
+        || !super::native_voice_pcm_receipt_matches(&voice, actor_token.as_ref(), samples.as_deref()) {
         invalidate_required_outbound_ai_readiness();
         return Err("native voice synthesis");
     }
@@ -128,7 +128,7 @@ pub(super) fn run_required_outbound_ai_probe(
         return Err("local translation runtime");
     }
 
-    Ok((generation_token, actor_token))
+    Ok((generation_token, actor_token.into_owned()))
 }
 
 

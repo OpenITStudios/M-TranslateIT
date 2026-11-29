@@ -39,6 +39,7 @@ pub(super) fn meeting_session_id(payload: &Value) -> Option<String> {
         .and_then(Value::as_str)
         .map(|value| clean_helper_text(value, 96))
         .filter(|value| !value.is_empty())
+        .map(Cow::into_owned)
 }
 
 fn meeting_lane(payload: &Value) -> Option<&'static str> {
@@ -49,12 +50,13 @@ fn meeting_lane(payload: &Value) -> Option<&'static str> {
         // Retain legacy scheduler normalization for noncanonical metadata.
         // Native scope admission still requires the exact original fields.
         _ => {
-            let mut lane = clean_helper_text(value, 32);
-            lane.make_ascii_lowercase();
-            match lane.as_str() {
-                "you" => Some("you"),
-                "incoming" => Some("incoming"),
-                _ => None,
+            let lane = clean_helper_text(value, 32);
+            if lane.eq_ignore_ascii_case("you") {
+                Some("you")
+            } else if lane.eq_ignore_ascii_case("incoming") {
+                Some("incoming")
+            } else {
+                None
             }
         }
     }
