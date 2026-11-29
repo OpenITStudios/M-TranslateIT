@@ -170,6 +170,23 @@ test("Mute blocks new VAD speech in all supported capture formats", () => {
 });
 
 
+test("Unmute keeps the output closed until translated speech reset is confirmed", () => {
+  const source = read("src-tauri/src/commands/meeting_session/audio_source.rs");
+  const mute = source.slice(source.indexOf("pub(super) fn set_muted("), source.indexOf("pub(super) fn set_source("));
+  const close = mute.indexOf("set_output_muted(generation, true)");
+  const repeated = mute.indexOf("else if !original_voice_pcm::is_output_muted(generation)");
+  const reset = mute.indexOf("let boundary_reset = reset_finalized_outbound_speech_boundary");
+  const cancel = mute.indexOf("let cancelled = !muted || cancel_meeting_output_for_generation(generation)");
+  const failure = mute.indexOf("if (!original && !boundary_reset) || !cancelled");
+  const live = mute.indexOf("if !still_live(generation, &session.session_id)");
+  const reopen = mute.indexOf("set_output_muted(generation, false)");
+  assert.ok(close >= 0 && repeated > close && reset > repeated && cancel > reset
+    && failure > cancel && live > failure && reopen > live);
+  assert.match(mute.slice(repeated, reset), /return reply\(still_live/);
+  assert.match(mute.slice(failure, live), /mark_runtime_session_cleanup_incomplete[\s\S]*?return reply\(false/);
+  assert.equal((mute.match(/reset_finalized_outbound_speech_boundary\(/g) ?? []).length, 1);
+});
+
 test("capture, consumers and playback use the same bounded thread-exit observation", () => {
   const audio = read("src-tauri/src/engine/audio/mod.rs");
   assert.match(audio, /AUDIO_THREAD_STOP_WAIT_BUDGET: Duration = Duration::from_millis\(500\)/);

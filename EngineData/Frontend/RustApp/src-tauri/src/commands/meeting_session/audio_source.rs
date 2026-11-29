@@ -127,22 +127,39 @@ pub(super) fn set_muted(muted: bool) -> MeetingMuteActionResult {
         return reply(false, None, "Start the Meeting before using Mute.");
     };
     let generation = session.generation;
-    if let Err(error) = original_voice_pcm::set_output_muted(generation, muted) {
-        return reply(false, Some(generation), error);
+    let original = original_voice_pcm::is_original_active(generation);
+    if !original_voice_pcm::live_source_matches(generation, original) {
+        return reply(false, Some(generation), "Meeting audio source is unavailable.");
     }
-    // Wake a blocked translated producer on mute as well as source cutover.
-    if muted { super::wake_playback_waiters(); }
-    // Discard any speech/pre-roll from the muted interval in the existing VAD.
-    // Original mode can safely return None if its VAD producer is unavailable.
-    let _ = reset_finalized_outbound_speech_boundary(&session.session_id, generation);
     if muted {
-        // Output callback is already silent via MUTED. Cancellation additionally
-        // interrupts the current translated WAV without affecting captions.
-        if !cancel_meeting_output_for_generation(generation) {
-            let _ = mark_runtime_session_cleanup_incomplete(
-                generation, true, "Mute could not confirm native TTS cancellation.");
-            return reply(false, Some(generation),
-                "Mute was applied, but audio cleanup is uncertain. Use Stop to recover.");
+        // Silence both output paths before touching VAD or cancelling TTS.
+        if let Err(error) = original_voice_pcm::set_output_muted(generation, true) {
+            return reply(false, Some(generation), error);
+        }
+        super::wake_playback_waiters();
+    } else if !original_voice_pcm::is_output_muted(generation) {
+        // Repeated Unmute must not discard an active speech boundary.
+        return reply(still_live(generation, &session.session_id), Some(generation),
+            "Microphone is already unmuted.");
+    }
+
+    // Keep output muted until the existing translated speech boundary is
+    // reset. Original does not require a VAD producer to pass raw PCM.
+    let boundary_reset = reset_finalized_outbound_speech_boundary(&session.session_id, generation).is_some();
+    let cancelled = !muted || cancel_meeting_output_for_generation(generation);
+    if (!original && !boundary_reset) || !cancelled {
+        let _ = mark_runtime_session_cleanup_incomplete(
+            generation, true, "Mute control could not confirm audio cleanup.");
+        return reply(false, Some(generation),
+            "Audio cleanup is uncertain. Microphone remains muted; use Stop to recover.");
+    }
+    if !still_live(generation, &session.session_id) {
+        return reply(false, Some(generation), "Meeting stopped during microphone control.");
+    }
+    if !muted {
+        // Reopen only after the reset and exact session recheck.
+        if let Err(error) = original_voice_pcm::set_output_muted(generation, false) {
+            return reply(false, Some(generation), error);
         }
     }
     reply(true, Some(generation), if muted {
