@@ -404,17 +404,25 @@ pub fn reset_finalized_outbound_speech_boundary(
 // The canonical incoming VAD producer may outlive a replay consumer or a
 // suppression guard from a previous Meeting. A delayed reset MUST NOT erase
 // the speech boundary or accepted-sample clock of a new session.
-pub fn reset_finalized_incoming_speech_boundary(session_id: &str) -> Option<u64> {
+pub fn reset_finalized_incoming_speech_boundary(session_id: &str) -> Result<Option<u64>, &'static str> {
     let sync = incoming_sync();
-    let mut guard = sync.state.lock().ok()?;
-    let state = guard.as_mut()?;
-    if state.session_id != session_id || state.lane != LANE_INCOMING {
-        return None;
+    let ingress = sync.ingress.write().map_err(|_| "silero:ingress_poisoned")?;
+    let mut guard = sync.state.lock().map_err(|_| "silero:producer_poisoned")?;
+    let Some(state) = guard.as_mut() else {
+        // Optional capture may not have started yet. A retained CPU owner is not absence.
+        return if ingress.is_none() { Ok(None) } else { Err("silero:incoming_boundary_unverified") };
+    };
+    if state.session_id != session_id || state.lane != LANE_INCOMING
+        || ingress.as_ref().is_some_and(|cpu| cpu.session != session_id || cpu.lane != LANE_INCOMING)
+    {
+        return Err("silero:incoming_boundary_owner_mismatch");
     }
     state.capture_epoch = state.capture_epoch.saturating_add(1);
     state.input_sample_cursor = 0;
     reset_current_utterance(state);
-    Some(state.capture_epoch)
+    state.pending.clear();
+    sync.ready.notify_all();
+    Ok(Some(state.capture_epoch))
 }
 
 // Bind a per-stream CPAL error epoch BEFORE stream.play. Stale stream signals
@@ -654,7 +662,7 @@ pub(super) fn verify_silero_fixture_lifecycle(pcm: &[f32]) {
     for chunk in pcm[..pcm.len() / 2].chunks(3_200) {
         enqueue_silero_fixture(chunk);
     }
-    let reset = reset_finalized_incoming_speech_boundary(session).unwrap();
+    let reset = reset_finalized_incoming_speech_boundary(session).unwrap().unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     while incoming_sync().state.lock().unwrap().as_ref().unwrap().capture_epoch <= reset {
         assert!(Instant::now() < deadline, "CPU must acknowledge the source discontinuity");
@@ -699,7 +707,7 @@ pub fn observe_finalized_outbound_f32_samples(
 pub fn observe_finalized_outbound_mono_f32_samples(
     samples: &[f32], sample_rate_hz: u32, generation: u64, source_epoch: u64,
 ) {
-    observe_finalized_mono_samples(outbound_sync(), samples, sample_rate_hz, Some((generation, source_epoch)));
+    observe_finalized_mono_samples(outbound_sync(), samples, sample_rate_hz, Some((generation, source_epoch)), None);
 }
 
 #[cfg(test)]
@@ -711,8 +719,17 @@ pub fn observe_finalized_incoming_f32_samples(
     observe_f32(incoming_sync(), samples, sample_rate_hz, source_channels);
 }
 
+#[cfg(test)]
 pub fn observe_finalized_incoming_mono_f32_samples(samples: &[f32], sample_rate_hz: u32) {
-    observe_finalized_mono_samples(incoming_sync(), samples, sample_rate_hz, None);
+    observe_finalized_mono_samples(incoming_sync(), samples, sample_rate_hz, None, None);
+}
+
+pub fn observe_scoped_incoming_mono_f32_samples(
+    samples: &[f32], sample_rate_hz: u32, session_id: &str,
+    suppression: &AtomicU64, epoch: u64,
+) {
+    observe_finalized_mono_samples(incoming_sync(), samples, sample_rate_hz, None,
+        Some((session_id, suppression, epoch)));
 }
 
 #[cfg(test)]
@@ -723,11 +740,11 @@ fn observe_f32(
     source_channels: u16,
 ) {
     if source_channels <= 1 {
-        observe_finalized_mono_samples(sync, samples, sample_rate_hz, None);
+        observe_finalized_mono_samples(sync, samples, sample_rate_hz, None, None);
         return;
     }
     let mono = downmix_f32(samples, source_channels);
-    observe_finalized_mono_samples(sync, &mono, sample_rate_hz, None);
+    observe_finalized_mono_samples(sync, &mono, sample_rate_hz, None, None);
 }
 
 fn observe_finalized_mono_samples(
@@ -735,6 +752,7 @@ fn observe_finalized_mono_samples(
     samples: &[f32],
     sample_rate_hz: u32,
     translated_scope: Option<(u64, u64)>,
+    incoming_scope: Option<(&str, &AtomicU64, u64)>,
 ) {
     let started = Instant::now();
     let locked = sync.ingress.try_read();
@@ -748,6 +766,11 @@ fn observe_finalized_mono_samples(
                 if !crate::engine::runtime_state::runtime_generation_matches_epoch(generation)
                     || !super::original_voice_pcm::translated_epoch_matches(generation, source_epoch)
                     || ingress.as_ref().is_some_and(|cpu| cpu.generation != Some(generation))
+                { return; }
+            }
+            if let Some((session_id, suppression, epoch)) = incoming_scope {
+                if epoch & 1 != 0 || suppression.load(Ordering::Acquire) != epoch
+                    || !ingress.as_ref().is_some_and(|cpu| cpu.session == session_id && cpu.lane == LANE_INCOMING)
                 { return; }
             }
             if let Some(cpu) = ingress.as_ref() { cpu.push(samples, sample_rate_hz); return; }

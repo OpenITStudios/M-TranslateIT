@@ -11,12 +11,12 @@ fn ingress_rejection_is_separate_from_handoff_loss_and_exports_only_counts() {
         callback_lock_wait_max_ns: AtomicU64::new(0),
     };
     let status_reader = sync.ingress.read().unwrap();
-    observe_finalized_mono_samples(&sync, &[0.1; 16], 16_000, None);
+    observe_finalized_mono_samples(&sync, &[0.1; 16], 16_000, None, None);
     assert_eq!(sync.transport_loss.load(Ordering::Acquire), 0,
         "a concurrent status reader must allow callback admission");
     drop(status_reader);
     let ingress = sync.ingress.write().unwrap();
-    observe_finalized_mono_samples(&sync, &[0.1; 16], 16_000, None);
+    observe_finalized_mono_samples(&sync, &[0.1; 16], 16_000, None, None);
     drop(ingress);
     let snapshot = serde_json::to_value(pcm_drop_breakdown(&sync)).unwrap();
     assert_eq!(snapshot, serde_json::json!({

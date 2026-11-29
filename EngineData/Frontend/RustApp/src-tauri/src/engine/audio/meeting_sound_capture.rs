@@ -1,6 +1,6 @@
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use serde::Serialize;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
@@ -12,7 +12,7 @@ use super::pcm::{convert_and_downmix, downmix_f32_into, pcm_i16, pcm_i32, pcm_i6
 use super::finalized_utterance::{
     bind_finalized_incoming_capture_errors, clear_finalized_incoming_utterance_producer,
     clear_finalized_incoming_utterance_producer_for_session,
-    observe_finalized_incoming_mono_f32_samples,
+    observe_scoped_incoming_mono_f32_samples,
 };
 use crate::engine::runtime_settings::load_settings;
 use crate::engine::runtime_state::{
@@ -68,7 +68,7 @@ struct MeetingSoundCaptureRuntime {
     started_unix_ms: u128,
     frames_received: Arc<AtomicU64>,
     suppressed_frames: Arc<AtomicU64>,
-    suppression: Arc<AtomicBool>,
+    suppression: Arc<AtomicU64>,
     callback_errors: Arc<Mutex<Vec<String>>>,
     callback_error_epoch: Arc<AtomicU64>,
 }
@@ -104,7 +104,7 @@ fn capture_start_owner_matches(
 
 pub fn start_meeting_sound_capture_runtime(
     session_id: &str,
-    suppression: Arc<AtomicBool>,
+    suppression: Arc<AtomicU64>,
     virtual_playback_device: &str,
 ) -> MeetingSoundCaptureStartReport {
     if !cfg!(target_os = "windows") {
@@ -485,7 +485,7 @@ fn run_capture_thread(
     virtual_playback_device: &str,
     frames_received: Arc<AtomicU64>,
     suppressed_frames: Arc<AtomicU64>,
-    suppression: Arc<AtomicBool>,
+    suppression: Arc<AtomicU64>,
     callback_errors: Arc<Mutex<Vec<String>>>,
     callback_error_epoch: Arc<AtomicU64>,
     stop_rx: mpsc::Receiver<()>,
@@ -510,6 +510,7 @@ fn run_capture_thread(
         return Err("meeting_sound:discontinuity_binding_failed".to_string());
     }
     let stream = build_loopback_stream(
+        session_id,
         &device,
         &stream_config,
         sample_format,
@@ -543,12 +544,13 @@ fn run_capture_thread(
 }
 
 fn build_loopback_stream(
+    session_id: &str,
     device: &cpal::Device,
     config: &cpal::StreamConfig,
     sample_format: cpal::SampleFormat,
     frames_received: Arc<AtomicU64>,
     suppressed_frames: Arc<AtomicU64>,
-    suppression: Arc<AtomicBool>,
+    suppression: Arc<AtomicU64>,
     callback_errors: Arc<Mutex<Vec<String>>>,
     callback_error_epoch: Arc<AtomicU64>,
 ) -> Result<cpal::Stream, String> {
@@ -560,6 +562,7 @@ fn build_loopback_stream(
             let frames = Arc::clone(&frames_received);
             let suppressed = Arc::clone(&suppressed_frames);
             let suppression_flag = Arc::clone(&suppression);
+            let capture_session = session_id.to_string();
             let errors = Arc::clone(&callback_errors);
             let error_epoch = Arc::clone(&callback_error_epoch);
             let mut mono_scratch = Vec::<f32>::new();
@@ -569,7 +572,8 @@ fn build_loopback_stream(
                     move |data: &[$sample], _| {
                         let frame_count = frame_count(data.len(), channels);
                         frames.fetch_add(frame_count, Ordering::Relaxed);
-                        if suppression_flag.load(Ordering::Acquire) {
+                        let suppression_epoch = suppression_flag.load(Ordering::Acquire);
+                        if suppression_epoch & 1 != 0 {
                             suppressed.fetch_add(frame_count, Ordering::Relaxed);
                             // The suppression owner resets the speech boundary
                             // once on activation and again on deactivation.
@@ -577,7 +581,9 @@ fn build_loopback_stream(
                             return;
                         }
                         convert_and_downmix(data, channels, &mut mono_scratch, $convert);
-                        observe_finalized_incoming_mono_f32_samples(&mono_scratch, sample_rate_hz);
+                        observe_scoped_incoming_mono_f32_samples(
+                            &mono_scratch, sample_rate_hz, &capture_session, &suppression_flag, suppression_epoch,
+                        );
                     },
                     move |error| {
                         error_epoch.fetch_add(1, Ordering::AcqRel);
@@ -594,6 +600,7 @@ fn build_loopback_stream(
             let frames = Arc::clone(&frames_received);
             let suppressed = Arc::clone(&suppressed_frames);
             let suppression_flag = Arc::clone(&suppression);
+            let capture_session = session_id.to_string();
             let errors = Arc::clone(&callback_errors);
             let error_epoch = Arc::clone(&callback_error_epoch);
             let mut mono_scratch = Vec::<f32>::new();
@@ -603,15 +610,20 @@ fn build_loopback_stream(
                     move |data: &[f32], _| {
                         let count = frame_count(data.len(), channels);
                         frames.fetch_add(count, Ordering::Relaxed);
-                        if suppression_flag.load(Ordering::Acquire) {
+                        let suppression_epoch = suppression_flag.load(Ordering::Acquire);
+                        if suppression_epoch & 1 != 0 {
                             suppressed.fetch_add(count, Ordering::Relaxed);
                             return;
                         }
                         if channels <= 1 {
-                            observe_finalized_incoming_mono_f32_samples(data, sample_rate_hz);
+                            observe_scoped_incoming_mono_f32_samples(
+                                data, sample_rate_hz, &capture_session, &suppression_flag, suppression_epoch,
+                            );
                         } else {
                             downmix_f32_into(data, channels, &mut mono_scratch);
-                            observe_finalized_incoming_mono_f32_samples(&mono_scratch, sample_rate_hz);
+                            observe_scoped_incoming_mono_f32_samples(
+                            &mono_scratch, sample_rate_hz, &capture_session, &suppression_flag, suppression_epoch,
+                        );
                         }
                     },
                     move |error| {
@@ -694,7 +706,7 @@ fn build_status_with_capture_health(
                 active_age_ms: Some(current_unix_ms().saturating_sub(runtime.started_unix_ms)),
                 frames_received: runtime.frames_received.load(Ordering::Relaxed),
                 suppressed_frames: runtime.suppressed_frames.load(Ordering::Relaxed),
-                suppression_active: runtime.suppression.load(Ordering::Acquire),
+                suppression_active: runtime.suppression.load(Ordering::Acquire) & 1 != 0,
                 callback_error_count: runtime.callback_error_epoch.load(Ordering::Acquire)
                     .min(usize::MAX as u64) as usize,
                 latest_callback_error: errors.last().cloned(),
@@ -819,7 +831,7 @@ mod isolation_tests {
             session_id: "incoming-test".into(),
             device_name: None, sample_rate_hz: 48_000, channels: 1, sample_format: "f32".into(),
             started_unix_ms: current_unix_ms(), frames_received: Arc::new(AtomicU64::new(48_000)),
-            suppressed_frames: Arc::new(AtomicU64::new(0)), suppression: Arc::new(AtomicBool::new(false)),
+            suppressed_frames: Arc::new(AtomicU64::new(0)), suppression: Arc::new(AtomicU64::new(0)),
             callback_errors: Arc::new(Mutex::new(Vec::new())),
             callback_error_epoch: Arc::new(AtomicU64::new(0)),
         };
@@ -877,7 +889,7 @@ mod isolation_tests {
                 started_unix_ms: current_unix_ms(),
                 frames_received: Arc::new(AtomicU64::new(0)),
                 suppressed_frames: Arc::new(AtomicU64::new(0)),
-                suppression: Arc::new(AtomicBool::new(false)),
+                suppression: Arc::new(AtomicU64::new(0)),
                 callback_errors: Arc::new(Mutex::new(Vec::new())),
                 callback_error_epoch: Arc::new(AtomicU64::new(0)),
             });

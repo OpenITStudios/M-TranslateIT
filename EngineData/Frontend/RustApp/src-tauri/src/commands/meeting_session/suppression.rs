@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::engine::audio::finalized_utterance::reset_finalized_incoming_speech_boundary;
@@ -9,11 +9,12 @@ use super::session_state::update_incoming_status;
 
 struct MeetingSelfOutputSuppression {
     session_id: String,
-    active: Arc<AtomicBool>,
+    active: Arc<AtomicU64>,
 }
 
 pub(super) struct SelfOutputSuppressionGuard {
-    active: Arc<AtomicBool>,
+    active: Arc<AtomicU64>,
+    closed_epoch: u64,
     session_id: String,
 }
 
@@ -21,8 +22,15 @@ impl Drop for SelfOutputSuppressionGuard {
     fn drop(&mut self) {
         // Keep the callback gate closed while resetting the old boundary.
         // The old guard must not reset the producer of another session.
-        let _ = reset_finalized_incoming_speech_boundary(&self.session_id);
-        self.active.store(false, Ordering::Release);
+        if reset_finalized_incoming_speech_boundary(&self.session_id).is_err() {
+            self.active.store(u64::MAX, Ordering::Release);
+            let _ = disable_optional_incoming_for_outbound(&self.session_id);
+            return;
+        }
+        // Stop/disable may retire this gate while the old playback guard unwinds.
+        let _ = self.active.compare_exchange(
+            self.closed_epoch, self.closed_epoch + 1, Ordering::AcqRel, Ordering::Acquire,
+        );
     }
 }
 
@@ -33,8 +41,8 @@ fn suppression_store() -> &'static Mutex<Option<MeetingSelfOutputSuppression>> {
     MEETING_SELF_OUTPUT_SUPPRESSION.get_or_init(|| Mutex::new(None))
 }
 
-pub(super) fn reset_self_output_suppression(session_id: &str) -> Arc<AtomicBool> {
-    let active = Arc::new(AtomicBool::new(false));
+pub(super) fn reset_self_output_suppression(session_id: &str) -> Arc<AtomicU64> {
+    let active = Arc::new(AtomicU64::new(0));
     if let Ok(mut guard) = suppression_store().lock() {
         *guard = Some(MeetingSelfOutputSuppression {
             session_id: session_id.to_string(),
@@ -44,7 +52,7 @@ pub(super) fn reset_self_output_suppression(session_id: &str) -> Arc<AtomicBool>
     active
 }
 
-pub(super) fn suppression_handle_for_session(session_id: &str) -> Option<Arc<AtomicBool>> {
+pub(super) fn suppression_handle_for_session(session_id: &str) -> Option<Arc<AtomicU64>> {
     suppression_store()
         .lock()
         .ok()
@@ -61,8 +69,15 @@ pub(super) fn begin_self_output_suppression(session_id: &str) -> Option<SelfOutp
     let active = suppression_handle_for_session(session_id)?;
     // Close admission before resetting the boundary, rather than leaving
     // an open callback window between the reset and the suppression gate.
-    active.store(true, Ordering::Release);
-    let _ = reset_finalized_incoming_speech_boundary(session_id);
+    let open_epoch = active.load(Ordering::Acquire);
+    let closed_epoch = open_epoch.checked_add(1)?;
+    // Even epochs admit capture; odd epochs suppress it. MAX is retired.
+    if open_epoch & 1 != 0 || closed_epoch == u64::MAX { return None; }
+    active.compare_exchange(open_epoch, closed_epoch, Ordering::AcqRel, Ordering::Acquire).ok()?;
+    if reset_finalized_incoming_speech_boundary(session_id).is_err() {
+        active.store(u64::MAX, Ordering::Release);
+        return None;
+    }
     update_incoming_status(
         session_id,
         "suppressed",
@@ -70,10 +85,14 @@ pub(super) fn begin_self_output_suppression(session_id: &str) -> Option<SelfOutp
         "",
         "Incoming Meeting Sound is temporarily suppressed while TranslateIT's own English TTS is routed to the Meeting Microphone.",
     );
-    Some(SelfOutputSuppressionGuard { active, session_id: session_id.to_string() })
+    Some(SelfOutputSuppressionGuard { active, closed_epoch, session_id: session_id.to_string() })
 }
 
 pub(super) fn disable_optional_incoming_for_outbound(session_id: &str) -> String {
+    // Keep any retained or late-opening capture closed, even if cleanup fails.
+    if let Some(active) = suppression_handle_for_session(session_id) {
+        active.store(u64::MAX, Ordering::Release);
+    }
     // Revoke incoming eligibility before clearing its producer or deferred queue.
     // An in-flight ASR/translation must not requeue work after cleanup starts.
     // Required outbound playback remains independent of this optional lane.
@@ -106,7 +125,7 @@ pub(super) fn clear_self_output_suppression_for_session(session_id: &str) -> boo
         Ok(mut guard) => {
             if let Some(value) = guard.as_ref() {
                 if value.session_id == session_id {
-                    value.active.store(false, Ordering::Release);
+                    value.active.store(u64::MAX, Ordering::Release);
                     *guard = None;
                 }
             }

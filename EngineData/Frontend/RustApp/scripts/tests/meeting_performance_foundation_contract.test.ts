@@ -214,9 +214,19 @@ test("disabled incoming shares Meeting admission and cancels only revoked native
 test("incoming suppression closes admission before boundary reset and uses canonical capture teardown", () => {
   const suppression = source("src-tauri/src/commands/meeting_session/suppression.rs");
   const begin = suppression.slice(suppression.indexOf("pub(super) fn begin_self_output_suppression("), suppression.indexOf("pub(super) fn disable_optional_incoming_for_outbound("));
-  assert.match(begin, /active\.store\(true, Ordering::Release\);\s*let _ = reset_finalized_incoming_speech_boundary\(session_id\)/);
+  assert.match(begin, /active\.compare_exchange\(open_epoch, closed_epoch, Ordering::AcqRel, Ordering::Acquire\)\.ok\(\)\?;\s*if reset_finalized_incoming_speech_boundary\(session_id\)\.is_err\(\)/);
   const drop = suppression.slice(suppression.indexOf("impl Drop for SelfOutputSuppressionGuard"), suppression.indexOf("static MEETING_SELF_OUTPUT_SUPPRESSION"));
-  assert.match(drop, /reset_finalized_incoming_speech_boundary\(&self\.session_id\);\s*self\.active\.store\(false, Ordering::Release\)/);
+  assert.match(drop, /if reset_finalized_incoming_speech_boundary\(&self\.session_id\)\.is_err\(\)[\s\S]*?disable_optional_incoming_for_outbound\(&self\.session_id\)[\s\S]*?return;[\s\S]*?self\.active\.compare_exchange\(\s*self\.closed_epoch, self\.closed_epoch \+ 1/);
+  const capture = source("src-tauri/src/engine/audio/meeting_sound_capture.rs");
+  const finalizer = source("src-tauri/src/engine/audio/finalized_utterance.rs");
+  assert.equal((capture.match(/let suppression_epoch = suppression_flag\.load\(Ordering::Acquire\)/g) ?? []).length, 2);
+  assert.equal((capture.match(/observe_scoped_incoming_mono_f32_samples\(/g) ?? []).length, 3);
+  const reset = finalizer.slice(finalizer.indexOf("pub fn reset_finalized_incoming_speech_boundary("), finalizer.indexOf("fn bind_capture_error_signal("));
+  assert.ok(reset.indexOf("sync.ingress.write()") >= 0 && reset.indexOf("sync.ingress.write()") < reset.indexOf("sync.state.lock()"));
+  assert.match(reset, /state\.pending\.clear\(\)/);
+  assert.match(reset, /if ingress\.is_none\(\) \{ Ok\(None\) \} else \{ Err/);
+  const admit = finalizer.slice(finalizer.indexOf("fn observe_finalized_mono_samples("), finalizer.indexOf("fn observe_energy_fixture("));
+  assert.match(admit, /sync\.ingress\.try_read\(\)[\s\S]*?if let Some\(\(session_id, suppression, epoch\)\) = incoming_scope[\s\S]*?epoch & 1 != 0 \|\| suppression\.load\(Ordering::Acquire\) != epoch[\s\S]*?cpu\.session == session_id && cpu\.lane == LANE_INCOMING[\s\S]*?cpu\.push\(samples, sample_rate_hz\)/);
   const disable = suppression.slice(suppression.indexOf("pub(super) fn disable_optional_incoming_for_outbound("), suppression.indexOf("pub(super) fn clear_self_output_suppression_for_session("));
   assert.match(disable, /"disabled"[\s\S]*?stop_meeting_sound_capture_runtime_for_session\(session_id\)[\s\S]*?clear_deferred_incoming_queue_for_session\(session_id\)/);
   assert.doesNotMatch(disable, /clear_finalized_incoming_utterance_producer/);
