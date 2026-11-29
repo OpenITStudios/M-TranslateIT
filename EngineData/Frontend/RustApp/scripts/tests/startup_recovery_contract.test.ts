@@ -405,3 +405,19 @@ test("Silero CPU, finalized session identity, and temporary WAV release remain o
   assert.match(shutdown, /meeting_stop_cleanup_pending\(\)/);
   assert.match(shutdown, /shutdown_helper\(\) && mark_clean\(\)/);
 });
+
+
+test("no-snapshot Meeting Stop cannot skip original output or physical microphone owners", () => {
+  const original = readFileSync(new URL("../../src-tauri/src/engine/audio/meeting_output_runtime/original.rs", import.meta.url), "utf8");
+  const capture = readFileSync(new URL("../../src-tauri/src/engine/audio/live_capture.rs", import.meta.url), "utf8");
+  assert.match(meetingLifecycle, /inactive_original_output_may_need_stop\(\)/);
+  assert.match(meetingLifecycle, /inactive_meeting_microphone_may_need_stop\(\)/);
+  assert.match(meetingLifecycle, /let original_cleanup = finish_orphaned_original_output_without_session\(\)/);
+  assert.match(meetingLifecycle, /let microphone_cleanup = finish_orphaned_meeting_microphone_without_session\(\)/);
+  assert.match(meetingLifecycle, /&& original_cleanup\.is_ok\(\)\s*&& microphone_cleanup\.is_ok\(\)/);
+  assert.match(meetingLifecycle, /\|\| original_cleanup\.is_err\(\)\s*\|\| microphone_cleanup\.is_err\(\)/);
+  assert.match(original, /if !idle\(\)[\s\S]*?output\(\)\.try_lock\(\)[\s\S]*?if !idle\(\)[\s\S]*?stop_owned_original_output\(&mut guard, generation\)/);
+  assert.match(capture, /owner\.owner_id == APPLICATION_MEETING_OWNER_ID[\s\S]*?stop_live_capture_owned\(&mut guard\)[\s\S]*?live_capture:orphan_non_meeting_owner/);
+  assert.match(original, /fn original_output_orphan_is_scoped_and_never_reports_failed_join_clean/);
+  assert.match(capture, /fn meeting_microphone_orphan_cleanup_keeps_non_meeting_and_failed_owners/);
+});

@@ -20,7 +20,7 @@ use super::live_audio_buffer::{
     reset_live_audio_buffer,
 };
 use crate::engine::runtime_settings::load_settings;
-use crate::engine::runtime_state::{RuntimeSessionStateReport, APPLICATION_MEETING_OWNER_ID};
+use crate::engine::runtime_state::{latest_runtime_session_state, RuntimeSessionStateReport, APPLICATION_MEETING_OWNER_ID};
 
 
 #[derive(Debug, Clone, Serialize)]
@@ -230,6 +230,10 @@ pub fn stop_live_capture_runtime() -> LiveCaptureStopReport {
         };
     };
 
+    stop_live_capture_owned(&mut guard)
+}
+
+fn stop_live_capture_owned(guard: &mut Option<LiveCaptureRuntime>) -> LiveCaptureStopReport {
     if guard.is_none() {
         clear_live_audio_buffer();
         let cleared = clear_finalized_outbound_utterance_producer();
@@ -292,6 +296,37 @@ pub fn stop_live_capture_runtime() -> LiveCaptureStopReport {
         ),
         message: "Live microphone stream stopped; rolling and pending finalized audio were cleared and ownership was released.".to_string(),
     }
+}
+
+// Meeting-only orphan recovery. Do not acquire or stop a Mic Test or
+// My Voice owner from this path. Hold the exact existing capture slot until
+// its native thread and producer have been verified released.
+pub(crate) fn inactive_meeting_microphone_may_need_stop() -> bool {
+    let store = LIVE_CAPTURE_RUNTIME.get_or_init(|| Mutex::new(None));
+    store.try_lock().map(|guard| guard.as_ref().is_some_and(|owner|
+        owner.owner_id == APPLICATION_MEETING_OWNER_ID)).unwrap_or(true)
+}
+
+pub(crate) fn finish_orphaned_meeting_microphone_without_session() -> Result<(), &'static str> {
+    let idle = || {
+        let report = latest_runtime_session_state();
+        !report.has_active_session && report.snapshot.is_none()
+            && report.blocker == "runtime_session:no_active_session"
+    };
+    if !idle() { return Err("live_capture:runtime_session_not_verified_idle"); }
+    let store = LIVE_CAPTURE_RUNTIME.get_or_init(|| Mutex::new(None));
+    let mut guard = store.try_lock().map_err(|_| "live_capture:orphan_owner_busy")?;
+    if !idle() { return Err("live_capture:runtime_owner_changed"); }
+    if guard.as_ref().is_some_and(|owner| owner.owner_id == APPLICATION_MEETING_OWNER_ID) {
+        if !stop_live_capture_owned(&mut guard).ok {
+            return Err("live_capture:orphan_cleanup_incomplete");
+        }
+    } else if guard.is_some() {
+        // A different feature owns this capture; Meeting cannot verify its release.
+        return Err("live_capture:orphan_non_meeting_owner");
+    }
+    if !idle() { return Err("live_capture:runtime_owner_changed_after_cleanup"); }
+    Ok(())
 }
 
 fn publish_runtime_mono(
@@ -754,6 +789,37 @@ mod tests {
             }
             let _ = store.lock().expect("fixture release").take();
         }
+    }
+
+    #[test]
+    fn meeting_microphone_orphan_cleanup_keeps_non_meeting_and_failed_owners() {
+        use crate::engine::runtime_state::{clear_runtime_session_state, runtime_test_guard, MIC_TEST_OWNER_ID};
+        let _serial = runtime_test_guard();
+        clear_runtime_session_state();
+        let store = LIVE_CAPTURE_RUNTIME.get_or_init(|| Mutex::new(None));
+        let mut fixture = capture_fixture(None);
+        fixture.owner_id = MIC_TEST_OWNER_ID.to_string();
+        {
+            let mut guard = store.lock().unwrap();
+            assert!(guard.is_none());
+            *guard = Some(fixture);
+            assert!(inactive_meeting_microphone_may_need_stop());
+            assert_eq!(finish_orphaned_meeting_microphone_without_session(), Err("live_capture:orphan_owner_busy"));
+        }
+        assert_eq!(finish_orphaned_meeting_microphone_without_session(), Err("live_capture:orphan_non_meeting_owner"));
+        {
+            let mut guard = store.lock().unwrap();
+            assert_eq!(guard.as_ref().unwrap().owner_id, MIC_TEST_OWNER_ID);
+            let mut fixture = capture_fixture(None);
+            fixture.join_failed = true;
+            *guard = Some(fixture);
+        }
+        assert!(inactive_meeting_microphone_may_need_stop());
+        for _ in 0..2 {
+            assert_eq!(finish_orphaned_meeting_microphone_without_session(), Err("live_capture:orphan_cleanup_incomplete"));
+        }
+        assert!(store.lock().unwrap().as_ref().unwrap().join_failed);
+        let _ = store.lock().unwrap().take(); // fixture-only disposal
     }
 
     #[test]

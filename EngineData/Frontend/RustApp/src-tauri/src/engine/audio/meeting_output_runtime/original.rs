@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use crate::engine::audio::{audio_thread_finished_within, original_voice_pcm};
 use crate::engine::audio::pcm::{output_i16, output_u16};
-use crate::engine::runtime_state::runtime_generation_is_authoritative;
+use crate::engine::runtime_state::{latest_runtime_session_state, runtime_generation_is_authoritative};
 
 use super::{prepared_output_device, MAX_OUTPUT_CHANNELS, MAX_OUTPUT_SAMPLE_RATE_HZ, MIN_OUTPUT_SAMPLE_RATE_HZ};
 
@@ -239,6 +239,10 @@ pub fn original_voice_output_healthy(generation: u64) -> Option<bool> {
 /// Stop is idempotent and does not affect an output belonging to another session.
 pub fn stop_original_voice_output(generation: u64) -> bool {
     let mut guard = match output().lock() { Ok(value) => value, Err(_) => return false };
+    stop_owned_original_output(&mut guard, generation)
+}
+
+fn stop_owned_original_output(guard: &mut Option<OriginalOutput>, generation: u64) -> bool {
     if guard.as_ref().is_some_and(|runtime| runtime.generation != generation) {
         return false;
     }
@@ -252,6 +256,30 @@ pub fn stop_original_voice_output(generation: u64) -> bool {
     true
 }
 
+// Only canonical Meeting Stop calls this when the session snapshot is absent.
+// A busy or poisoned owner is unknown, not idle.
+pub(crate) fn inactive_original_output_may_need_stop() -> bool {
+    output().try_lock().map(|guard| guard.is_some()).unwrap_or(true)
+}
+
+pub(crate) fn finish_orphaned_original_output_without_session() -> Result<(), &'static str> {
+    let idle = || {
+        let report = latest_runtime_session_state();
+        !report.has_active_session && report.snapshot.is_none()
+            && report.blocker == "runtime_session:no_active_session"
+    };
+    if !idle() { return Err("original_voice:runtime_session_not_verified_idle"); }
+    let mut guard = output().try_lock().map_err(|_| "original_voice:orphan_owner_busy")?;
+    if !idle() { return Err("original_voice:runtime_owner_changed"); }
+    if let Some(generation) = guard.as_ref().map(|owner| owner.generation) {
+        if !stop_owned_original_output(&mut guard, generation) {
+            return Err("original_voice:orphan_cleanup_incomplete");
+        }
+    }
+    if !idle() { return Err("original_voice:runtime_owner_changed_after_cleanup"); }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -261,6 +289,36 @@ mod tests {
             generation: 41, stop_tx, thread: Some(thread), join_failed: false,
             callback_failed: Arc::new(AtomicBool::new(false)),
         }
+    }
+
+    #[test]
+    fn original_output_orphan_is_scoped_and_never_reports_failed_join_clean() {
+        use crate::engine::runtime_state::{begin_mic_test_session, clear_runtime_session_state, runtime_test_guard};
+        let _serial = runtime_test_guard();
+        clear_runtime_session_state();
+        let (tx, rx) = mpsc::sync_channel(1);
+        let thread = thread::spawn(move || { let _ = rx.recv(); });
+        {
+            let mut slot = output().lock().unwrap();
+            assert!(slot.is_none());
+            *slot = Some(owner(thread, tx));
+            assert!(inactive_original_output_may_need_stop());
+            assert_eq!(finish_orphaned_original_output_without_session(), Err("original_voice:orphan_owner_busy"));
+        }
+        assert!(begin_mic_test_session().snapshot.is_some());
+        assert_eq!(finish_orphaned_original_output_without_session(), Err("original_voice:runtime_session_not_verified_idle"));
+        clear_runtime_session_state();
+        assert!(finish_orphaned_original_output_without_session().is_ok());
+        assert!(!inactive_original_output_may_need_stop());
+
+        let (tx, _rx) = mpsc::sync_channel(1);
+        let thread = thread::spawn(|| panic!("fixture orphan join failure"));
+        *output().lock().unwrap() = Some(owner(thread, tx));
+        for _ in 0..2 {
+            assert_eq!(finish_orphaned_original_output_without_session(), Err("original_voice:orphan_cleanup_incomplete"));
+            assert!(inactive_original_output_may_need_stop());
+        }
+        let _ = output().lock().unwrap().take(); // fixture-only disposal
     }
 
     #[test]

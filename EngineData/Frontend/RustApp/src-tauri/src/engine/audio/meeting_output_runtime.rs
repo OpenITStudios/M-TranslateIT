@@ -17,6 +17,7 @@ mod audio_format;
 mod original;
 
 pub use original::{start_original_voice_output, stop_original_voice_output, original_voice_output_healthy};
+pub(crate) use original::{inactive_original_output_may_need_stop, finish_orphaned_original_output_without_session};
 
 use audio_format::{
     decode_wav_bytes, decode_wav_file, delivery_deadline_ms,

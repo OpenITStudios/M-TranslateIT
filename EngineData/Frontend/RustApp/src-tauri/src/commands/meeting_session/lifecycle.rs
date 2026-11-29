@@ -11,10 +11,12 @@ use crate::engine::audio::finalized_utterance::{
 };
 use crate::engine::audio::live_segment_writer::cleanup_finalized_meeting_session_wavs;
 use crate::engine::audio::original_voice_pcm;
-use crate::engine::audio::live_capture::{start_live_capture_runtime, stop_live_capture_runtime};
+use crate::engine::audio::live_capture::{start_live_capture_runtime, stop_live_capture_runtime,
+    inactive_meeting_microphone_may_need_stop, finish_orphaned_meeting_microphone_without_session};
 use crate::engine::audio::meeting_output::{
     cancel_meeting_output_for_generation, stop_original_voice_output, start_original_voice_output, clear_prepared_meeting_output_device,
     prepare_meeting_output_device, probe_prepared_meeting_output_device_functionally,
+    inactive_original_output_may_need_stop, finish_orphaned_original_output_without_session,
 };
 use crate::engine::audio::meeting_sound_capture::{
     finish_orphaned_meeting_sound_capture_without_session,
@@ -132,6 +134,8 @@ pub(super) fn transient_stop_cleanup_pending() -> bool {
         && (super::transcript_archive::inactive_writer_may_need_stop()
             || meeting_helper_orphan_cleanup_pending()
             || inactive_meeting_sound_capture_may_need_stop()
+            || inactive_meeting_microphone_may_need_stop()
+            || inactive_original_output_may_need_stop()
             || inactive_meeting_consumers_may_need_stop()
             || inactive_meeting_playback_may_need_stop()
             || inactive_finalized_meeting_producers_may_need_stop())
@@ -888,6 +892,8 @@ pub(super) fn stop_meeting_translation_impl() -> MeetingSessionActionResult {
         // must be read BEFORE Stop consumes the matching consumer/CPU handle;
         // the original finalized sequence is the last file-cleanup authority.
         let orphan_producers = finalized_orphan_producer_owners();
+        let original_cleanup = finish_orphaned_original_output_without_session();
+        let microphone_cleanup = finish_orphaned_meeting_microphone_without_session();
         let orphan_helper_cleanup = finish_orphaned_meeting_helper_without_session();
         let orphan_consumers_cleanup = finish_orphaned_meeting_consumers_without_session();
         let orphan_playback_cleanup = finish_orphaned_meeting_playback_without_session();
@@ -899,6 +905,8 @@ pub(super) fn stop_meeting_translation_impl() -> MeetingSessionActionResult {
         let incoming_capture_stop = finish_orphaned_meeting_sound_capture_without_session();
 
         let producer_cleanup: Result<(), String> = match orphan_producers.as_ref() {
+            _ if microphone_cleanup.is_err() || !incoming_capture_stop.ok =>
+                Err("silero:orphan_capture_exit_unverified".to_string()),
             Err(error) => Err(error.clone()),
             Ok(owners) => {
                 if !verified_idle_for_orphan_cleanup() {
@@ -946,6 +954,8 @@ pub(super) fn stop_meeting_translation_impl() -> MeetingSessionActionResult {
             if orphan_helper_cleanup.is_ok()
                 && orphan_consumers_cleanup.is_ok()
                 && orphan_playback_cleanup.is_ok()
+                && original_cleanup.is_ok()
+                && microphone_cleanup.is_ok()
                 && producer_cleanup.is_ok()
                 && incoming_capture_stop.ok
                 && deferred_cleanup.is_ok()
@@ -985,6 +995,8 @@ pub(super) fn stop_meeting_translation_impl() -> MeetingSessionActionResult {
         if orphan_helper_cleanup.is_err()
             || orphan_consumers_cleanup.is_err()
             || orphan_playback_cleanup.is_err()
+            || original_cleanup.is_err()
+            || microphone_cleanup.is_err()
             || producer_cleanup.is_err()
             || !incoming_capture_stop.ok
             || deferred_cleanup.is_err()
@@ -997,10 +1009,12 @@ pub(super) fn stop_meeting_translation_impl() -> MeetingSessionActionResult {
                 ok: false,
                 state: "cleanup_incomplete".to_string(),
                 message: format!(
-                    "Translation has no active session, but orphaned cleanup is not verified. Helper: {} Consumers: {} Playback: {} Silero: {} Meeting Sound: {} Deferred: {} Transcript: {} Temporary WAV: {} Sequence: {}",
+                    "Translation has no active session, but orphaned cleanup is not verified. Helper: {} Consumers: {} Playback: {} Original output: {} Microphone: {} Silero: {} Meeting Sound: {} Deferred: {} Transcript: {} Temporary WAV: {} Sequence: {}",
                     orphan_helper_cleanup.as_ref().err().copied().unwrap_or("clean"),
                     orphan_consumers_cleanup.as_ref().err().map(String::as_str).unwrap_or("clean"),
                     orphan_playback_cleanup.as_ref().err().map(String::as_str).unwrap_or("clean"),
+                    original_cleanup.as_ref().err().copied().unwrap_or("clean"),
+                    microphone_cleanup.as_ref().err().copied().unwrap_or("clean"),
                     producer_cleanup.as_ref().err().map(String::as_str).unwrap_or("clean"),
                     incoming_capture_stop.message,
                     deferred_cleanup.as_ref().err().map(String::as_str).unwrap_or("clean"),
@@ -1017,7 +1031,7 @@ pub(super) fn stop_meeting_translation_impl() -> MeetingSessionActionResult {
         return MeetingSessionActionResult {
             ok: true,
             state: "already_stopped".to_string(),
-            message: "Translation is already stopped. Attributable helper, consumer, playback, Silero, Meeting Sound, transcript and temporary WAV cleanup are verified.".to_string(),
+            message: "Translation is already stopped. Attributable helper, consumer, playback, Original output, microphone, Silero, Meeting Sound, transcript and temporary WAV cleanup are verified.".to_string(),
             status: status_from_report(current, build_preflight()),
         };
     };
