@@ -120,7 +120,7 @@ test("AI preparation does not hold the Mute and lifecycle cutover gate", () => {
   const reserve = switching.indexOf("SOURCE_CHANGE_LOCK.get_or_init");
   const expected = switching.indexOf("Some(generation) != expected_generation");
   const probe = switching.indexOf("prepare_required_outbound_ai_runtime(generation)");
-  const cutover = switching.indexOf("let Ok(_cutover) = super::lifecycle::try_settings_mutation_guard()");
+  const cutover = switching.indexOf("let Ok(_cutover) = super::lifecycle::try_settings_mutation_guard()", probe);
   assert.ok(reserve >= 0 && expected > reserve && probe > expected && cutover > probe);
   assert.match(switching, /SOURCE_CHANGE_LOCK\.get_or_init[\s\S]*?\.try_lock\(\)/);
   assert.match(facade, /fn current_live_control_generation\(\)[\s\S]*?observe_runtime_session[\s\S]*?session\.authority_active && session\.phase == "live"/);
@@ -128,6 +128,19 @@ test("AI preparation does not hold the Mute and lifecycle cutover gate", () => {
   assert.match(facade, /pub async fn set_meeting_output_muted\([\s\S]*?let expected_generation = current_live_control_generation\(\)[\s\S]*?spawn_blocking\(move \|\|[\s\S]*?set_muted\(muted, expected_generation\)/);
   assert.ok(mute.indexOf("Some(generation) != expected_generation") >= 0
     && mute.indexOf("Some(generation) != expected_generation") < mute.indexOf("set_output_muted(generation, true)"));
+});
+
+test("source cutover checks destination owners before closing or reopening the gate", () => {
+  const source = read("src-tauri/src/commands/meeting_session/audio_source.rs");
+  const translated = source.slice(source.indexOf("if ensure_meeting_playback_runtime"), source.indexOf("stop_original_voice_output(generation)"));
+  assert.match(translated, /required_resource_failure\(generation, &session_id, false, true\)/);
+  const finish = source.slice(source.indexOf("fn finish_source_switch("), source.indexOf("pub(super) fn set_source("));
+  assert.match(finish, /required_resource_failure\(generation, session_id, requested == "original", false\)[\s\S]*?set_output_muted\(generation, false\)/);
+  assert.match(source, /meeting_capture_owner_healthy\(&session_id\) != Some\(true\)[\s\S]*?get_bound_virtual_mic_output_device\(generation\)/);
+  const lifecycle = read("src-tauri/src/commands/meeting_session/lifecycle.rs");
+  const preflight = read("src-tauri/src/commands/meeting_session/preflight.rs");
+  assert.match(lifecycle, /if !helper_start_recoverable\(&helper.state, helper.last_error.as_deref\(\)\)/);
+  assert.match(preflight, /helper_start_recoverable[\s\S]*?"helper_bridge:meeting_session_hard_cancelled"[\s\S]*?"helper_bridge:cleanup_completed"[\s\S]*?"helper_bridge:orphan_meeting_cleanup_verified"/);
 });
 
 test("Original callback reports errors without allocating an owned blocker", () => {

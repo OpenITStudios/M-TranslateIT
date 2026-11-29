@@ -62,7 +62,7 @@ use super::playback_runtime::{
 };
 use super::preflight::{
     blocked_result, build_preflight, build_preflight_with_route, status_from_report, status_for_report,
-    required_resource_failure,
+    required_resource_failure, helper_start_recoverable,
 };
 use super::session_state::{
     clear_all_start_preflight, clear_incoming_status, clear_outbound_status,
@@ -398,15 +398,14 @@ fn idle_worker_status_admitted(response: &HelperBridgeWorkerResponse) -> bool {
 
 fn recover_helper_after_meeting_stop_if_needed() -> Result<(), String> {
     let helper = get_helper_bridge_status();
-    if helper.state != "stopped"
-        || helper.last_error.as_deref() != Some("helper_bridge:meeting_session_hard_cancelled")
-    {
+    if !helper_start_recoverable(&helper.state, helper.last_error.as_deref()) {
         return Ok(());
     }
 
-    // Only the intentional Meeting Stop hard-cancel state is auto-recovered here.
-    // Missing runtime/model/provider failures and generic helper stops remain explicit
-    // blockers rather than being hidden behind a broad retry loop.
+    // Normal Stop, Retry Stop and orphan Stop must converge on the same
+    // cold Start path. The caller already checked idle ownership/cleanup;
+    // public helper Start repeats its admission checks. Generic failures
+    // remain explicit blockers, not automatic restart candidates.
     let recovery = start_helper_bridge();
     if recovery.ok {
         Ok(())

@@ -197,6 +197,7 @@ fn finish_source_switch(
         return response(false, Some(generation), "Meeting stopped during source switching.");
     }
     if !original_voice_pcm::live_source_matches(generation, requested == "original")
+        || super::preflight::required_resource_failure(generation, session_id, requested == "original", false).is_some()
         || (!was_muted && original_voice_pcm::set_output_muted(generation, false).is_err())
     {
         return require_stop(generation, "Source cutover could not restore verified microphone control.");
@@ -231,6 +232,15 @@ pub(super) fn set_source(requested: &str, expected_generation: Option<u64>) -> M
         return response(false, Some(generation), "Meeting audio source is unavailable.");
     }
     if (requested == "original") == original {
+        let Ok(_cutover) = super::lifecycle::try_settings_mutation_guard() else {
+            return response(false, Some(generation), "Meeting transition is in progress. Check the current microphone state.");
+        };
+        if !still_live(generation, &session_id)
+            || !original_voice_pcm::live_source_matches(generation, original)
+            || super::preflight::required_resource_failure(generation, &session_id, original, false).is_some()
+        {
+            return response(false, Some(generation), "The selected microphone source is unavailable. Check Meeting status or Stop to recover.");
+        }
         return response(true, Some(generation), "Microphone source is already selected.");
     }
     if requested == "translateit" {
@@ -286,6 +296,7 @@ pub(super) fn set_source(requested: &str, expected_generation: Option<u64>) -> M
         // stream while the verified Original stream owns the endpoint.
         if !super::preflight::build_preflight().ready_for_start
             || required_outbound_voice_actor_token(generation).is_none()
+            || super::preflight::required_resource_failure(generation, &session_id, false, true).is_some()
             || original_voice_output_healthy(generation) != Some(true)
             || !still_live(generation, &session_id)
             || !original_voice_pcm::live_source_matches(generation, true)
@@ -309,6 +320,12 @@ pub(super) fn set_source(requested: &str, expected_generation: Option<u64>) -> M
     };
     if !still_live(generation, &session_id) || !original_voice_pcm::live_source_matches(generation, false) {
         return response(false, Some(generation), "Meeting changed before source switching.");
+    }
+    // Original does not depend on AI or playback worker readiness, but
+    // it cannot recover a missing physical microphone. Do not close the
+    // selected source before this shared prerequisite is verified.
+    if crate::engine::audio::live_capture::meeting_capture_owner_healthy(&session_id) != Some(true) {
+        return response(false, Some(generation), "Microphone capture is unavailable. Stop the Meeting to recover.");
     }
     let output_device = match get_bound_virtual_mic_output_device(generation) {
         Ok(device) => device,

@@ -31,10 +31,13 @@ fn microphone_conflicts_with_virtual_recording(
         (Some(source), Some(virtual_mic)) if source == virtual_mic)
 }
 
-#[cfg(test)]
-fn helper_start_recoverable(state: &str, last_error: Option<&str>) -> bool {
-    state == "stopped"
-        && last_error == Some("helper_bridge:meeting_session_hard_cancelled")
+// Only canonical Meeting Stop receipts certify this recoverable cold state.
+// The caller still requires verified idle ownership and no retained cleanup.
+pub(super) fn helper_start_recoverable(state: &str, last_error: Option<&str>) -> bool {
+    state == "stopped" && matches!(last_error,
+        Some("helper_bridge:meeting_session_hard_cancelled"
+            | "helper_bridge:cleanup_completed"
+            | "helper_bridge:orphan_meeting_cleanup_verified"))
 }
 
 pub(super) fn build_preflight() -> MeetingSessionPreflightStatus {
@@ -409,11 +412,13 @@ mod recovery_eligibility_tests {
     }
 
     #[test]
-    fn only_intentional_meeting_hard_cancel_is_start_recoverable() {
-        assert!(helper_start_recoverable(
-            "stopped",
-            Some("helper_bridge:meeting_session_hard_cancelled"),
-        ));
+    fn only_verified_meeting_stop_receipts_are_start_recoverable() {
+        for receipt in ["helper_bridge:meeting_session_hard_cancelled",
+            "helper_bridge:cleanup_completed", "helper_bridge:orphan_meeting_cleanup_verified"] {
+            assert!(helper_start_recoverable("stopped", Some(receipt)));
+            assert!(!helper_start_recoverable("blocked", Some(receipt)));
+        }
+        assert!(!helper_start_recoverable("stopped", Some("helper_bridge:cleanup_incomplete")));
         assert!(!helper_start_recoverable(
             "stopped",
             Some("helper_bridge:worker_exited"),
