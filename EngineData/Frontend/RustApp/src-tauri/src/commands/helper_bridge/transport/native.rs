@@ -549,6 +549,11 @@ pub(super) fn dispatch(
             if !turn.is_some_and(|turn| pcm.matches(turn)) {
                 return fail("asr:finalized_pcm_contract_invalid", "Finalized PCM identity is invalid.");
             }
+            // Last safe ASR yield: the original frame is still owned by
+            // the caller. Never defer after conditioning consumes it.
+            if priority == HelperTaskPriority::MeetingIncoming && meeting_outbound_pipeline_active() {
+                return incoming_deferred_response(task, request_id);
+            }
             let started = Instant::now();
             let Some(owned) = pcm.utterance.borrow_mut().take() else {
                 return fail("asr:finalized_pcm_missing", "Finalized PCM was already consumed.");
@@ -585,6 +590,14 @@ pub(super) fn dispatch(
     }
     if source_revoked() {
         return StaleMeetingScope::Generation.response(task, request_id, priority);
+    }
+    // MT borrows its source from the caller. A newly claimed outbound
+    // pipeline may still defer this request before native execution, even
+    // after preparing the owned text. ASR has already consumed its PCM.
+    if translation.is_some() && priority == HelperTaskPriority::MeetingIncoming
+        && meeting_outbound_pipeline_active()
+    {
+        return incoming_deferred_response(task, request_id);
     }
     let bridge_generation = host.generation_token;
     let inference_started = (task == "translate" || is_voice).then(Instant::now);

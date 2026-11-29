@@ -159,6 +159,23 @@ test("scoped incoming waiters yield before a permit when outbound claims the pip
   assert.match(scheduler, /fn incoming_waiter_yields_on_outbound_claim_before_active_permit_releases\(/);
 });
 
+test("optional native stages yield at their last safe input ownership boundary", () => {
+  const native = source("src-tauri/src/commands/helper_bridge/transport/native.rs");
+  const dispatch = native.slice(native.indexOf("pub(super) fn dispatch("), native.indexOf("#[cfg(test)]", native.indexOf("pub(super) fn dispatch(")));
+  const typedPcm = dispatch.indexOf("} else if let Some(pcm) = pcm {");
+  const claim = dispatch.indexOf("if priority == HelperTaskPriority::MeetingIncoming && meeting_outbound_pipeline_active()", typedPcm);
+  const take = dispatch.indexOf("pcm.utterance.borrow_mut().take()", claim);
+  const conditioned = dispatch.indexOf("condition_asr_pcm(&mut samples", take);
+  const mtYield = dispatch.indexOf("if translation.is_some() && priority == HelperTaskPriority::MeetingIncoming", conditioned);
+  const begin = dispatch.indexOf("let pending_result = {", mtYield);
+  assert.ok(typedPcm >= 0 && claim > typedPcm && take > claim && conditioned > take && mtYield > conditioned && begin > mtYield);
+  assert.match(dispatch.slice(claim, take), /return incoming_deferred_response\(task, request_id\)/);
+  assert.match(dispatch.slice(mtYield, begin), /meeting_outbound_pipeline_active\(\)[\s\S]*?return incoming_deferred_response\(task, request_id\)/);
+  assert.equal((dispatch.slice(take, begin).match(/return incoming_deferred_response\(/g) ?? []).length, 1,
+    "after PCM transfer only borrowed MT may yield; conditioned PCM must not be replayed");
+  assert.doesNotMatch(dispatch.slice(begin), /return incoming_deferred_response\(/);
+});
+
 test("playback capacity waits for receiver and cancellation notifications", () => {
   assert.match(playback, /mpsc::sync_channel::<PreparedPlaybackJob>\(PLAYBACK_QUEUE_CAPACITY\)/);
   assert.doesNotMatch(playback, /ENQUEUE_RETRY_DELAY/);
