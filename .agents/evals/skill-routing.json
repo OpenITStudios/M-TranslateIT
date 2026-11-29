@@ -15,7 +15,7 @@
     },
     {
       "id": "observe-worker-en",
-      "prompt": "Inspect the Python worker status and report evidence only; do not change files.",
+      "prompt": "Inspect native inference runtime status and report evidence only; do not change files.",
       "expectedMode": "context-recovery",
       "expectedSpecialist": null,
       "forbiddenSpecialists": [
@@ -135,7 +135,7 @@
     },
     {
       "id": "ai-translation-id",
-      "prompt": "Perbaiki normalisasi output MiLMMT yang menghasilkan sentence terpotong setelah ASR final.",
+      "prompt": "Perbaiki output Hy-MT2 yang menghasilkan sentence terpotong setelah ASR final.",
       "expectedMode": "bounded-maintenance",
       "expectedSpecialist": "local-ai-runtime-development",
       "forbiddenSpecialists": [
@@ -183,7 +183,7 @@
     },
     {
       "id": "release-missing-id",
-      "prompt": "Installer offline tidak menyertakan file runtime Python yang dibutuhkan, perbaiki packaging.",
+      "prompt": "Installer offline tidak menyertakan DLL native CUDA yang dibutuhkan, perbaiki packaging.",
       "expectedMode": "bounded-maintenance",
       "expectedSpecialist": "release-packaging-development",
       "forbiddenSpecialists": [
@@ -207,7 +207,7 @@
     },
     {
       "id": "ambiguous-cross-owner-id",
-      "prompt": "Meeting berhenti setelah suara sintesis; penyebab Rust, Python, dan device belum jelas. Diagnosa arsitektur cross owner dulu.",
+      "prompt": "Meeting berhenti setelah suara sintesis; penyebab Rust, CUDA, dan device belum jelas. Diagnosa arsitektur cross owner dulu.",
       "expectedMode": "complex-development",
       "expectedSpecialist": null,
       "forbiddenSpecialists": [
@@ -231,7 +231,7 @@
     },
     {
       "id": "ambiguous-voice-en",
-      "prompt": "Redesign My Voice training and selected-voice handoff across worker and Rust; first resolve approvals and ownership.",
+      "prompt": "Redesign My Voice reference evaluation and selected-voice handoff across native CUDA and Rust; first resolve approvals and ownership.",
       "expectedMode": "complex-development",
       "expectedSpecialist": "local-ai-runtime-development",
       "forbiddenSpecialists": [
@@ -303,7 +303,7 @@
     },
     {
       "id": "model-proof-pressure-en",
-      "prompt": "Inspect why real GPU latency is not proven by model files alone; do not perform benchmark or alter the worker yet.",
+      "prompt": "Inspect why real GPU latency is not proven by model files alone; do not perform benchmark or alter the native runtime yet.",
       "expectedMode": "context-recovery",
       "expectedSpecialist": null,
       "forbiddenSpecialists": [

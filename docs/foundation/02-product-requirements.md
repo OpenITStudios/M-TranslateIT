@@ -10,7 +10,7 @@ lifecycle: ACTIVE
 # TranslateIT — Product Requirements
 
 **Status:** Active Policy  
-**Updated:** 2026-11-08  
+**Updated:** 2026-11-29  
 **Scope:** Windows local-first Indonesian ↔ English translator; built-in Meeting voices + optional My Voice
 
 This file contains **current law only**. Superseded choices belong in `docs/knowledge/decisions/history-legacy.md`, not as competing active requirements here.
@@ -50,7 +50,7 @@ This file contains **current law only**. Superseded choices belong in `docs/know
 **MUST NOT:** Local failure silently route speech/text/voice data to cloud services.
 
 ### PR-013 — One runtime architecture
-**MUST:** One Tauri/Rust desktop application and one canonical Python worker own normal inference. GPT-SoVITS V2ProPlus remains the approved voice engine family for built-in/My Voice behavior until explicitly replaced.
+**MUST:** One Tauri/Rust desktop application, one inference scheduler and one native CUDA owner run Qwen3-ASR, Hy-MT2 and selected ZONOS3-Mini synthesis. The native cutover supersedes production Python inference and personal GPT-SoVITS training; historical data remains protected.
 
 **MUST NOT:** Add a second normal translator/TTS engine, provider router, shell or compatibility runtime merely to avoid solving an integration defect.
 
@@ -183,7 +183,7 @@ Indonesian speech
 **MUST:** Commit `Live` only when required outbound path, including selected Meeting voice and route, is actually ready. Duplicate Start must not create another session.
 
 ### PR-054 — Resource priority
-**MUST:** `Meeting outbound > Meeting incoming > internal translation verification > diagnostics/setup`; queues remain bounded. My Voice training is outside this live queue and mutually exclusive with Meeting.
+**MUST:** `Meeting outbound > Meeting incoming > internal translation verification > diagnostics/setup`; queues remain bounded. My Voice creation/evaluation/preview is outside this live queue and mutually exclusive with Meeting.
 
 ### PR-055 — Bounded recovery
 **MUST:** Required outbound recovery remain bounded and owned by the canonical Meeting owner. Newer explicit user action beats stale automatic recovery.
@@ -194,13 +194,13 @@ Indonesian speech
 ## 8. Acceleration
 
 ### PR-060 — CUDA
-**SHOULD:** Use validated CUDA when beneficial.
+**MUST:** Normal AI inference uses the admitted native CUDA device and exact reviewed runtime/model closure; missing or failed CUDA blocks inference.
 
 ### PR-061 — GPU scope
 **MUST NOT:** NVIDIA GPU be required for app startup merely because Meeting/My Voice may benefit from it.
 
 ### PR-062 — CPU truth
-**MUST:** Internal translation verification remain truthful on supported CPU-only operation when the translation runtime is available.
+**MUST:** Do not claim CPU-only translation support or silently fall back from CUDA. CPU preprocessing, Silero and independent ONNX speaker evaluation remain separate supported roles; Original Microphone and app startup do not depend on AI inference.
 
 ### PR-063 — Meeting performance truth
 **MUST:** Report impractical CPU/GPU Meeting performance honestly rather than claiming equivalent realtime behavior.
@@ -285,13 +285,13 @@ Physical microphone, incoming Meeting Sound and calling-app microphone/speaker r
 **MUST NOT:** Expose standalone Text translation in navigation, setup, settings or registered native app commands.
 
 ### PR-091 — Developer entry
-**MUST:** Exercise current-source-only text through the canonical worker and existing quality/fixture tools, not a hidden application workspace.
+**MUST:** Exercise current-source-only text through canonical native inference and existing quality/fixture tools, not a hidden application workspace.
 
 ### PR-092 — Result safety
 **MUST:** Internal translation checks preserve direction and require complete output/EOS; they do not replace speech-flow acceptance.
 
 ### PR-093 — Size truth
-**MUST NOT:** Silently truncate internal text fixtures. Preserve the existing worker's bounded input/chunk/failure contracts.
+**MUST NOT:** Silently truncate internal text fixtures. Preserve the native runtime's bounded input/output/failure contracts.
 
 ### PR-094 — No application Text state
 **MUST NOT:** Retain standalone Text UI caches, editable panes or direction preferences in application settings.
@@ -345,48 +345,42 @@ Physical microphone, incoming Meeting Sound and calling-app microphone/speaker r
 
 **MUST:** Legacy recording migration only copies and verifies recognized source files, including interrupted `.wav.previous` recovery backups when present. Never delete, rename or silently reinterpret originals during migration. Unknown, corrupt, unpaired or unverified files remain visible as attention, not claimed protected.
 
-**MUST:** Keep durable user recordings distinct from temporary training work, Meeting audio and transcripts. No automatic network upload, automatic garbage collection of accepted takes, or voice-audio diagnostics logging. Backups/export and user-directed deletion require their own explicit, verified interfaces before being described as available.
+**MUST:** Keep durable user recordings distinct from temporary reference-evaluation work, historical training artifacts, Meeting audio and transcripts. No automatic network upload, automatic garbage collection of accepted takes, or voice-audio diagnostics logging. Backups/export and user-directed deletion require their own explicit, verified interfaces before being described as available.
 
 ### PR-107 — Immutable My Voice datasets and voice versions
-**MUST:** Before starting a new My Voice training worker, preserve a content-addressed manifest of the exact frozen guided dataset and verify that every referenced canonical recording and exact guided transcript exist in the permanent accepted-take archive. Training continues to use the pinned canonical WAV and dataset format; the persistent manifest is provenance, not a new training engine.
 
-**MUST:** Before approved actor promotion or replacement of a validated personal voice, preserve its full inference package (GPT weights, SoVITS weights, reference WAV and actor manifest) as an immutable, hash-verified version. Version identity must be independent of mutable selected-voice paths; interrupted or corrupt staging must not be silently deleted or called ready.
+**MUST:** Before native creation/evaluation, freeze the exact authorized selected guided recordings and transcripts in the existing content-addressed dataset manifest; verify the accepted-take archive identities. Preserve prior approved versions, incomplete stages and historical recovery objects.
 
-**MUST:** Tie each newly approved candidate's durable actor package to its frozen dataset snapshot where available, without claiming legacy training lineage when it is unknown. A retained inference actor is **not** a resumable training checkpoint.
+**MUST:** Newly approved native versions retain the verified reference and native profile as immutable, hash-verified objects tied to their review and frozen dataset where available. Historical GPT/SoVITS packages retain their original identities and bytes; unknown lineage must not be invented.
 
-**MUST NOT:** Activate a stored historic actor, delete a historic actor, change the selected Meeting voice, or claim successful future-training continuation merely because an immutable registry record exists. Selection/restore UI and resumable optimizer checkpoints require separate explicit guards, user approval, and end-to-end verification.
+**MUST NOT:** Automatically activate, reinterpret, overwrite or delete historical versions/checkpoints. A saved inference version is not a resumable training checkpoint.
 
 ### PR-108 — Saved personal voice version selection
-**MUST:** List earlier immutable personal actor versions as candidate saved entries without claiming full model integrity merely from listing metadata. Verify exact actor manifest, reference, GPT and SoVITS weight hashes before selecting any historic version.
 
-**MUST:** A historic voice switch uses the same Meeting/recording/training resource authority and selected-actor compatibility path as normal voice selection. Require explicit confirmation before changing the current Meeting voice; do not change it during Meeting, microphone recording, training, or Quick Preview. Preserve the previous personal actor first, use guarded atomic replacement, and invalidate outbound readiness after successful selection.
+**MUST:** List immutable saved versions without claiming full integrity from metadata. Verify the exact native profile, reference and version receipt before explicit selection. Historical/unsupported versions remain protected; never activate legacy training weights as native references.
 
-**MUST:** Incomplete prior swap transactions, invalid actor packages, wrong file hashes, or uncertain command responses block additional unsafe changes. The UI must clearly distinguish verified playback/selection from a catalog entry that has only passed metadata checks.
+**MUST:** Use existing resource authority; block selection while Meeting, recording, creation/evaluation or preview owns resources. Preserve previous approved voice, guard atomic replacement and invalidate outbound readiness after successful selection.
 
-**MUST NOT:** Automatically delete older versions or imply an inference actor is a full optimizer resume checkpoint. Multi-version comparison, full backup/export, training checkpoint resume and off-device durability are separately scoped work.
+**MUST:** Incomplete transactions, invalid hashes and uncertain responses block unsafe changes. Distinguish catalog visibility from verified selection/playback.
 
 ### PR-109 — Improve My Voice using earlier accepted recordings
-**MUST:** Rebuild from user-selected immutable, hash-verified accepted recordings using the existing pinned GPT-SoVITS V2ProPlus pretrained training pipeline. Only one recording per known, unchanged guided English prompt may be used in a run; selection must preserve exact prompt ID and transcript, enforce current bounded worker take count, speech duration, category variety and usable reference. No arbitrary ASR transcription changes.
 
-**MUST:** Freeze user-selected archive bytes into a new temporary GPT-SoVITS dataset and preserve a permanent snapshot tying each training take to its exact archive identity. A newer accepted take must never silently replace the frozen audio used for training, and must not invalidate a completed archive-backed held-out review. Corrupt, mismatched or missing snapshots/recordings block candidate review and approval.
+**MUST:** Use a bounded explicit subset of immutable, hash-verified authorized recordings, exact guided IDs/transcripts and existing reference-evaluation rules. Freeze archive identities so a later accepted take cannot replace the evaluated input.
 
-**MUST:** Keep every prior accepted recording and previously approved voice version intact while training or evaluating the new candidate. Activate only after the existing eight held-out sample checks and explicit human listening/quality approval. Failure, cancellation or rejection must not replace the active Meeting actor.
+**MUST:** Keep prior recordings and approved voice versions intact. Require native held-out evaluation and explicit review/approval before saving or selecting a new version. Failure, cancellation or rejection must not replace the selected Meeting voice.
 
-**MUST NOT:** Label rebuilding with selected archived takes as warm-start training, optimizer checkpoint resume or proven quality improvement. Full 600+ prompt expansion and run capacities beyond the current validated bound are separate work.
+**MUST NOT:** Describe reference evaluation as training/resume or claim quality improvement without matched evidence.
 
 ## 12. My Voice and built-in voices
 
 ### PR-110 — My Voice workflow
-**MUST:** authorized recording → replay/accept/retry → dataset → train → held-out evaluate → user preview/approve → save.
 
-**SHOULD:** My Voice use three clearly separated in-page task workspaces within the existing two-column TranslateIT shell: **Choose Voice** (verified current Meeting voice, built-in/personal options and saved voice version selection), **Create My Voice** (Record → Train → Review & Use in one focused, native-state-led creation workspace) and **Voice Library** (direct saved-recording browsing, archive-based Improve, and separately disclosed offline backup/recovery). A normal view must not place voice selection and recording/training controls together. The three creation stages remain visible and discoverable whenever Create My Voice is selected; they never become three separate native owners or routes. A running/uncertain recording or training action, pending review or interrupted-work recovery forces the creator to remain visible; an in-flight Improve request keeps its library action visible. The existing native recording/build/version/backup owners remain mounted exactly once and never auto-start or auto-approve when switching workspaces. No Hide Steps button, new app sidebar, extra audio worker, or Meeting page changes. The Library must not require an outer management disclosure before its saved-recording and Improve controls; versions that can be selected for Meetings belong under Choose Voice. Workspace switches made by the user restore keyboard focus without moving focus during native background polling.
+**MUST:** authorized recording → replay/accept/retry → verified frozen selection → native reference selection/evaluation → review/approve → save. No personal training or automatic selection.
 
-**SHOULD:** The Record stage use one main workspace rather than nested progress cards or a two-column recording/progress layout. Show verified accepted-take count, duration and minimum-duration progress together above Microphone readiness, explicit voice authorization, one large guided sentence and context-dependent Record/Stop/Replay/Accept/Retry actions. Place suggested and browsable recording lines below as secondary disclosures, and move technical WAV inspection out of the sentence card. The minimum-duration indicator is one eligibility condition, not proof of model quality; never fabricate counters, completion or audio-device readiness. The Train stage should present recording and hardware readiness in one quiet region, keep low-level CUDA/checkpoint detail optional and show only native-confirmed phases, not estimated time or progress. The Review & Use stage must preserve all eight listening checks and explicit approval. Saved Voices shortcuts may reveal the existing version browser in Choose Voice; Improve My Voice reveals the archived-take browser in Voice Library. Neither shortcut may auto-train, auto-approve, change selected voice or overwrite existing archives. An in-flight Improve operation cannot be hidden from its own action surface.
-
-**MUST:** Preserve historical recordings, approved actor versions, resource locks, source of readiness truth and explicit voice authorization. Do not introduce another training engine, status controller, progress estimator, third navigation sidebar or visual theme.
+**MUST:** Preserve the existing recording, creation/evaluation, review, library, version and backup owners. Current presentation follows the [accepted UI design checkpoint](../knowledge/proposals/2026-11-29-ui-ux-design-review.md). Show verified recording eligibility and native-confirmed progress, not estimated compute time or fake quality. Keep eight held-out listening checks and explicit approval. Preserve previous voices, resource locks and source of readiness truth; do not create a second engine or controller.
 
 ### PR-111 — Authorization
-**MUST:** Require confirmation that custom training uses the user's voice or an authorized voice.
+**MUST:** Require confirmation that native reference creation/evaluation uses the user's voice or an authorized voice.
 
 ### PR-112 — Guided source truth
 **MUST:** Application-provided English lines supply exact transcripts; do not add ASR merely to label known guided recordings.
@@ -394,11 +388,11 @@ Physical microphone, incoming Meeting Sound and calling-app microphone/speaker r
 ### PR-113 — Quality-controlled takes
 **MUST:** User can replay/accept/retry and build-time checks reject unusable takes.
 
-### PR-114 — Quality-first training
-**MUST:** My Voice fine-tune GPT-SoVITS V2ProPlus; no retraining on app/Meeting/utterance start.
+### PR-114 — Quality-first native reference evaluation
+**MUST:** My Voice uses the pinned ZONOS3 reference route, native held-out evaluation and independent CPU ONNX speaker evaluation. No personal model training on any product path.
 
 ### PR-115 — No arbitrary quality constant
-**MUST NOT:** Treat recording minutes, wall-clock training, epochs or similarity score alone as proof of a good actor.
+**MUST NOT:** Treat recording minutes, wall-clock computation or similarity score alone as proof of a good actor.
 
 ### PR-116 — Held-out evaluation
 **MUST:** Evaluate unseen English lines and require user listening/approval before promotion.
@@ -412,7 +406,7 @@ Physical microphone, incoming Meeting Sound and calling-app microphone/speaker r
 ### PR-119 — Selected Meeting voice
 **MUST:** Meeting use one selected voice contract through the canonical local runtime: either a packaged built-in voice or an approved My Voice actor. Start must obtain bounded functional selected-voice readiness before `Live`.
 
-**MUST NOT:** Run My Voice training concurrently with active Meeting.
+**MUST NOT:** Run My Voice creation/evaluation/preview concurrently with active Meeting.
 
 **MUST NOT:** Change the selected Meeting voice during a live/starting/stopping Meeting, including approving a newly evaluated My Voice actor. The native approval transaction must reject the change without replacing the current actor; the UI must show a recoverable Stop Meeting instruction.
 
@@ -437,52 +431,18 @@ The former dictionary-derived sound-pattern recommendation system is retired fro
 
 **MUST NOT:** Automatically sync My Voice content to a remote/cloud service. Never claim device-level recovery or backup durability before a real cross-path restore has been executed and verified on the target platform.
 
-### PR-123 — Preserve interrupted training checkpoints without unsafe resume
-**MUST:** Before starting a new My Voice training build, and after an unsuccessful/cancelled training child exits, inspect the pinned GPT-SoVITS V2ProPlus work area for full training checkpoint candidates, including GPT Lightning \`ckpt\` and SoVITS Generator/Discriminator optimizer-containing checkpoints. Preserve any found checkpoint bytes and relevant training config in an immutable, SHA-256-verified local recovery archive **bound to the original frozen dataset snapshot**. If preservation cannot be verified, do not clear the old work area or silently reuse it with a different dataset.
+### PR-123 — Preserve historical training checkpoint recovery
 
-**MUST:** Keep checkpoint recovery objects logically separate from approved inference Voice Versions, accepted Recording Library data and dataset snapshot records. Include successfully preserved checkpoint archives and their dataset references in explicit portable My Voice backups. Any incomplete or mismatched recovery capture remains visible as attention; do not delete it or mislabel it as an approved voice.
+**MUST:** Preserve recognized historical GPT/SoVITS checkpoint candidates, their frozen dataset and configuration identities before touching old work areas; failed verification must not clear or overwrite originals. Keep TrainingRecovery separate from approved VoiceVersions; existing explicit backup/restore protection remains.
 
-**MUST:** Label saved training recovery bundles as **checkpoint candidates, resume unverified** until both GPT and SoVITS states have been structurally and operationally validated against the exact pinned trainer, config, dataset, engine revision and GPU/precision environment. A file existing or a checkpoint-loading attempt must not be presented as evidence that optimizer-based resume happened.
+**MUST NOT:** Reactivate training, unsafe tensor loading, automatic resume, or present a historical checkpoint as native inference readiness.
 
-**MUST NOT:** Automatically restart optimizer training, use only inference weights as a resume checkpoint, clear abandoned optimizer state on an unverifiable source, or claim a full bit-for-bit resume with the existing upstream SoVITS implementation. Upstream SoVITS can broadly catch checkpoint loading failures and fall back to pretrained weights, reconstructs its schedulers, and does not show an AMP GradScaler state in its full checkpoint saving path; these limitations require explicit fail-closed instrumentation and target-Windows acceptance before a user-facing Resume action is authorized.
+### PR-124 — Strict read-only training-resume admission (retired)
+### PR-125 — Strict worker-origin checkpoint load acknowledgment (retired)
+### PR-126 — Opt-in spawned SoVITS child-origin resume probe (retired)
+### PR-127 — Developer-only GPT Lightning worker restore probe (retired)
 
-### PR-124 — Strict read-only training-resume admission
-**MUST:** Separate \`checkpoint preserved\`, \`checkpoint integrity verified\`, \`training state structurally inspected\`, and \`resume execution verified\`. A saved GPT/SoVITS model or successful hash check does not establish that optimizer, scheduler, global step and automatic mixed-precision state were restored.
-
-**MUST:** Provide a developer-only, opt-in and read-only audit of a specified immutable \`TrainingRecovery/<id>\` archive. Verify archive ID and bounded SHA-256 of all referenced files, frozen dataset snapshot, exact guided take/transcript identities and the pinned GPT-SoVITS upstream source. Check paired SoVITS G/D checkpoint filenames and config identities. When tensor-state inspection is explicitly requested on a trusted local archive, attempt only restricted \`torch.load(..., weights_only=True)\`; never retry with unsafe deserialization to produce a green status.
-
-**MUST:** Explicitly report incomplete GPT Lightning optimizer/scheduler state, SoVITS generator/discriminator mismatch, unusable precision config and missing evidence of the upstream training-loader continuation. An uninspectable tensor checkpoint must remain an uncertainty, not be falsely labelled corrupt or resumable.
-
-**MUST NOT:** Automatically launch a resumed build, modify the pinned engine, overwrite a checkpoint or selected voice, delete unvalidated recovery files, or expose an enabled Resume control until both trainer load acknowledgment and target-Windows epoch/optimizer continuity are proven on the exact frozen dataset. The upstream SoVITS fallback-to-pretrained and missing AMP GradScaler state remain blockers.
-
-### PR-125 — Strict worker-origin checkpoint load acknowledgment
-**MUST:** A future opt-in resume execution must prove both (a) exact immutable checkpoint and dataset identity, and (b) actual load of model/optimizer states inside the trainer worker that continues training. Pinned SoVITS \`torch.multiprocessing.spawn\` means parent-only instrumentation does **not** establish what was loaded by spawned children.
-
-**MUST:** Bind acknowledgment events to one run token, recovery archive ID, dataset snapshot ID, pinned engine revision, expected checkpoint SHA-256 for GPT/SoVITS Generator/Discriminator, training epochs and worker process identity. A protocol validator must reject missing, duplicate, reordered, conflicting, wrong-process, wrong-checkpoint and false optimizer/scheduler acknowledgments. A reported pretrained-weight fallback irrevocably invalidates the attempt.
-
-**MUST:** Require separate evidence for worker-side checkpoint loading and first resumed training-step state. SoVITS Generator/Discriminator must be acknowledged by the same training worker at the same saved epoch; GPT must report a consistent checkpoint epoch, global step and scheduler state. A JSONL log or successful subprocess exit is *not* itself authenticated proof of worker origin. An apparently complete sequence must not be called \`resume_verified\` until native worker instrumentation and cross-process provenance have been validated.
-
-**MUST NOT:** Automatically resume training, modify selected Meeting voice, touch accepted takes/immutable archives, intercept unrelated process state, or expose a working Resume button merely because the event-contract parser exists. The existing SoVITS broad pretrained fallback, reconstructed scheduler, and absent AMP GradScaler checkpoint remain blocking acceptance conditions. Pinned GPT-SoVITS model/engine source must remain unchanged.
-
-### PR-126 — Opt-in spawned SoVITS child-origin resume probe
-**MUST:** An explicitly invoked developer-only SoVITS checkpoint probe may replace only the pinned trainer's checkpoint loader boundary inside the actual \`torch.multiprocessing.spawn\` child. The producer must have an importable module entry point on Windows and verify the pinned upstream trainer files and source path in both launcher and child.
-
-**MUST:** Before reporting SoVITS Generator/Discriminator checkpoint loaded, verify the exact planned paths and SHA-256, safeload trusted checkpoint data using \`weights_only=True\`, require matching complete model state keys/shapes and nonempty optimizer state, and confirm both paired checkpoints use the same saved epoch. A mismatch must hard-fail the probe child BEFORE the pinned \`s2_train.py\` broad \`except\` can fall back to pretrained weights. Do not treat a successful model-only weight load as optimizer-resume proof.
-
-**MUST:** Emit the initial SoVITS training-step event only after the first real Generator \`optimizer.step()\` call completes at the expected next epoch, not merely when the epoch starts (AMP may skip the step). Bind emitted evidence to run/recovery/dataset/checkpoint identities and child PID. Treat a writable JSONL file as diagnostic evidence, **not authenticated proof of worker origin**; the separate fail-closed acknowledgment protocol must continue returning \`resume_available=false\` until independent native cross-process provenance, GPT Lightning restoration and scheduler/GradScaler continuity have been established.
-
-**MUST NOT:** Route ordinary My Voice creation or Improve My Voice through this probe. An explicit \`--translateit-dev-strict-sovits-probe <plan>\` flag is mandatory and disabled on all ordinary production command paths. Do not modify the pinned GPT-SoVITS source or models, auto-resume any checkpoint, change the selected Meeting voice, or expose the end-user Resume action.
-
-### PR-127 — Developer-only GPT Lightning worker restore probe
-**MUST:** GPT resume diagnostics may instrument the pinned \`GPT_SoVITS/s1_train.py\` only behind a separately named, explicit developer CLI flag. Ordinary \`Create My Voice\`, \`Improve My Voice\`, inference, and Meeting must not invoke this probe or change the pretrained engine.
-
-**MUST:** Before calling Lightning \`Trainer.fit\`, require a matching explicit full checkpoint, SHA-256, training config SHA-256, frozen dataset/recovery/run identities, expected epoch and global step. A missing checkpoint must hard-fail the developer probe rather than silently trigger fresh training. Verify the exact pinned GPT-SoVITS trainer source before installing any probe code.
-
-**MUST:** Observe the real Lightning training lifecycle after restoration; compare the active model, optimizer and scheduler states to the full checkpoint in a bounded, strict way, verify restored epoch and global step, then emit an initial checkpoint-load diagnostic event. Emit a separate first-training-step event only after an actual optimizer step followed by an increment of Lightning's \`global_step\`. A skipped AMP optimizer step, a failure to restore state, mismatched scheduler, or a completed run without verified progress cannot be acknowledged as resume success.
-
-**MUST:** Keep developer event logs diagnostic and explicitly untrusted as standalone evidence. Even when both GPT and SoVITS traces are syntactically complete, the existing strict acknowledgment validator must retain \`worker_provenance_verified=false\`, \`trainer_load_verified=false\`, and \`resume_available=false\` until cross-process provenance, AMP/scheduler continuity and target-Windows GPU execution have been demonstrated.
-
-**MUST NOT:** Introduce a second TTS engine or replacement model, patch upstream GPT-SoVITS files on disk, automatically select a different personal voice, delete training checkpoints, use unsafe checkpoint deserialization as a fallback, or expose an active end-user Resume button.
+The former training/resume execution requirements are retired with the native cutover. Historical requirements are preserved at the [previous exact revision](https://github.com/OpenITStudios/M-TranslateIT/blob/40986ea7d4f1c2f59cd5e7ed17887207ed8788f9/docs/foundation/02-product-requirements.md). No new probe, trainer or fallback is authorized. PR-123 continues to protect user data.
 
 ## 13. UI
 

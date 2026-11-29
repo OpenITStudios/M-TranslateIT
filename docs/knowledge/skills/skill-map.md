@@ -54,7 +54,7 @@ Current Svelte/Tailwind/tokens/Bits UI/Lucide visual hierarchy, layout, componen
 
 ### local-ai-runtime-development
 
-Canonical Python worker, ASR, Indonesian↔English translation, current-source-only outbound, incoming and Text translation, GPT-SoVITS voice inference, built-in voice runtime and My Voice training/inference.
+Canonical Rust/CUDA inference (`EngineData/Backend/NativeCuda/`), ASR, Indonesian↔English current-source-only translation, selected ZONOS3 voice, authorized My Voice reference evaluation and native lifecycle/capability truth.
 
 ### windows-audio-runtime-development
 
@@ -62,7 +62,7 @@ Continuous Session Listening capture, finalized utterances, VAD/segmentation, Wi
 
 ### release-packaging-development
 
-Offline Setup/payload, private Python runtime, controlled models/voice assets, provider delivery, notices/provenance, installed layout and clean-machine proof.
+Offline Setup/payload, native CUDA/ORT DLL closure, controlled models/voice assets, provider delivery, notices/provenance, installed layout and clean-machine proof. Production Python is retired.
 
 ## Engineering methods, separate from project skills
 

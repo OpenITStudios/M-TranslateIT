@@ -23,9 +23,9 @@ Other branches are outside the current development lifecycle and are not fallbac
 
 Reason: the team explicitly works only from `Local`; repository mechanics must not create a second active authority or silently promote state elsewhere.
 
-### D-002 — One desktop product and one canonical local worker
+### D-002 — One desktop product and one canonical native inference runtime
 
-Keep one Tauri/Rust desktop application and one normal Python worker path for ASR, translation, and voice inference. Parallel normal engines/fallback stacks require a new explicit product decision.
+Keep one Tauri/Rust desktop application, one scheduler and one native CUDA owner for Qwen3-ASR, Hy-MT2 and ZONOS3-Mini. The approved native cutover supersedes the Python worker implementation. Parallel normal engines/fallback stacks require a new explicit product decision. Source: `EngineData/Backend/NativeCuda/`; native acceptance remains held.
 
 ### D-003 — Reliable translation before feature breadth
 
@@ -39,13 +39,13 @@ The Rust Meeting session/runtime owner controls Ready → Starting → Live → 
 
 The active frontend is Svelte 5 + Vite + TypeScript inside Tauri 2, with Tailwind CSS 4, semantic CSS tokens, selective Bits UI, and Lucide Svelte. This is current architecture, not a pending migration.
 
-### D-019 — CUDA preferred; capability failures remain truthful
+### D-019 — Native CUDA inference; capability failures remain truthful
 
-Use validated acceleration when available. CPU/capability fallback handles named supported conditions only; unknown failures are not masked as healthy degradation.
+The normal AI pipeline requires admitted native CUDA. Missing device/model/closure or backend failure blocks inference, not automatic CPU/cloud fallback. CPU audio preprocessing, Silero and independent ONNX speaker evaluation remain distinct owners; application startup and Original Microphone do not require AI inference.
 
-### D-020 — My Voice is one trained GPT-SoVITS V2ProPlus upgrade
+### D-020 — My Voice is one approved native reference-based upgrade
 
-My Voice uses authorized guided recordings, held-out evaluation, and explicit approval. Training is occasional; normal Meeting inference reuses the approved actor.
+My Voice uses authorized guided recordings, native reference selection, independent speaker evaluation, held-out samples and explicit approval. The current ZONOS3 route replaces personal GPT-SoVITS training, not the user's saved recordings/versions/checkpoints. Preserve historical data without activating a legacy engine.
 
 ### D-021 — Standard VB-CABLE is the initial Meeting audio-provider direction
 
@@ -83,7 +83,7 @@ Controlled distribution uses one user-facing Setup plus colocated payload files.
 
 - one canonical translation pipeline;
 - no Realtime/Quality user modes;
-- Text paste/type only; no document translation;
+- internal text verification only; no document translation;
 - Indonesian ↔ English only;
 - full English UI;
 - personal/owned-machine distribution;
@@ -95,6 +95,8 @@ Controlled distribution uses one user-facing Setup plus colocated payload files.
 Built-in references are LibriSpeech/OpenSLR-derived CC-BY-4.0 material with exact source/utterance/hash metadata. They are **not** described as public-domain material.
 
 ### D-036 — Stability-first realtime latency architecture
+
+**Native cutover qualification:** The earlier full-WAV/Python/GPT-SoVITS implementation references below are historical rationale only. Current Phase A uses complete owned native PCM; Phase B/C remain evidence-gated and Phase D streaming remains held under the current [latency architecture](../../foundation/04-realtime-latency-architecture.md). No legacy fragment mode is authorized.
 
 **Context:** current outbound correctness is strong, but synchronous playback can make later utterances wait behind earlier audio, repeated native output setup may add jitter, repeated Start proof may cost warm-start time, and GPT-SoVITS supports fragment return that could reduce first-audio delay.
 

@@ -1,6 +1,6 @@
 ---
 name: release-packaging-development
-description: TranslateIT specialist for Windows release/deployment: offline Setup/payload, private Python runtime, dependencies/models/voice assets, installed layout, third-party provenance/notices, Meeting audio-provider delivery, uninstall/reinstall and clean-machine proof. Do not redesign AI/audio/desktop behavior here.
+description: TranslateIT specialist for Windows release/deployment: offline Setup/payload, native DLL/ORT closure, dependencies/models/voice assets, installed layout, third-party provenance/notices, Meeting audio-provider delivery, uninstall/reinstall and clean-machine proof. Do not redesign AI/audio/desktop behavior here.
 ---
 
 # Release Packaging Development
@@ -19,8 +19,8 @@ Normal users do not manually install Python, run pip, download core models, extr
 ## Owns
 
 - installer/package configuration;
-- private Python runtime + locked runtime dependencies;
-- required ASR/translation/GPT-SoVITS/built-in voice assets;
+- reviewed native CUDA and ORT DLL closure, exact pins and native R3 v3 payload contract;
+- required ASR/translation/ZONOS3/built-in voice, Silero and independent speaker-verifier assets;
 - deterministic installed resource layout;
 - VB-CABLE/provider delivery boundary;
 - fresh UserData initialization and uninstall/reinstall behavior;
@@ -42,7 +42,7 @@ Normal users do not manually install Python, run pip, download core models, extr
 
 1. Establish the exact source revision, authorized release goal and immutable package inputs.
 2. Identify the first wrong staging, signing, installer, attribution, asset or installed-path owner.
-3. Preserve one packaged Python/AI/audio architecture; never add dev-path or missing-model runtime fallbacks.
+3. Preserve one packaged native AI/audio architecture; no production Python, dev-path or missing-model runtime fallback. Packaging and verifier export remain held.
 4. Inspect third-party rights and model/voice/provider provenance before copying release assets.
 5. Validate source/payload contracts and bounded artifact evidence using existing package entrypoints.
 6. Separate artifact compilation, installation and clean-machine/native Windows evidence; report unavailable layers.

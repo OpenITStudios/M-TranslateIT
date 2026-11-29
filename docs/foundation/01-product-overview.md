@@ -10,7 +10,7 @@ lifecycle: ACTIVE
 # TranslateIT — Product Overview
 
 **Status:** Active Policy  
-**Updated:** 2026-11-01
+**Updated:** 2026-11-29
 
 ## Purpose
 
@@ -57,43 +57,28 @@ from ASR/audio errors. They are not a standalone application feature.
 authorized user voice
 → guided English recordings
 → accept/retry takes
-→ quality-controlled dataset
-→ GPT-SoVITS V2ProPlus training
-→ held-out evaluation
+→ verified frozen selection
+→ native reference selection and held-out evaluation
 → user preview/approval
-→ reusable My Voice actor
+→ reusable My Voice reference version
 ```
 
-Training is occasional. Daily Meeting use performs inference only.
+No personal model training. Creation/evaluation is exclusive of active Meeting inference. Preserve historic recordings, versions and recovery checkpoints; they are not ZONOS3-compatible models by default.
 
-## Optional Codex gateway research (not a Meeting feature yet)
+## Retired direct Codex gateway
 
-The owner has approved a future **opt-in Codex translation route** that should receive
-microphone audio directly, return only verified English translation text, and reuse
-existing GPT-SoVITS and virtual-microphone delivery. The existing Local route remains
-the only admitted Meeting translation engine until capability, billing and native
-audio tests succeed. The preliminary Codex App Server connection is available in
-Diagnostics only: account/usage introspection is **not** proof of audio access,
-translation quality, latency, or zero additional charges. Settings may now
-persist a Local/Codex choice, but Codex Meeting Start and Original-to-TranslateIT
-switching remain blocked at their native entrypoints until Voice is admitted.
-Local remains the default, and saving Codex does not start a Codex session,
-upload audio, or silently run local ASR/translation. Original Microphone
-passthrough remains eligible when the native audio route itself is ready. No automatic cloud
-fallback, paid API key, new Meeting owner, or silently enabled network mode.
-
-See [Codex Gateway research](../knowledge/proposals/2026-11-01-codex-gateway.md).
+The direct Codex Voice translation route is retired. Existing legacy preferences require explicit Local recovery, never silent engine switching or cloud audio. The separately planned Dictate Text/MCP handoff is not a second inference engine or authorization for direct cloud audio. Historical research remains in [Codex Gateway research](../knowledge/proposals/2026-11-01-codex-gateway.md).
 
 ## Product locks
 
 ```text
 Platform        → Windows
 Languages       → Indonesian + English only
-Translation     → one active engine per Meeting; Local admitted, Codex reserved/blocked
+Translation     → one canonical local native inference runtime; no direct Codex route
 Meeting capture → Session Listening
 Meeting voice   → Built-in Male/Female or approved My Voice
 Incoming        → optional EN speech → ID text
-Text input      → internal worker verification only
+Text input      → internal inference verification only
 UI language     → English
 Runtime         → local-first after required assets are installed
 Distribution    → personal/owned machines
@@ -120,9 +105,7 @@ Removed/deferred from current product:
 
 ## Translation context
 
-The admitted Local route uses one canonical ID ↔ EN pipeline. An opted-in
-Codex Voice route is not yet admitted; the same one-owner Meeting/voice-output
-contract will apply if it becomes available.
+The admitted Local route uses one canonical ID ↔ EN native inference pipeline.
 
 ```text
 Meeting outbound
@@ -152,15 +135,16 @@ Translation priorities:
 
 Built-in voices and My Voice feed one selected-Meeting-voice contract. There is no normal user-facing voice-engine/provider selector and no silent fallback to another voice when the selected path cannot synthesize safely.
 
-My Voice remains quality-first trained GPT-SoVITS V2ProPlus. Built-in references use controlled packaged reference material and shared approved inference assets without requiring user training.
+My Voice uses an authorized and evaluated reference with explicit approval. Both built-in and personal references use the same pinned ZONOS3-Mini synthesis engine.
 
 ## Current application architecture
 
 ```text
 Tauri 2 desktop application
 ├─ Svelte 5 + Vite + TypeScript frontend
-├─ Rust desktop/runtime backend
-└─ one canonical Python local worker
+└─ Rust desktop/runtime backend
+   ├─ one native CUDA inference owner (Qwen3-ASR, Hy-MT2, ZONOS3-Mini)
+   └─ independent CPU ONNX speaker evaluation for My Voice
 ```
 
 Svelte 5 is current architecture, not a future migration target.
@@ -184,7 +168,7 @@ Meeting outbound
 > diagnostics/setup
 ```
 
-My Voice training is mutually exclusive with an active Meeting rather than entering the live scheduler.
+My Voice creation/evaluation/preview is mutually exclusive with an active Meeting rather than entering the live scheduler.
 
 ## Stop / close
 
@@ -198,7 +182,7 @@ UserData/LogData               minimal/redacted diagnostics
 UserData/SavedProject/VoiceLab approved persistent My Voice actor
 ```
 
-Raw mic/Meeting Sound/generated Meeting TTS remain temporary by default. Recognized Meeting transcript entries are retained locally in an explicit per-session saved archive until the user deletes that saved transcript; HTML export does not delete its source archive. Archival is not raw audio recording, and retention does not guarantee all spoken audio was recognized. My Voice recordings/build intermediates remain temporary until explicit actor approval. Rebuild must not destroy the previous approved actor before the new one is approved.
+Raw mic/Meeting Sound/generated Meeting TTS remain temporary by default. Recognized Meeting transcript entries are retained locally in an explicit per-session saved archive until the user deletes that saved transcript; HTML export does not delete its source archive. Archival is not raw audio recording, and retention does not guarantee all spoken audio was recognized. Accepted My Voice takes are retained in the durable immutable recording library; unaccepted recordings and temporary build intermediates remain separate. Creation/Improve must not destroy the previous approved voice.
 
 ## UI direction
 

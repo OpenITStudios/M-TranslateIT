@@ -36,6 +36,12 @@ A rename is a migration: identify its semantic owner and external/internal consu
 
 `Local` is the **GitHub branch** for development, not a user-PC directory. `main` is final-only until separately authorized. `My Voice` is the product/UI name; `VoiceLab` persists only where source protocol/storage compatibility requires it.
 
+## Native inference naming
+
+Use **Inference Runtime**, **Inference Scheduler**, **Native CUDA** and **selected voice** in active documentation and new internal code. `helper_bridge`, existing `worker_*` task/receipt fields and `VoiceLab` identifiers are retained source/public compatibility names with current callers; they do not denote a Python process or a second runtime. Do not introduce duplicate modules or aliases to rename them. A future source rename must migrate its actual Rust, Tauri, TypeScript, test and tooling consumers together; keep persisted/external keys until compatibility retirement is explicitly established.
+
+`EngineData/Backend/NativeCuda/` is source; `EngineData/Backend/RuntimeAssets/NativeCuda/` is the controlled DLL asset location. No installed path or crate/DLL identifier changes from source relocation.
+
 ## Document and knowledge terms
 
 `id` is durable document identity; path is navigation. Metadata `class`, `domain`, `role`, `authority`, `lifecycle` classify the document, not the truth of an executed test.

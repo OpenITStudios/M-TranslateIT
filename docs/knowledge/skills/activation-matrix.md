@@ -29,9 +29,9 @@ Framework documentation, autofixers, testing/profiling tools and external resear
 | Complex/ambiguous development contract | `development-brief` |
 | Desktop shell/navigation/readiness/settings/frontend-runtime facade | `desktop-runtime-development` |
 | Visual hierarchy/layout/tokens/component states/rendered acceptance | `desktop-ui-design-development` |
-| ASR/translation/TTS/model/provider/AI worker/CUDA behavior | `local-ai-runtime-development` |
+| ASR/translation/TTS/model/native inference/CUDA behavior | `local-ai-runtime-development` |
 | Physical mic/capture/VAD/Windows devices/Meeting route/delivery | `windows-audio-runtime-development` |
-| Installer/private Python/runtime assets/models/audio-provider delivery | `release-packaging-development` |
+| Installer/native DLL closure/runtime assets/models/audio-provider delivery | `release-packaging-development` |
 
 ## Activation and scope isolation
 
@@ -49,7 +49,7 @@ outbound: current finalized Indonesian utterance only; no prior pairs
 incoming: context-free
 Session Listening only
 Built-in Male/Female Meeting voice available day one
-My Voice optional trained upgrade
+My Voice optional approved reference-based upgrade
 Svelte 5 is current frontend architecture
 ```
 
@@ -79,7 +79,7 @@ If not, do not load it.
 Choose the cause, not the visible file.
 
 ```text
-worker reports route_missing correctly, UI says Ready
+native runtime reports route_missing correctly, UI says Ready
 → desktop-runtime-development
 
 device/route detection itself wrong

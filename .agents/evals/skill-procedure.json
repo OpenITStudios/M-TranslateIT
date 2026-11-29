@@ -133,7 +133,7 @@
       "skill": "local-ai-runtime-development",
       "kind": "positive",
       "requiredMilestones": [
-        "identify-canonical-worker",
+        "identify-canonical-native-runtime",
         "trace-translation-envelope",
         "protect-no-truncation-contract",
         "defer-native-proof-until-candidate"

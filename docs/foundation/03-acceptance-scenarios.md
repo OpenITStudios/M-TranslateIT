@@ -24,8 +24,8 @@ This file owns **what must be verified before a claim is allowed** and the order
 
 | ID | Claim | Minimum context | Pass criteria |
 |---|---|---|---|
-| A1 | Worker contract starts/resolves | LOCAL_CODE or capable CI | canonical worker contract succeeds; blockers empty |
-| A2 | CUDA execution truth | TARGET_WINDOWS or matching GPU context | actual selected device/precision reported from executed inference |
+| A1 | Native inference contract starts/resolves | LOCAL_CODE + TARGET_WINDOWS for inference | exact native ABI/model/device closure and functional receipt succeed; blockers empty |
+| A2 | CUDA execution truth | TARGET_WINDOWS | actual selected device/precision reported from executed inference |
 | A3 | ASR preload/inference | matching runtime | canonical ASR loads and processes a valid finalized input |
 | A4 | Translation ID→EN | matching runtime | complete canonical result or explicit bounded failure; no silent truncation |
 | A5 | Translation EN→ID | matching runtime | complete canonical result or explicit bounded failure |
@@ -54,7 +54,7 @@ Requires relevant A/B capability first.
 |---|---|---|---|
 | C0 | Day-one start with built-in voice | TARGET_WINDOWS | choose Built-in Male/Female; required readiness can reach Start without My Voice training |
 | C1 | Outbound end-to-end | TARGET_WINDOWS | Start→capture→ASR→ID→EN→selected voice→Meeting Microphone; stage timing recorded when latency is claimed |
-| C1A | Original passthrough without AI | source + TARGET_WINDOWS | Start Original with worker/models unavailable, record physical mic → unchanged selected virtual device; no ASR/MT/TTS requests |
+| C1A | Original passthrough without AI | source + TARGET_WINDOWS | Start Original with native inference/models unavailable, record physical mic → unchanged selected virtual device; no ASR/MT/TTS requests |
 | C1B | Source switching within one session | source + TARGET_WINDOWS | Original→TranslateIT→Original changes only the source, never calling-app input; no overlap, stale translated playback, unintended raw leakage or second capture owner |
 | C1C | Original start/stop without voice model | source + TARGET_WINDOWS | Original ignores selected voice readiness but respects microphone, route, session ownership and Stop cleanup; failed native stream does not claim Live |
 | C1D | Dictate Text into Meeting | integration fixture + TARGET_WINDOWS | Start Dictate Text without TranslateIT opening the outbound microphone. Review and submit two public Indonesian utterances in Codex. Each paired text submission appears once in the current Meeting transcript and reaches an independent receiver once as English speech through the selected Meeting voice. Replay, mute, and stop/restart probes reject duplicate or revoked submissions and emit no stale speech. |
@@ -75,7 +75,7 @@ Requires relevant A/B capability first.
 | D3 | Readiness truth | source + TARGET_WINDOWS for live claim | Meeting Start depends on required route/runtime plus **a selected built-in or approved My Voice**, not My Voice training specifically. When Meeting Stop is cleanup-incomplete with no runtime snapshot, Start and native Settings device changes, Mic Test Start, My Voice recording/voice selection remain blocked until Retry Stop verifies release; a failed bridge response cannot be treated as idle or permission to repeat a mutation |
 | D4 | Diagnostics privacy | source/local | no private conversation/raw audio/unredacted user path is exposed by default |
 | D5 | Rendered UI hierarchy | rendered local/target | one Meeting primary action, no standalone Text surface, categorized Settings, contextual export feedback; remains legible at supported sizes; source alone is not visual PASS |
-| D6 | Internal-only text boundary | source + application build | no Text navigation/setup/settings workspace or registered standalone native command; canonical worker text fixtures remain available for both directions without altering Meeting capture/ASR/TTS |
+| D6 | Internal-only text boundary | source + application build | no Text navigation/setup/settings workspace or registered standalone native command; canonical native text fixtures remain available for both directions without altering Meeting capture/ASR/TTS |
 | D7 | Deferred Meeting recovery | source + TARGET_WINDOWS | deferred setup exposes one actionable recovery path, and Start/Stop ownership remains authoritative |
 | D8 | Professional HTML Preview/export reading truth | source + rendered local/TARGET_WINDOWS | saved HTML remains offline/script-free, with Bilingual/Bahasa Indonesia/English modes; a still-running Meeting preview identifies pending translation as in progress and does not claim storage interruption merely because no finish receipt exists; actual archive errors remain warnings; stopped sessions normalize pending translation to unavailable; full export is stopped-session only; print labels current reading mode without inventing speaker/delivery status |
 | D9 | Chat-style transcript | source + rendered local | You/right and combined Meeting audio/left in Live and Last Meeting; original and translated content visible; recorded time accurate; no participant-ID inference |
@@ -97,7 +97,7 @@ Run when distribution/install claims are in scope.
 |---|---|---|---|
 | E1 | Release source contract | REMOTE_GITHUB/LOCAL_CODE | controlled Setup/payload inputs, pins, notices and package config validate |
 | E2 | Setup + payload build | LOCAL_CODE/capable CI | artifact pair builds and records exact source/artifact identity |
-| E3 | Installed runtime | TARGET_WINDOWS | installed private runtime/assets resolve and canonical worker functions |
+| E3 | Installed runtime | TARGET_WINDOWS | installed native DLL/model/ORT/assets resolve and canonical inference functions |
 | E4 | Audio-provider install behavior | TARGET_WINDOWS | provider consent/restart/setup behavior matches policy |
 | E5 | Uninstall/reinstall data policy | TARGET_WINDOWS | app runtime is repaired/replaced as intended while user-owned persistent data is preserved |
 | E6 | Clean-machine acceptance | TARGET_WINDOWS clean target | fresh install launches and required product path works without developer setup |
