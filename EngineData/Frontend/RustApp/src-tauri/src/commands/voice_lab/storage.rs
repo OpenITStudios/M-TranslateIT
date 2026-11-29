@@ -120,6 +120,7 @@ enum ActorKind {
 }
 
 pub(crate) struct SelectedVoiceInfo {
+    pub approved_ready: bool,
     pub kind: String,
     pub builtin_id: Option<String>,
     // Native selection marker identity only; full payload verification remains on admission.
@@ -449,13 +450,15 @@ pub(crate) fn selected_actor_can_replace(paths: &VoiceLabStoragePaths) -> bool {
     validate_selected_package(paths, &paths.approved_actor_dir).is_ok()
 }
 
-pub(crate) fn selected_actor_ready(paths: &VoiceLabStoragePaths) -> bool {
-    match actor_kind(&paths.approved_actor_dir) {
-        ActorKind::Native(id) => super::super::helper_bridge::native_voice_candidate_enabled()
-            && actor_history::version_is_native(paths, &id).unwrap_or(false),
-        ActorKind::Personal => !super::super::helper_bridge::native_voice_candidate_enabled(),
+// Status projection only: no binding, activation, recovery or cached authority.
+fn selected_actor_ready_from_observation(
+    paths: &VoiceLabStoragePaths, active: &ActorKind, native: bool, native_verified: bool,
+) -> bool {
+    match active {
+        ActorKind::Native(_) => native && native_verified,
+        ActorKind::Personal => !native,
         ActorKind::Builtin(_) => match native_selection_id(&paths.approved_actor_dir) {
-            Ok(Some(_)) => super::super::helper_bridge::native_voice_candidate_enabled(),
+            Ok(Some(_)) => native,
             Ok(None) => true,
             Err(_) => false,
         },
@@ -463,20 +466,33 @@ pub(crate) fn selected_actor_ready(paths: &VoiceLabStoragePaths) -> bool {
     }
 }
 
+pub(crate) fn selected_actor_ready(paths: &VoiceLabStoragePaths) -> bool {
+    let active = actor_kind(&paths.approved_actor_dir);
+    let native = super::super::helper_bridge::native_voice_candidate_enabled();
+    let native_verified = native && matches!(&active, ActorKind::Native(id)
+        if actor_history::version_is_native(paths, id).unwrap_or(false));
+    selected_actor_ready_from_observation(paths, &active, native, native_verified)
+}
+
 pub(crate) fn selected_voice_info(paths: &VoiceLabStoragePaths) -> SelectedVoiceInfo {
     let active = actor_kind(&paths.approved_actor_dir);
-    let stored = actor_kind(&paths.stored_personal_actor_dir);
-    let pending = actor_kind(&personal_previous(paths));
     let native = super::super::helper_bridge::native_voice_candidate_enabled();
+    let native_verified = matches!(&active, ActorKind::Native(id)
+        if actor_history::version_is_native(paths, id).unwrap_or(false));
+    let approved_ready = selected_actor_ready_from_observation(paths, &active, native, native_verified);
+    // Legacy archived packages cannot become native personal voices. Inspect
+    // them only on the legacy path, never during Windows native status.
     let personal_available = if native {
-        matches!(&active, ActorKind::Native(id) if actor_history::version_is_native(paths, id).unwrap_or(false))
-    }
-        else { matches!(active, ActorKind::Personal) || matches!(stored, ActorKind::Personal)
-            || matches!(pending, ActorKind::Personal) };
+        native_verified
+    } else {
+        matches!(&active, ActorKind::Personal)
+            || matches!(actor_kind(&paths.stored_personal_actor_dir), ActorKind::Personal)
+            || matches!(actor_kind(&personal_previous(paths)), ActorKind::Personal)
+    };
     let (kind, builtin_id, personal_version_id) = match active {
         ActorKind::Builtin(id) => ("built_in".to_string(), id, None),
         ActorKind::Personal => ("personal".to_string(), None, None),
-        ActorKind::Native(id) if actor_history::version_is_native(paths, &id).unwrap_or(false) =>
+        ActorKind::Native(id) if native_verified =>
             ("personal".to_string(), None, Some(id)),
         ActorKind::Native(_) => ("unknown".to_string(), None, None),
         ActorKind::Missing => ("none".to_string(), None, None),
@@ -484,7 +500,7 @@ pub(crate) fn selected_voice_info(paths: &VoiceLabStoragePaths) -> SelectedVoice
     };
     let personal_display_name = personal_version_id.as_deref()
         .and_then(|id| actor_history::actor_display_name(paths, id).ok().flatten());
-    SelectedVoiceInfo { kind, builtin_id, personal_version_id, personal_display_name, personal_available }
+    SelectedVoiceInfo { approved_ready, kind, builtin_id, personal_version_id, personal_display_name, personal_available }
 }
 
 fn copy_actor_files(source: &Path, target: &Path) -> Result<(), String> {

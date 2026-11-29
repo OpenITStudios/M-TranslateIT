@@ -24,7 +24,9 @@ test("ordinary runtime events retain generation-bound worker readiness reuse", (
 test("application voice readiness observes the existing selected actor predicate without requesting build details", () => {
   assert.match(snapshot, /Some\(voice_lab::approved_voice_actor_ready\(&storage\)\)/);
   assert.equal((snapshot.match(/approved_voice_actor_ready\(/g) ?? []).length, 1);
-  assert.match(build, /approved_voice_actor_ready\(&paths\)/);
+  assert.match(build, /let selected_voice = selected_voice_info\(&paths\)/);
+  assert.match(build, /approved_voice_ready: selected_voice\.approved_ready/);
+  assert.doesNotMatch(build, /approved_voice_actor_ready\(&paths\)/);
   assert.doesNotMatch(snapshot, /get_voice_lab_build_status|accepted_contract\(|native_review::status/);
   assert.match(summaries, /approved_voice_ready: Option<bool>/);
   assert.match(contract, /pub approved_voice_ready: Option<bool>/);
@@ -39,4 +41,14 @@ test("unverified root and unavailable build state cannot claim voice eligibility
   assert.match(snapshot, /voice_build\.phase == "state_unavailable" \{\s*None/);
   assert.match(snapshot, /paths\.packaged_context_initialized \|\| paths\.development_root_verified/);
   assert.match(snapshot, /Some\(voice_lab::approved_voice_actor_ready\(&storage\)\)\s*\} else \{\s*None/);
+});
+
+test("native selected voice status does not inspect unused legacy archives or verify the version twice", () => {
+  const storage = readFileSync(new URL("../../src-tauri/src/commands/voice_lab/storage.rs", import.meta.url), "utf8");
+  const info = storage.slice(storage.indexOf("pub(crate) fn selected_voice_info("), storage.indexOf("fn copy_actor_files("));
+  assert.equal((info.match(/actor_kind\(&paths\.approved_actor_dir\)/g) ?? []).length, 1);
+  assert.equal((info.match(/actor_history::version_is_native\(/g) ?? []).length, 1);
+  assert.match(info, /selected_actor_ready_from_observation\(paths, &active, native, native_verified\)/);
+  assert.match(info, /let personal_available = if native \{\s*native_verified\s*\} else \{[\s\S]*?actor_kind\(&paths\.stored_personal_actor_dir\)[\s\S]*?actor_kind\(&personal_previous\(paths\)\)/);
+  assert.match(info, /ActorKind::Native\(id\) if native_verified/);
 });

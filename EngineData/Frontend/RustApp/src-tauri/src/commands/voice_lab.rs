@@ -621,11 +621,24 @@ mod tests {
         let selected = selected_voice_info(&paths);
         assert_eq!(selected.kind, "built_in");
         assert_eq!(selected.builtin_id.as_deref(), Some("FemaleVoice"));
-        assert!(selected.personal_available);
+        assert!(selected.approved_ready);
 
-        activate_stored_personal_voice(&paths).expect("restore personal voice");
-        assert_eq!(selected_voice_info(&paths).kind, "personal");
-        assert_eq!(fs::read(paths.approved_actor_dir.join(GPT_WEIGHT_FILE)).unwrap(), b"my-custom-model");
+        // Native Windows deliberately protects legacy weights but cannot use
+        // them as an approved native clone. Preserve the old platform's
+        // restore fixture without expecting a forbidden Windows activation.
+        if cfg!(windows) {
+            assert!(!selected.personal_available);
+            assert_eq!(activate_stored_personal_voice(&paths),
+                Err("voice_lab:choose_native_saved_version".to_string()));
+            assert_eq!(selected_voice_info(&paths).kind, "built_in");
+            assert_eq!(fs::read(paths.approved_actor_dir.join(GPT_WEIGHT_FILE)).unwrap(), b"builtin-model");
+        } else {
+            assert!(selected.personal_available);
+            activate_stored_personal_voice(&paths).expect("restore personal voice");
+            assert_eq!(selected_voice_info(&paths).kind, "personal");
+            assert_eq!(fs::read(paths.approved_actor_dir.join(GPT_WEIGHT_FILE)).unwrap(), b"my-custom-model");
+        }
+        assert_eq!(fs::read(paths.stored_personal_actor_dir.join(GPT_WEIGHT_FILE)).unwrap(), b"my-custom-model");
         assert!(paths.stored_personal_actor_dir.join(ACTOR_MANIFEST_FILE).exists());
         let _ = fs::remove_dir_all(root);
     }

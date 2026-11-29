@@ -13,7 +13,7 @@ use super::builtin_voice::{
     install_builtin_voice, is_supported_builtin_voice, meeting_blocks_voice_change,
 };
 use super::voice_lab::{
-    approved_voice_actor_ready, begin_voice_lab_build, current_voice_lab_build_snapshot, fail_voice_lab_build,
+    begin_voice_lab_build, current_voice_lab_build_snapshot, fail_voice_lab_build,
     commit_voice_lab_review_if_active,
     preserve_training_checkpoints, prepare_guided_dataset,
     prepare_guided_dataset_from_archives, choose_archived_takes,
@@ -258,7 +258,6 @@ fn current_status() -> VoiceLabBuildStatus {
     #[cfg(not(windows))]
     let native_evaluation: Option<(String, Vec<VoiceLabEvaluationSample>)> = None;
     let preview_active = super::voice_lab_preview::quick_voice_preview_active();
-    let approved_ready = approved_voice_actor_ready(&paths);
     let selected_voice = selected_voice_info(&paths);
     let terminal_message = process_store().lock().ok()
         .map(|state| state.terminal_message.clone()).unwrap_or_default();
@@ -309,7 +308,7 @@ fn current_status() -> VoiceLabBuildStatus {
         evaluation_samples: native_evaluation.map(|(_, samples)| samples).unwrap_or_default(),
 
 
-        approved_voice_ready: approved_ready,
+        approved_voice_ready: selected_voice.approved_ready,
         selected_voice_kind: selected_voice.kind,
         selected_builtin_voice_id: selected_voice.builtin_id,
         selected_personal_version_id: selected_voice.personal_version_id,
