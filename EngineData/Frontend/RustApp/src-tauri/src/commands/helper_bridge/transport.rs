@@ -285,7 +285,19 @@ impl<'a> OutboundTransaction<'a> {
             && self.turn.generation == turn.generation
             && self.turn.event_sequence == turn.event_sequence
             && self.turn.utterance_id == turn.utterance_id
+            && (self.next_stage == 0) == self.permit.is_none()
             && ["transcribe", "translate", "voice_actor_synthesize"].get(self.next_stage) == Some(&task)
+    }
+
+    fn complete_stage(&mut self, ok: bool) {
+        // A failed dispatch must not admit another stage or replay this one.
+        // The native receipt is consumed before this method is called.
+        if ok {
+            self.next_stage += 1;
+        } else {
+            self.next_stage = usize::MAX;
+            drop(self.permit.take());
+        }
     }
 }
 
@@ -545,11 +557,17 @@ fn send_worker_task_with_input(task: &str, payload: RequestPayload<'_>, input: O
         return incoming_deferred_response(task, "incoming-deferred-before-scheduler");
     }
 
-    if let Some(transaction) = transaction.as_ref() {
-        if !matches!(&payload, RequestPayload::Meeting(turn) if transaction.matches_stage(*turn, task)) {
-            return standalone_blocked_response(task, "transaction-scope-invalid", priority,
-                "error", "helper_scheduler:transaction_scope_invalid", "Outbound transaction stage or identity is invalid.");
-        }
+    // A typed outbound request must carry the exact utterance transaction.
+    // JSON preparation and the incoming lane keep their separate admission.
+    let transaction_valid = match (&payload, transaction.as_ref()) {
+        (RequestPayload::Meeting(turn), Some(transaction)) => transaction.matches_stage(*turn, task),
+        (RequestPayload::Meeting(turn), None) => turn.generation.is_none(),
+        (RequestPayload::Json(_), None) => true,
+        _ => false,
+    };
+    if !transaction_valid {
+        return standalone_blocked_response(task, "transaction-scope-invalid", priority,
+            "error", "helper_scheduler:transaction_scope_invalid", "Outbound transaction stage or identity is invalid.");
     }
     if let Some(generation) = outbound_generation {
         mark_meeting_outbound_pipeline(generation);
@@ -557,10 +575,10 @@ fn send_worker_task_with_input(task: &str, payload: RequestPayload<'_>, input: O
 
     let first_started = Instant::now();
     let mut transaction = transaction;
-    if let Some(transaction) = transaction.as_deref_mut() {
-        transaction.next_stage += 1;
+    let mut response = send_worker_task_inner(task, payload, input, voice, admission, wait_generation, transaction.as_deref_mut());
+    if let Some(transaction) = transaction {
+        transaction.complete_stage(response.ok);
     }
-    let mut response = send_worker_task_inner(task, payload, input, voice, admission, wait_generation, transaction);
     let initial_attempt_ms = observed_elapsed_ms(first_started)
         .saturating_sub(input.and_then(MeetingInput::pcm).map_or(0, |pcm| pcm.prepare_ms.get()));
 
@@ -585,6 +603,35 @@ fn send_worker_task_with_input(task: &str, payload: RequestPayload<'_>, input: O
         add_worker_attempt_observation(&mut response, initial_attempt_ms);
     }
     response
+}
+
+#[cfg(test)]
+mod outbound_transaction_tests {
+    use super::{MeetingTurnIdentity, OutboundTransaction};
+
+    #[test]
+    fn transaction_rejects_foreign_turn_wrong_stage_and_failed_dispatch() {
+        let turn = MeetingTurnIdentity {
+            session_id: "meeting-a", generation: Some(7), event_sequence: 3, utterance_id: 11,
+        };
+        let mut transaction = OutboundTransaction::new(turn, 2);
+        assert!(transaction.matches_stage(turn, "transcribe"));
+        assert!(!transaction.matches_stage(turn, "translate"));
+        for foreign in [
+            MeetingTurnIdentity { session_id: "meeting-b", ..turn },
+            MeetingTurnIdentity { generation: Some(8), ..turn },
+            MeetingTurnIdentity { generation: None, ..turn },
+            MeetingTurnIdentity { event_sequence: 4, ..turn },
+            MeetingTurnIdentity { utterance_id: 12, ..turn },
+        ] {
+            assert!(!transaction.matches_stage(foreign, "transcribe"));
+        }
+        transaction.complete_stage(false);
+        for task in ["transcribe", "translate", "voice_actor_synthesize"] {
+            assert!(!transaction.matches_stage(turn, task));
+        }
+        assert!(transaction.permit.is_none());
+    }
 }
 
 #[cfg(test)]

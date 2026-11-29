@@ -168,6 +168,9 @@ test("outbound transaction retains one admission across stages and releases befo
   assert.match(transport, /struct OutboundTransaction[\s\S]*?permit: Option<HelperTaskPermit>/);
   assert.match(transport, /slot\.as_mut\(\)\.expect\("existing transaction permit"\)\.advance_stage\(\)/);
   assert.match(transport, /transaction\.matches_stage\(\*turn, task\)/);
+  assert.match(transport, /\(RequestPayload::Meeting\(turn\), None\) => turn\.generation\.is_none\(\)/);
+  assert.match(transport, /transaction\.complete_stage\(response\.ok\)/);
+  assert.match(transport, /self\.next_stage = usize::MAX;\s*drop\(self\.permit\.take\(\)\)/);
   assert.match(outbound, /OutboundTransaction::new\(turn, source_epoch\)/);
   assert.equal([...outbound.matchAll(/Some\(&mut transaction\)/g)].length, 2);
   const tts = outbound.indexOf("let (tts, native_pcm) = synthesize_meeting_voice(");
