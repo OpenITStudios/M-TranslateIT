@@ -9,6 +9,15 @@ My Voice uses an authorized reference, independent evaluation and explicit appro
 Native packaging and target quality/runtime acceptance remain held. Historical
 migration notes below are not active fallback paths.
 
+**Rust–CUDA integration — fault ownership (Unreleased):** the existing request
+slot records fatal native/receipt errors before publishing the result. A revoked
+scope or discarded receipt cannot restore owner availability; explicit existing
+lifecycle cleanup remains necessary. Ordinary request-local errors, cancellation
+and deadline expiry do not poison the owner. ASR, MT and TTS share native failure
+status decoding in Rust; the ABI and existing output-length checks are unchanged.
+Mechanical handoff/error fixtures are authored, not executed. No native performance
+or GPU acceptance is claimed.
+
 - Exact upstream: [llama.cpp 6d8a888](https://github.com/ggml-org/llama.cpp/tree/6d8a8886fa44a4a404c58ace93052ea680193981), MIT; use the upstream LICENSE in any eventual distribution.
 - Apply only the reviewed adjacent `llama-strict-cuda.patch` in a dedicated checkout at that SHA. The candidate CMake file checks SHA and reverse-patch applicability; it does not prove there are no unrelated changes. No fetch, install, patch application or build is performed by this source increment.
 - The candidate is one Windows x64 MSVC DLL linked to the exact static llama/mtmd/GGML closure, CUDA SM 86, no alternate acceleration backend selection or runtime download. Only the narrow C ABI is consumed by Rust. The Rust crate reuses the application's exact sha2 0.11.1; no new package/version enters the Tauri graph.

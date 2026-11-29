@@ -31,6 +31,16 @@ pub enum InferenceOutput {
 struct RequestState {
     cancelled: AtomicBool,
     done: AtomicBool,
+    // Set before publishing a fatal receipt; survives its cancellation/discard.
+    faulted: AtomicBool,
+}
+
+impl RequestState {
+    fn record_result(&self, result: &Result<InferenceOutput, Error>) {
+        if result.as_ref().is_err_and(|error| error.invalidates_owner()) {
+            self.faulted.store(true, Ordering::Release);
+        }
+    }
 }
 
 struct Request {
@@ -170,6 +180,8 @@ impl RuntimeOwner {
                     InferenceInput::Voice { text, binding } =>
                         runtime.synthesize(&text, binding, &control).map(InferenceOutput::Voice),
                 };
+                // Record native/receipt failure independently of host scope or receipt consumption.
+                state.record_result(&result);
                 // Input is released before the result; the only text copy is
                 // the owned Rust result leaving reusable native scratch.
                 let _ = reply.send(result);
@@ -199,6 +211,7 @@ impl RuntimeOwner {
     pub fn is_available(&self) -> bool {
         !self.join_failed && self.sender.is_some()
             && self.thread.as_ref().is_some_and(|thread| !thread.is_finished())
+            && !self.active.as_ref().is_some_and(|state| state.faulted.load(Ordering::Acquire))
     }
 
     /// Call only after existing scheduler admission and session/route checks.
@@ -214,6 +227,7 @@ impl RuntimeOwner {
         if Instant::now() >= deadline { return Err(Error::DeadlineExceeded); }
         let state = Arc::new(RequestState {
             cancelled: AtomicBool::new(false), done: AtomicBool::new(false),
+            faulted: AtomicBool::new(false),
         });
         let (reply, receiver) = mpsc::sync_channel(1);
         sender.try_send(Request { input, state: Arc::clone(&state), deadline, reply })
@@ -265,6 +279,42 @@ impl Drop for RuntimeOwner {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn fatal_result_revokes_owner_even_when_receipt_is_discarded() {
+        // Mechanical handoff fixture: no CUDA or model execution.
+        let (sender, requests) = mpsc::sync_channel::<Request>(1);
+        let thread = thread::spawn(move || {
+            for error in [Error::Native(9), Error::Native(7)] {
+                let request = requests.recv().unwrap();
+                let result = Err(error);
+                request.state.record_result(&result);
+                request.reply.send(result).unwrap();
+            }
+            // Keep the thread alive until the real owner closes the sender.
+            assert!(requests.recv().is_err());
+        });
+        let mut owner = RuntimeOwner {
+            device_id: "fixture-only".into(),
+            sender: Some(sender), thread: Some(thread), active: None, join_failed: false,
+        };
+        let input = || InferenceInput::Speech { pcm: Vec::new(), language: Language::Indonesian };
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let pending = owner.begin(input(), deadline).unwrap();
+        assert_eq!(pending.wait_output(), Err(Error::Native(9)));
+        assert!(owner.is_available());
+        let pending = owner.begin(input(), deadline).unwrap();
+        drop(pending);
+        assert!(!owner.thread.as_ref().unwrap().is_finished());
+        assert!(!owner.is_available());
+        assert!(matches!(owner.begin(input(), deadline), Err(Error::OwnerUnavailable)));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while owner.try_close() == Ok(false) {
+            assert!(Instant::now() < deadline);
+            thread::yield_now();
+        }
+        assert_eq!(owner.try_close(), Ok(true));
+    }
 
     #[test]
     fn admitted_handoff_retains_blocked_owner_and_rejects_second_request() {

@@ -50,6 +50,23 @@ pub enum Error {
     OwnerThreadFailed,
 }
 
+impl Error {
+    // Only documented request-local failures may reuse the native owner.
+    // Unknown ABI status, backend failure or invalid receipt fails closed.
+    fn invalidates_owner(self) -> bool {
+        !matches!(self, Self::InvalidInput | Self::Cancelled | Self::DeadlineExceeded
+            | Self::Native(1 | 6 | 8 | 9 | 10 | MT_TOKEN_LIMIT))
+    }
+
+    fn from_native_failure(status: i32) -> Self {
+        match status {
+            CANCELLED => Self::Cancelled,
+            DEADLINE => Self::DeadlineExceeded,
+            _ => Self::Native(status),
+        }
+    }
+}
+
 /// The caller supplies the existing cancellation flag and absolute deadline.
 /// No timer thread, new queue or per-stage deadline renewal.
 pub struct RequestControl<'a> {
@@ -225,11 +242,7 @@ impl Runtime {
         // Native clears its prior embedding before validating or observing cancellation.
         let status = unsafe { (self.api.bind_voice)(self.handle.as_ptr(), reference.as_ptr(),
             reference.len(), stop_check, control.data()) };
-        if status != 0 { return Err(match status {
-            CANCELLED => Error::Cancelled,
-            DEADLINE => Error::DeadlineExceeded,
-            _ => Error::Native(status),
-        }); }
+        if status != 0 { return Err(Error::from_native_failure(status)); }
         check_control(control)?;
         let id = NEXT_VOICE_BINDING.fetch_update(Ordering::Relaxed, Ordering::Relaxed,
             |n| n.checked_add(1)).map_err(|_| Error::InvalidReceipt)?;
@@ -255,11 +268,7 @@ impl Runtime {
                 stop_check, control.data(), output.as_mut_ptr(), MAX_VOICE_SAMPLES, &mut len)
         };
         if status != 0 {
-            return Err(if len != 0 { Error::InvalidReceipt } else { match status {
-                CANCELLED => Error::Cancelled,
-                DEADLINE => Error::DeadlineExceeded,
-                _ => Error::Native(status),
-            }});
+            return Err(if len != 0 { Error::InvalidReceipt } else { Error::from_native_failure(status) });
         }
         if len == 0 || len > MAX_VOICE_SAMPLES { return Err(Error::InvalidReceipt); }
         // SAFETY: the pinned ABI initializes exactly len samples on success;
@@ -309,11 +318,7 @@ fn check_control(control: &RequestControl<'_>) -> Result<(), Error> {
 fn checked_output(status: i32, len: usize, output: &[u8], max_chars: usize)
     -> Result<&str, Error> {
     if status != 0 {
-        return Err(if len != 0 { Error::InvalidReceipt } else { match status {
-            CANCELLED => Error::Cancelled,
-            DEADLINE => Error::DeadlineExceeded,
-            _ => Error::Native(status),
-        }});
+        return Err(if len != 0 { Error::InvalidReceipt } else { Error::from_native_failure(status) });
     }
     if len == 0 || len > MAX_OUTPUT_BYTES || len > output.len() {
         return Err(Error::InvalidReceipt);
@@ -330,6 +335,19 @@ fn checked_output(status: i32, len: usize, output: &[u8], max_chars: usize)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_request_local_errors_allow_owner_reuse() {
+        for error in [Error::InvalidInput, Error::Cancelled, Error::DeadlineExceeded,
+            Error::Native(1), Error::Native(6), Error::Native(8), Error::Native(9),
+            Error::Native(10), Error::Native(MT_TOKEN_LIMIT)] {
+            assert!(!error.invalidates_owner(), "{error:?}");
+        }
+        for error in [Error::Native(7), Error::Native(11), Error::Native(12),
+            Error::Native(99), Error::InvalidReceipt, Error::OwnerThreadFailed] {
+            assert!(error.invalidates_owner(), "{error:?}");
+        }
+    }
 
     // Held, explicitly selected Windows integrated acceptance only. The
     // fixture must not report PASS if actual model paths/device are absent.
