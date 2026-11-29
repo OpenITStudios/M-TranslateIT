@@ -44,6 +44,35 @@ pub(super) struct MeetingConsumerCleanupResult {
     pub(super) message: String,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum ConsumerJoinFailure {
+    PreviousFailure,
+    StillRunning,
+    JoinFailed,
+}
+
+// Both consumer owners allow an absent handle only after a successful join
+// while scoped producer/deferred cleanup is still pending. Keep cancellation,
+// owner matching and producer cleanup at their respective callers.
+fn join_consumer_thread(
+    thread: &mut Option<JoinHandle<()>>,
+    join_failed: &mut bool,
+) -> Result<(), ConsumerJoinFailure> {
+    if *join_failed {
+        return Err(ConsumerJoinFailure::PreviousFailure);
+    }
+    if thread.as_ref().is_some_and(|handle| {
+        !audio_thread_finished_within(handle, AUDIO_THREAD_STOP_WAIT_BUDGET)
+    }) {
+        return Err(ConsumerJoinFailure::StillRunning);
+    }
+    if thread.take().is_some_and(|handle| handle.join().is_err()) {
+        *join_failed = true;
+        return Err(ConsumerJoinFailure::JoinFailed);
+    }
+    Ok(())
+}
+
 static MEETING_OUTBOUND_CONSUMER: OnceLock<Mutex<Option<MeetingOutboundConsumerRuntime>>> =
     OnceLock::new();
 static MEETING_INCOMING_CONSUMER: OnceLock<Mutex<Option<MeetingIncomingConsumerRuntime>>> =
@@ -174,26 +203,14 @@ pub(super) fn stop_meeting_outbound_consumer(generation: u64) -> MeetingConsumer
             },
         };
     };
-    if active.join_failed {
+    if let Err(failure) = join_consumer_thread(&mut active.thread, &mut active.join_failed) {
         return MeetingConsumerCleanupResult {
             ok: false,
-            message: format!("Meeting outbound consumer for {} generation {generation} had a failed join; the owner remains retained.", active.session_id),
-        };
-    }
-    if active.thread.as_ref().is_some_and(|handle| {
-        !audio_thread_finished_within(handle, AUDIO_THREAD_STOP_WAIT_BUDGET)
-    }) {
-        return MeetingConsumerCleanupResult {
-            ok: false,
-            message: format!("Meeting outbound consumer for {} generation {generation} has not exited. Retry Stop; a new consumer remains blocked.", active.session_id),
-        };
-    }
-    if active.thread.take().is_some_and(|handle| handle.join().is_err()) {
-        // A panicked join consumes its handle; retain the original owner.
-        active.join_failed = true;
-        return MeetingConsumerCleanupResult {
-            ok: false,
-            message: format!("Meeting outbound consumer for {} generation {generation} could not be joined; the owner remains retained.", active.session_id),
+            message: match failure {
+                ConsumerJoinFailure::PreviousFailure => format!("Meeting outbound consumer for {} generation {generation} had a failed join; the owner remains retained.", active.session_id),
+                ConsumerJoinFailure::StillRunning => format!("Meeting outbound consumer for {} generation {generation} has not exited. Retry Stop; a new consumer remains blocked.", active.session_id),
+                ConsumerJoinFailure::JoinFailed => format!("Meeting outbound consumer for {} generation {generation} could not be joined; the owner remains retained.", active.session_id),
+            },
         };
     }
     if !producer_cleared {
@@ -293,25 +310,14 @@ pub(super) fn stop_meeting_incoming_consumer(session_id: &str) -> MeetingConsume
             },
         };
     };
-    if active.join_failed {
+    if let Err(failure) = join_consumer_thread(&mut active.thread, &mut active.join_failed) {
         return MeetingConsumerCleanupResult {
             ok: false,
-            message: format!("Meeting incoming consumer for {session_id} had a failed join; ownership remains retained."),
-        };
-    }
-    if active.thread.as_ref().is_some_and(|handle| {
-        !audio_thread_finished_within(handle, AUDIO_THREAD_STOP_WAIT_BUDGET)
-    }) {
-        return MeetingConsumerCleanupResult {
-            ok: false,
-            message: format!("Meeting incoming consumer for {session_id} has not exited. Retry Stop; a new consumer remains blocked."),
-        };
-    }
-    if active.thread.take().is_some_and(|handle| handle.join().is_err()) {
-        active.join_failed = true;
-        return MeetingConsumerCleanupResult {
-            ok: false,
-            message: format!("Meeting incoming consumer for {session_id} could not be joined; ownership remains retained."),
+            message: match failure {
+                ConsumerJoinFailure::PreviousFailure => format!("Meeting incoming consumer for {session_id} had a failed join; ownership remains retained."),
+                ConsumerJoinFailure::StillRunning => format!("Meeting incoming consumer for {session_id} has not exited. Retry Stop; a new consumer remains blocked."),
+                ConsumerJoinFailure::JoinFailed => format!("Meeting incoming consumer for {session_id} could not be joined; ownership remains retained."),
+            },
         };
     }
     if !producer_cleared || deferred_cleanup.is_err() {
@@ -399,6 +405,30 @@ mod bounded_consumer_stop_tests {
             Duration::from_secs(2),
         ));
         thread.join().expect("fixture thread exits normally");
+    }
+
+    #[test]
+    fn shared_consumer_join_retains_timeout_and_sticky_failure() {
+        use super::{join_consumer_thread, ConsumerJoinFailure};
+        let (release, blocked) = mpsc::channel::<()>();
+        let mut handle = Some(thread::spawn(move || { let _ = blocked.recv(); }));
+        let mut failed = false;
+        assert_eq!(join_consumer_thread(&mut handle, &mut failed),
+            Err(ConsumerJoinFailure::StillRunning));
+        assert!(handle.is_some() && !failed);
+        release.send(()).expect("release fixture thread");
+        assert!(audio_thread_finished_within(handle.as_ref().unwrap(), Duration::from_secs(2)));
+        assert_eq!(join_consumer_thread(&mut handle, &mut failed), Ok(()));
+        assert!(handle.is_none() && !failed);
+        assert_eq!(join_consumer_thread(&mut handle, &mut failed), Ok(()));
+
+        handle = Some(thread::spawn(|| panic!("fixture consumer failure")));
+        assert!(audio_thread_finished_within(handle.as_ref().unwrap(), Duration::from_secs(2)));
+        assert_eq!(join_consumer_thread(&mut handle, &mut failed),
+            Err(ConsumerJoinFailure::JoinFailed));
+        assert!(handle.is_none() && failed);
+        assert_eq!(join_consumer_thread(&mut handle, &mut failed),
+            Err(ConsumerJoinFailure::PreviousFailure));
     }
 
     #[test]
