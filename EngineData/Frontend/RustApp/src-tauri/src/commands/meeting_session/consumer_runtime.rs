@@ -129,13 +129,13 @@ fn start_or_reuse_meeting_outbound_consumer(
     let handle = thread::Builder::new()
         .name("translateit-meeting-outbound".to_string())
         .spawn(move || {
-            while let Some(utterance) = wait_take_finalized_outbound_utterance(generation) {
+            while let Some((utterance, source_epoch)) = wait_take_finalized_outbound_utterance(generation) {
                 let queue_ms = elapsed_millis(utterance.enqueued_at, Instant::now());
                 if utterance.generation != Some(generation)
                     || utterance.lane != "you"
                     || utterance.session_id != thread_session_id
                     || !generation_is_live(generation)
-                    || original_voice_pcm::is_original_active(generation)
+                    || !original_voice_pcm::translated_epoch_matches(generation, source_epoch)
                 {
                     continue;
                 }
@@ -161,7 +161,7 @@ fn start_or_reuse_meeting_outbound_consumer(
                     break;
                 }
                 let _ = process_authoritative_finalized_outbound_pcm(
-                    utterance, noise_suppression_enabled, timing,
+                    utterance, source_epoch, noise_suppression_enabled, timing,
                 );
 
                 if !runtime_generation_is_authoritative(generation) {

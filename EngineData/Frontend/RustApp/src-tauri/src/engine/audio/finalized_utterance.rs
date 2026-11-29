@@ -803,7 +803,7 @@ fn observe_energy_fixture(sync: &FinalizedProducerSync, samples: &[f32], sample_
 
 pub fn wait_take_finalized_outbound_utterance(
     generation: u64,
-) -> Option<FinalizedMeetingUtterance> {
+) -> Option<(FinalizedMeetingUtterance, u64)> {
     let sync = outbound_sync();
     let mut guard = sync.state.lock().ok()?;
 
@@ -821,8 +821,18 @@ pub fn wait_take_finalized_outbound_utterance(
         }
 
         let state = guard.as_mut()?;
-        if let Some(utterance) = state.pending.pop_front() {
-            return Some(utterance);
+        if !state.pending.is_empty() {
+            // Bind the translated source while holding the same producer lock
+            // used by source/mute boundary reset. Never grant a dequeued turn
+            // a fresh epoch later in the inference consumer.
+            let source_epoch = super::original_voice_pcm::translated_epoch(generation);
+            if let Some(utterance) = state.pending.pop_front() {
+                if let Some(source_epoch) = source_epoch {
+                    return Some((utterance, source_epoch));
+                }
+                // Muted, Original or unregistered: discard, not a new turn.
+                continue;
+            }
         }
 
         guard = sync.ready.wait(guard).ok()?;

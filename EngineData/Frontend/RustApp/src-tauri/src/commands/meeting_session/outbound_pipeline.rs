@@ -167,6 +167,7 @@ fn unadmitted_outbound_result(
 
 pub(super) fn process_outbound_pcm(
     utterance: FinalizedMeetingUtterance,
+    source_epoch: u64,
     noise_suppression_enabled: bool,
     mut timing: OutboundTimingContext,
 ) -> MeetingOutboundProcessResult {
@@ -182,9 +183,7 @@ pub(super) fn process_outbound_pcm(
             generation, session_id, event_sequence, utterance_id,
         );
     }
-    let Some(source_epoch) = original_voice_pcm::translated_epoch(generation) else {
-        return stale_outbound_result(generation, session_id, event_sequence, utterance_id);
-    };
+    // Use the original dequeue authority; never reacquire a fresh epoch for old PCM.
     if !generation_is_live(generation) || !original_voice_pcm::translated_epoch_matches(generation, source_epoch) {
         return stale_outbound_result(generation, session_id, event_sequence, utterance_id);
     }

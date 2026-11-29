@@ -383,6 +383,8 @@ mod tests {
         assert!(start.blocker.is_empty(), "{}", start.blocker);
         let session = start.snapshot.expect("Meeting generation");
         let generation = session.generation;
+        use crate::engine::audio::original_voice_pcm;
+        original_voice_pcm::register_translated(generation).unwrap();
         reset_finalized_meeting_sequence(&session.session_id);
         reset_finalized_outbound_utterance_producer(&session.session_id, generation, 16_000);
 
@@ -392,8 +394,9 @@ mod tests {
         assert_eq!(worker.pump(&q), PcmDrain::Samples(6_400));
         assert_eq!(q.try_push(&[0.0; 6_400]), super::super::pcm_handoff::PcmPush::Accepted(6_400));
         assert_eq!(worker.pump(&q), PcmDrain::Samples(6_400));
-        let phrase = wait_take_finalized_outbound_utterance(generation)
+        let (phrase, dequeued_epoch) = wait_take_finalized_outbound_utterance(generation)
             .expect("current authoritative Meeting VAD finalized a speech turn");
+        assert!(original_voice_pcm::translated_epoch_matches(generation, dequeued_epoch));
         assert_eq!(phrase.session_id, session.session_id);
         assert_eq!(phrase.generation, Some(generation));
         assert_eq!(phrase.lane, "you");
@@ -413,9 +416,19 @@ mod tests {
         assert_eq!(worker.pump(&q), PcmDrain::Samples(6_400));
         assert_eq!(q.try_push(&[0.0; 6_400]), super::super::pcm_handoff::PcmPush::Accepted(6_400));
         assert_eq!(worker.pump(&q), PcmDrain::Samples(6_400));
-        let after_gap = wait_take_finalized_outbound_utterance(generation)
+        let (after_gap, after_gap_epoch) = wait_take_finalized_outbound_utterance(generation)
             .expect("fresh outbound producer range");
         assert_eq!(after_gap.capture_provenance.unwrap().audio_epoch, 2);
+        assert_eq!(after_gap_epoch, dequeued_epoch);
+        // A source/mute round trip after dequeue must not authorize an old
+        // transaction even though a fresh translated epoch is available.
+        original_voice_pcm::set_output_muted(generation, true).unwrap();
+        original_voice_pcm::set_output_muted(generation, false).unwrap();
+        let resumed_epoch = original_voice_pcm::translated_epoch(generation).unwrap();
+        assert_ne!(resumed_epoch, dequeued_epoch);
+        assert!(!original_voice_pcm::translated_epoch_matches(generation, dequeued_epoch));
+        assert!(!original_voice_pcm::translated_epoch_matches(generation, after_gap_epoch));
+        original_voice_pcm::stop(generation);
 
         q.stop();
         assert_eq!(worker.pump(&q), PcmDrain::Stopped);

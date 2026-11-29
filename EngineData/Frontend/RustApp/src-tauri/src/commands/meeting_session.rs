@@ -455,10 +455,11 @@ fn incoming_session_is_eligible(session_id: &str) -> bool {
 
 fn process_authoritative_finalized_outbound_pcm(
     utterance: crate::engine::audio::finalized_utterance::FinalizedMeetingUtterance,
+    source_epoch: u64,
     noise_suppression_enabled: bool,
     timing: OutboundTimingContext,
 ) -> MeetingOutboundProcessResult {
-    process_outbound_pcm(utterance, noise_suppression_enabled, timing)
+    process_outbound_pcm(utterance, source_epoch, noise_suppression_enabled, timing)
 }
 
 // Internal observation shared by the existing runtime and diagnostic owners.

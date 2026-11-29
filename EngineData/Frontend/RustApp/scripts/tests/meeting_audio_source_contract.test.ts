@@ -34,6 +34,25 @@ test("stale translation and playback are gated by source epoch", () => {
   assert.match(capture, /original_voice_pcm::try_push_mono/);
 });
 
+test("dequeued outbound PCM cannot acquire a replacement translated source epoch", () => {
+  const producer = read("src-tauri/src/engine/audio/finalized_utterance.rs");
+  const consumer = read("src-tauri/src/commands/meeting_session/consumer_runtime.rs");
+  const facade = read("src-tauri/src/commands/meeting_session.rs");
+  const pipeline = read("src-tauri/src/commands/meeting_session/outbound_pipeline.rs");
+  const dequeue = producer.slice(producer.indexOf("pub fn wait_take_finalized_outbound_utterance("), producer.indexOf("pub(crate) fn wake_incoming_consumer"));
+  const lock = dequeue.indexOf("sync.state.lock()");
+  const epoch = dequeue.indexOf("translated_epoch(generation)");
+  const pop = dequeue.indexOf("state.pending.pop_front()");
+  const result = dequeue.indexOf("return Some((utterance, source_epoch))");
+  assert.ok(lock >= 0 && epoch > lock && pop > epoch && result > pop);
+  assert.match(consumer, /while let Some\(\(utterance, source_epoch\)\) = wait_take_finalized_outbound_utterance\(generation\)/);
+  assert.match(consumer, /!original_voice_pcm::translated_epoch_matches\(generation, source_epoch\)/);
+  assert.match(facade, /process_outbound_pcm\(utterance, source_epoch, noise_suppression_enabled, timing\)/);
+  const admission = pipeline.slice(pipeline.indexOf("pub(super) fn process_outbound_pcm("), pipeline.indexOf("fn process_outbound_transcript("));
+  assert.doesNotMatch(admission, /translated_epoch\(generation\)/);
+  assert.match(admission, /OutboundTransaction::new\(turn, source_epoch\)/);
+});
+
 test("unknown bridge state preserves a safe literal translated-mode fallback", () => {
   const fallback = read("src/app/runtime/meetingBridgeFallback.ts");
   assert.match(fallback, /audio_source: "translateit" as const/);
