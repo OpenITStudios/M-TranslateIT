@@ -44,6 +44,17 @@ test("CPAL build timing is isolated from worker processing; no persistent stream
   assert.match(nativeVoice, /InferenceOutput::Voice\(/);
 });
 
+test("owned mono output uses existing capacity for bounded multichannel expansion", () => {
+  const format = source("src-tauri/src/engine/audio/meeting_output_runtime/audio_format.rs");
+  const owned = format.slice(format.indexOf("pub(super) fn prepare_owned_output_samples("), format.indexOf("pub(super) fn delivery_deadline_ms("));
+  assert.match(output, /prepare_owned_output_samples\(source, config\.sample_rate, config\.channels\)/);
+  assert.match(owned, /source\.channels == 1 && target_channels >= 2[\s\S]*?target_rate_hz >= source\.sample_rate_hz/);
+  assert.match(owned, /prepared_output_shape\([\s\S]*?output_samples <= source\.samples\.capacity\(\)[\s\S]*?source\.samples\.resize[\s\S]*?\(0\.\.target_frames\)\.rev\(\)/);
+  assert.match(owned, /prepare_output_samples\(&source, target_rate_hz, target_channels\)/);
+  assert.doesNotMatch(owned, /unsafe\s*\{|\.clone\(|try_reserve/);
+  assert.match(format, /fn prepared_output_shape[\s\S]*?output_samples > MAX_PREPARED_OUTPUT_SAMPLES/);
+});
+
 test("support bundle contains only numeric derived timing, no audio or transcript", () => {
   for (const field of ["estimated_speech_onset_to_first_audio", "asr_scheduler_wait",
     "translation_scheduler_wait", "tts_scheduler_wait", "output_stream_build"]) {

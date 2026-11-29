@@ -268,16 +268,12 @@ pub(super) fn prepare_output_samples(
 
     // Calculate the full expanded output size before allocating the device
     // buffer. Even a small 8 kHz WAV can expand at 192 kHz / 8 channels.
-    let target_frames = (source_frames as u128 * u128::from(target_rate_hz))
-        .div_ceil(u128::from(source.sample_rate_hz));
-    let output_samples = target_frames * u128::from(target_channels);
-    if output_samples > MAX_PREPARED_OUTPUT_SAMPLES {
-        return Err("meeting_output:prepared_audio_too_large".to_string());
-    }
-    let target_frames = target_frames as usize;
+    let (target_frames, output_samples) = prepared_output_shape(
+        source_frames, source.sample_rate_hz, target_rate_hz, target_channels,
+    )?;
     let mut output = Vec::new();
     output
-        .try_reserve_exact(output_samples as usize)
+        .try_reserve_exact(output_samples)
         .map_err(|_| "meeting_output:prepared_audio_allocation_failed".to_string())?;
 
     // Preserve the existing f32 downmix and linear interpolation, but avoid
@@ -319,6 +315,63 @@ pub(super) fn prepare_output_samples(
         }
     }
     Ok(output)
+}
+
+// Call only with valid nonzero rates/channels, after the source frame check.
+// Both allocation paths share the exact expansion limit.
+fn prepared_output_shape(
+    source_frames: usize, source_rate: u32, target_rate: u32, target_channels: u16,
+) -> Result<(usize, usize), String> {
+    let target_frames = (source_frames as u128 * u128::from(target_rate))
+        .div_ceil(u128::from(source_rate));
+    let output_samples = target_frames * u128::from(target_channels);
+    if output_samples > MAX_PREPARED_OUTPUT_SAMPLES {
+        return Err("meeting_output:prepared_audio_too_large".to_string());
+    }
+    Ok((target_frames as usize, output_samples as usize))
+}
+
+// Native TTS already owns a bounded output allocation. Reuse spare capacity
+// for mono -> multichannel expansion at the same or a higher sample rate.
+// No unsafe writes, reallocations, new pool, or change to interpolation.
+pub(super) fn prepare_owned_output_samples(
+    mut source: DecodedWav, target_rate_hz: u32, target_channels: u16,
+) -> Result<Vec<f32>, String> {
+    if source.channels == 1 && target_channels == 1
+        && source.sample_rate_hz == target_rate_hz {
+        return Ok(source.samples);
+    }
+    if source.channels == 1 && target_channels >= 2 && source.sample_rate_hz > 0
+        && target_rate_hz >= source.sample_rate_hz && !source.samples.is_empty()
+    {
+        let source_frames = source.samples.len();
+        let (target_frames, output_samples) = prepared_output_shape(
+            source_frames, source.sample_rate_hz, target_rate_hz, target_channels,
+        )?;
+        if output_samples <= source.samples.capacity() {
+            let channels = usize::from(target_channels);
+            source.samples.resize(output_samples, 0.0);
+            // Reverse traversal: at target frame i, lower <= i and upper
+            // <= i+1; every already-written frame starts at >= 2*(i+1).
+            // Thus both original samples are intact before this frame writes.
+            for target_index in (0..target_frames).rev() {
+                let position = target_index as f64 * source.sample_rate_hz as f64
+                    / target_rate_hz as f64;
+                let lower = position.floor() as usize;
+                let upper = (lower + 1).min(source_frames - 1);
+                let fraction = (position - lower as f64) as f32;
+                let left = source.samples[lower];
+                let right = source.samples[upper];
+                let value = (left + (right - left) * fraction).clamp(-1.0, 1.0);
+                let start = target_index * channels;
+                source.samples[start..start + channels].fill(value);
+            }
+            return Ok(source.samples);
+        }
+    }
+    // Unchanged bounded conversion for downsampling, non-mono sources,
+    // mono resampling, or insufficient capacity. Source drops on return.
+    prepare_output_samples(&source, target_rate_hz, target_channels)
 }
 
 pub(super) fn delivery_deadline_ms(sample_count: usize, channels: u16, sample_rate_hz: u32) -> u64 {
@@ -365,7 +418,7 @@ mod read_consistency_tests {
 
 #[cfg(test)]
 mod resampling_buffer_tests {
-    use super::{prepare_output_samples, DecodedWav};
+    use super::{prepare_output_samples, prepare_owned_output_samples, DecodedWav};
 
     // Reference implementation is deliberately test-only: it is the old
     // full-mono-buffer algorithm. Production keeps only two source averages.
@@ -421,6 +474,41 @@ mod resampling_buffer_tests {
                 .expect("bounded resampling fixture");
             assert_eq!(actual, expected, "rate {source_rate}->{target_rate}, channels {source_channels}->{target_channels}");
         }
+    }
+
+    #[test]
+    fn owned_mono_expansion_reuses_capacity_and_matches_current_conversion_bits() {
+        for (source_rate, target_rate, channels) in [
+            (44_100, 48_000, 2), (44_100, 44_100, 2),
+            (16_000, 192_000, 8), (44_100, 44_101, 3),
+        ] {
+            for fixture in [&[-1.0_f32, -0.0, 0.0, 0.0001, 1.0, -0.4][..], &[0.5][..]] {
+                let mut samples = Vec::with_capacity(1024);
+                samples.extend_from_slice(fixture);
+                let source = DecodedWav { sample_rate_hz: source_rate, channels: 1, samples };
+                let expected = prepare_output_samples(&source, target_rate, channels).unwrap();
+                let allocation = source.samples.as_ptr();
+                let actual = prepare_owned_output_samples(source, target_rate, channels).unwrap();
+                assert_eq!(actual.as_ptr(), allocation);
+                assert_eq!(actual.len(), expected.len());
+                assert!(actual.iter().zip(expected.iter()).all(|(a, b)| a.to_bits() == b.to_bits()));
+            }
+        }
+    }
+
+    #[test]
+    fn owned_conversion_falls_back_without_spare_capacity_or_for_downsample() {
+        for (target_rate, target_channels) in [(48_000, 2), (16_000, 2), (48_000, 1)] {
+            let source = DecodedWav {
+                sample_rate_hz: 44_100, channels: 1,
+                samples: vec![-0.8, 0.4, 0.9, 0.0].into_boxed_slice().into_vec(),
+            };
+            let expected = prepare_output_samples(&source, target_rate, target_channels).unwrap();
+            assert_eq!(prepare_owned_output_samples(source, target_rate, target_channels).unwrap(), expected);
+        }
+        let source = DecodedWav { sample_rate_hz: 8_000, channels: 1, samples: vec![0.0; 200_000] };
+        assert_eq!(prepare_owned_output_samples(source, 192_000, 8).unwrap_err(),
+            "meeting_output:prepared_audio_too_large");
     }
 
     #[test]

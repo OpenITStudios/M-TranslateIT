@@ -21,7 +21,7 @@ pub(crate) use original::{inactive_original_output_may_need_stop, finish_orphane
 
 use audio_format::{
     decode_wav_bytes, decode_wav_file, delivery_deadline_ms,
-    prepare_output_samples, read_bounded_open_wav,
+    prepare_output_samples, prepare_owned_output_samples, read_bounded_open_wav,
 };
 
 const MAX_MEETING_OUTPUT_WAV_BYTES: u64 = 32 * 1024 * 1024;
@@ -821,19 +821,11 @@ fn deliver_meeting_output_inner(
     };
     let sample_format = supported.sample_format();
     let config: cpal::StreamConfig = supported.into();
-    // For a matching mono device, transfer the already validated source
-    // allocation directly. Other configurations use the existing resampler.
-    let samples = if source.channels == 1 && config.channels == 1
-        && source.sample_rate_hz == config.sample_rate {
-        source.samples
-    } else {
-        let prepared = match prepare_output_samples(&source, config.sample_rate, config.channels) {
-            Ok(value) => value,
-            Err(blocker) => return blocked(&blocker, false),
-        };
-        // Release the decoded source before device stream construction.
-        drop(source);
-        prepared
+    // Reuse the already-owned native PCM allocation when the existing
+    // conversion can safely fit; otherwise use the same bounded resampler.
+    let samples = match prepare_owned_output_samples(source, config.sample_rate, config.channels) {
+        Ok(value) => value,
+        Err(blocker) => return blocked(&blocker, false),
     };
     let sample_count = samples.len();
     if sample_count == 0 {
