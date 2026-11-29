@@ -231,11 +231,14 @@ pub fn start_original_voice_output(device_name: &str, generation: u64, source_ep
 
 /// True only when the current native Original stream has not reported a
 /// callback fault and the owner thread has not unexpectedly terminated.
-/// None means this generation has no verifiable Original output owner.
+/// None means an observation is temporarily unavailable due to contention.
 pub fn original_voice_output_healthy(generation: u64) -> Option<bool> {
-    let guard = output().try_lock().ok()?;
-    guard.as_ref().filter(|owner| owner.generation == generation)
-        .map(OriginalOutput::healthy)
+    let guard = match output().try_lock() {
+        Ok(guard) => guard,
+        Err(std::sync::TryLockError::WouldBlock) => return None,
+        Err(std::sync::TryLockError::Poisoned(_)) => return Some(false),
+    };
+    Some(guard.as_ref().is_some_and(|owner| owner.generation == generation && owner.healthy()))
 }
 
 /// Stop is idempotent and does not affect an output belonging to another session.

@@ -214,6 +214,36 @@ fn constrain_recovery_preflight(
     preflight.summary = summary.to_string();
 }
 
+// Only observe stable Live ownership. A busy transition is not evidence of
+// failure. This read-only projection never revokes authority or starts repair.
+fn required_live_resource_failure(snapshot: &crate::engine::runtime_state::RuntimeSessionSnapshot) -> Option<&'static str> {
+    if snapshot.owner_id != APPLICATION_MEETING_OWNER_ID || snapshot.phase != "live" || !snapshot.authority_active {
+        return None;
+    }
+    let _stable = super::lifecycle::try_settings_mutation_guard().ok()?;
+    if !super::generation_is_live(snapshot.generation) { return None; }
+    let generation = snapshot.generation;
+    let session_id = snapshot.session_id.as_str();
+    if crate::engine::audio::live_capture::meeting_capture_owner_healthy(session_id) == Some(false) {
+        return Some("live_capture:required_owner_failed");
+    }
+    let original = original_voice_pcm::is_original_active(generation);
+    if original {
+        return (crate::engine::audio::meeting_output::original_voice_output_healthy(generation) == Some(false))
+            .then_some("original_voice:required_owner_failed");
+    }
+    if crate::engine::audio::finalized_utterance::finalized_outbound_owner_healthy(session_id, generation) == Some(false) {
+        return Some("silero:required_owner_failed");
+    }
+    if super::consumer_runtime::outbound_consumer_healthy(generation, session_id) == Some(false) {
+        return Some("meeting_outbound:required_owner_failed");
+    }
+    if super::playback_runtime::playback_owner_healthy(generation, session_id) == Some(false) {
+        return Some("meeting_playback:required_owner_failed");
+    }
+    None
+}
+
 pub(super) fn status_from_report(
     report: RuntimeSessionStateReport,
     mut preflight: MeetingSessionPreflightStatus,
@@ -229,6 +259,14 @@ pub(super) fn status_from_report(
         }
     });
     constrain_recovery_preflight(&mut preflight, &lifecycle);
+    let failure = snapshot.and_then(required_live_resource_failure);
+    let mut outbound = current_outbound_status();
+    if let Some(reason) = failure {
+        outbound.stage = "attention_needed".into();
+        outbound.last_stage_ok = false;
+        outbound.blocker = reason.into();
+        outbound.note = "A required Meeting resource is unavailable. Stop the Meeting before restarting.".into();
+    }
     MeetingSessionStatus {
         lifecycle,
         has_session: report.has_active_session,
@@ -253,10 +291,12 @@ pub(super) fn status_from_report(
             .map(|value| value.live_capture_stream_active)
             .unwrap_or(false),
         owner_id: snapshot.map(|value| value.owner_id.clone()),
-        blocker: report.blocker,
-        note: report.note,
+        blocker: if failure.is_some() { "meeting_session:required_resource_failed".into() } else { report.blocker },
+        note: if let Some(reason) = failure {
+            format!("Required Meeting resource unavailable: {reason}. Stop the Meeting before restarting.")
+        } else { report.note },
         preflight,
-        outbound: current_outbound_status(),
+        outbound,
         incoming: current_incoming_status(),
         runtime_claim: "application_meeting_session_source_contract_not_windows_runtime_proof"
             .to_string(),

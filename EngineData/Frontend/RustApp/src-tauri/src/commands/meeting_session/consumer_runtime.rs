@@ -86,6 +86,17 @@ fn incoming_consumer_store() -> &'static Mutex<Option<MeetingIncomingConsumerRun
     MEETING_INCOMING_CONSUMER.get_or_init(|| Mutex::new(None))
 }
 
+pub(super) fn outbound_consumer_healthy(generation: u64, session_id: &str) -> Option<bool> {
+    let guard = match outbound_consumer_store().try_lock() {
+        Ok(guard) => guard,
+        Err(std::sync::TryLockError::WouldBlock) => return None,
+        Err(std::sync::TryLockError::Poisoned(_)) => return Some(false),
+    };
+    Some(guard.as_ref().is_some_and(|owner| owner.generation == generation
+        && owner.session_id == session_id && !owner.join_failed
+        && owner.thread.as_ref().is_some_and(|thread| !thread.is_finished())))
+}
+
 pub(super) fn ensure_meeting_outbound_consumer(generation: u64, session_id: &str) -> Result<(), String> {
     start_or_reuse_meeting_outbound_consumer(generation, session_id, true)
 }

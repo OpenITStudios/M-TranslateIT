@@ -205,6 +205,20 @@ pub fn start_live_capture_runtime(
     }
 }
 
+// Observe the exact required capture owner without waiting on teardown.
+pub(crate) fn meeting_capture_owner_healthy(session_id: &str) -> Option<bool> {
+    let guard = match LIVE_CAPTURE_RUNTIME.get_or_init(|| Mutex::new(None)).try_lock() {
+        Ok(guard) => guard,
+        Err(std::sync::TryLockError::WouldBlock) => return None,
+        Err(std::sync::TryLockError::Poisoned(_)) => return Some(false),
+    };
+    Some(guard.as_ref().is_some_and(|owner| {
+        owner.owner_id == APPLICATION_MEETING_OWNER_ID && owner.session_id == session_id
+            && !owner.cleanup_pending && !owner.join_failed
+            && owner.capture_thread.as_ref().is_some_and(|thread| !thread.is_finished())
+    }))
+}
+
 pub fn live_capture_status() -> LiveCaptureStatusReport {
     let store = LIVE_CAPTURE_RUNTIME.get_or_init(|| Mutex::new(None));
     match store.lock() {

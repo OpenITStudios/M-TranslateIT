@@ -585,6 +585,16 @@ pub fn start_finalized_incoming_silero(session: &str, rate: u32) -> Result<(), S
     start_silero(incoming_sync(), session, None, LANE_INCOMING, rate)
 }
 
+pub(crate) fn finalized_outbound_owner_healthy(session_id: &str, generation: u64) -> Option<bool> {
+    let guard = match outbound_sync().ingress.try_read() {
+        Ok(guard) => guard,
+        Err(std::sync::TryLockError::WouldBlock) => return None,
+        Err(std::sync::TryLockError::Poisoned(_)) => return Some(false),
+    };
+    Some(guard.as_ref().is_some_and(|owner| owner.session == session_id
+        && owner.generation == Some(generation) && owner.running()))
+}
+
 pub fn finalized_speech_fault(incoming: bool) -> Option<String> {
     let sync = if incoming { incoming_sync() } else { outbound_sync() };
     match sync.ingress.read() {

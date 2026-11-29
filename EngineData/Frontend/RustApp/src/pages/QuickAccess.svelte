@@ -31,7 +31,9 @@
 
   const meeting = $derived(snapshot?.meeting ?? null);
   const owned = $derived(meeting?.owner_id === APPLICATION_MEETING_OWNER_ID);
-  const live = $derived(Boolean(owned && meeting?.authority_active && meeting?.lifecycle === "live"));
+  const resourceFailed = $derived(Boolean(owned && meeting?.authority_active && meeting?.lifecycle === "live"
+    && meeting?.blocker === "meeting_session:required_resource_failed"));
+  const live = $derived(Boolean(owned && meeting?.authority_active && meeting?.lifecycle === "live" && !resourceFailed));
   const stopping = $derived(meeting?.lifecycle === "starting" || meeting?.lifecycle === "stopping");
   const foreignOwner = $derived(Boolean(meeting?.has_session && !owned));
   // Foreign-owned runtime resources must be handled by their own feature.
@@ -60,7 +62,7 @@
   // Presentation only: the native snapshot remains the source of Meeting truth.
   const statusPresentation = $derived.by((): { label: string; tone: "good" | "warning" | "danger" | "neutral" } => {
     if (!snapshot || snapshot.revision <= 0 || !meeting) return { label: "Checking", tone: "neutral" };
-    if (needsStop) return { label: "Stop Needed", tone: "warning" };
+    if (needsStop || resourceFailed) return { label: "Stop Needed", tone: "warning" };
     if (meeting.lifecycle === "unavailable" || meeting.runtime_claim === "frontend_bridge_unavailable") return { label: "Unavailable", tone: "danger" };
     if (stopping) return { label: meeting.lifecycle === "starting" ? "Starting" : "Stopping", tone: "neutral" };
     if (foreignOwner) return { label: "In Use", tone: "neutral" };
@@ -430,6 +432,8 @@
         <p class="qa-feedback" role="status" aria-live="polite" aria-atomic="true">{resultMessage}</p>
       {:else if needsStop}
         <p class="qa-feedback qa-error" role="alert">Audio needs cleanup. Use Retry Stop to recover.</p>
+      {:else if resourceFailed}
+        <p class="qa-feedback qa-error" role="alert">A required Meeting resource is unavailable. Stop the Meeting before restarting.</p>
       {:else if foreignOwner}
         <p class="qa-feedback">Another feature is using audio. Finish that action in TranslateIT before changing the source here.</p>
       {:else if stopping}

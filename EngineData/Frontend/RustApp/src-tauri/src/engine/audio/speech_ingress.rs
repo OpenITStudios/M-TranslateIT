@@ -187,6 +187,12 @@ impl SpeechIngress {
         if !pcm.is_empty() { self.wake_cpu(); }
     }
 
+    pub(super) fn running(&self) -> bool {
+        !self.join_failed && !self.queue.is_stopped()
+            && !self.rate_mismatch.load(Ordering::Acquire)
+            && self.thread.as_ref().is_some_and(|thread| !thread.is_finished())
+    }
+
     pub fn fault(&self) -> Option<String> {
         if self.rate_mismatch.load(Ordering::Acquire) {
             return Some("silero:capture_rate_changed".to_string());

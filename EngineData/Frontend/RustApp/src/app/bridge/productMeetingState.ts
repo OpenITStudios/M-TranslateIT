@@ -122,7 +122,9 @@ export function mapProductMeetingState(status: MeetingSessionStatus | null): Pro
   const lifecycle = unavailable ? "unavailable" : applicationOwned ? rawLifecycle
     : ownershipUnknown ? "ownership_unknown"
     : hasSession ? "runtime_conflict" : cleanupWithoutSession ? "cleanup_incomplete" : "idle";
-  const live = applicationOwned && authorityActive && lifecycle === "live";
+  const resourceFailed = applicationOwned && authorityActive && lifecycle === "live"
+    && status?.blocker === "meeting_session:required_resource_failed";
+  const live = applicationOwned && authorityActive && lifecycle === "live" && !resourceFailed;
   const starting = applicationOwned && authorityActive && lifecycle === "starting";
   const stopping = applicationOwned && lifecycle === "stopping";
   const busy = starting || stopping;
@@ -145,6 +147,9 @@ export function mapProductMeetingState(status: MeetingSessionStatus | null): Pro
   if (unavailable) {
     label = "Unavailable";
     message = "Meeting status is unavailable. Try the check again when TranslateIT is available.";
+  } else if (resourceFailed) {
+    label = "Stop Needed";
+    message = "A required Meeting resource is unavailable. Stop the Meeting before restarting.";
   } else if (live) {
     label = "Live";
     message = status?.audio_source === "original"

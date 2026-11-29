@@ -64,6 +64,20 @@ test("Live, Starting, Stopping and cleanup all use the same authoritative action
   assert.deepEqual(control(orphanCleanup), { action: "stop", label: "Retry Stop", enabled: true });
 });
 
+test("confirmed required resource failure retains Stop without claiming healthy Live", () => {
+  for (const audio_source of ["original", "translateit"] as const) {
+    const failed = state({
+      has_session: true, owner_id: APPLICATION_MEETING_OWNER_ID, authority_active: true,
+      session_id: "meeting-1", lifecycle: "live", audio_source,
+      blocker: "meeting_session:required_resource_failed",
+    });
+    assert.equal(failed.live, false);
+    assert.equal(failed.label, "Stop Needed");
+    assert.equal(failed.canStart, false);
+    assert.deepEqual(control(failed), { action: "stop", label: "Stop Translation", enabled: true });
+  }
+});
+
 test("Unknown and foreign-owned sessions cannot issue Start or Stop", () => {
   const unavailable = mapProductMeetingState(initial);
   assert.equal(unavailable.canStart, false);
