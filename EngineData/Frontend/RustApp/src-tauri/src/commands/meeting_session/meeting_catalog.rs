@@ -345,7 +345,7 @@ pub fn mutate(change: MeetingLibraryChange) -> MeetingLibrary {
 }
 // Data management uses existing catalog labels without rescanning every turn.
 // Caller holds the saved-session guard, as for other catalog mutations.
-pub(super) fn storage_labels(base: &Path) -> Result<std::collections::HashMap<String, String>, String> {
+fn checked_catalog_path(base: &Path) -> Result<PathBuf, String> {
     use crate::commands::storage_inventory::{linked, owned_directory};
     let path = catalog_path();
     let parent = path.parent().ok_or("Invalid Meeting library location.")?;
@@ -361,12 +361,21 @@ pub(super) fn storage_labels(base: &Path) -> Result<std::collections::HashMap<St
     if fs::symlink_metadata(path.with_extension("json.tmp")).is_ok() {
         return Err("Meeting library metadata needs recovery before deletion.".into());
     }
+    Ok(path)
+}
+
+pub(super) fn storage_labels(base: &Path) -> Result<std::collections::HashMap<String, String>, String> {
+    let path = checked_catalog_path(base)?;
     Ok(load(&path)?.sessions.into_iter().map(|item| (item.session_id, item.display_name)).collect())
 }
 
 pub(super) fn forget_deleted_session(session_id: &str) -> Result<(), String> {
     let _guard = lock().lock().map_err(|_| "Meeting metadata lock unavailable.")?;
-    let path = catalog_path();
+    let paths = ProjectPaths::discover();
+    if !paths.packaged_context_initialized && !paths.development_root_verified {
+        return Err("Local storage root could not be verified.".into());
+    }
+    let path = checked_catalog_path(Path::new(&paths.user_data_root))?;
     let mut c = load(&path)?;
     let old_len = c.sessions.len();
     c.sessions.retain(|item| item.session_id != session_id);

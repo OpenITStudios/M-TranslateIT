@@ -55,10 +55,11 @@ test("restoring a previous actor requires an explicit confirmation and native re
 
 test("version listing never deletes or promotes a saved actor; explicit deletion revalidates ownership", () => {
   const source = rust("voice_lab/storage/actor_history.rs");
-  const listing = source.slice(source.indexOf("pub(crate) fn actor_version_page("), source.indexOf("pub(crate) fn delete_managed_voice("));
+  const listing = source.slice(source.indexOf("pub(crate) fn actor_version_page("), source.indexOf("#[cfg(test)]", source.indexOf("pub(crate) fn actor_version_page(")));
+  const managedListing = source.slice(source.indexOf("pub(crate) fn managed_voice_page("), source.indexOf("pub(crate) fn delete_managed_voice("));
   const deletion = source.slice(source.indexOf("pub(crate) fn delete_managed_voice("), source.indexOf("/// Copy a specific verified actor"));
   const owner = rust("voice_lab_build.rs");
-  assert.doesNotMatch(listing.split("#[cfg(test)]")[0], /remove_file\(|remove_dir_all\(/);
+  assert.doesNotMatch(listing + managedListing, /remove_file\(|remove_dir_all\(|rename_actor_version\(|activate_archived_personal_voice\(/);
   assert.match(source, /create_dir\(&pending\)/);
   assert.match(source, /sha256/);
   assert.doesNotMatch(source, /get_application_snapshot/);

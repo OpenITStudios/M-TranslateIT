@@ -517,8 +517,9 @@ pub fn select_builtin_voice(
 
 
 #[tauri::command]
-pub fn get_voice_lab_actor_versions(after: Option<String>) -> Result<ActorVersionPage, String> {
-    actor_version_page(&storage(), after.as_deref())
+pub async fn get_voice_lab_actor_versions(after: Option<String>) -> Result<ActorVersionPage, String> {
+    tauri::async_runtime::spawn_blocking(move || actor_version_page(&storage(), after.as_deref()))
+        .await.map_err(|_| "Voice library listing was interrupted.".to_string())?
 }
 
 /// Explicit read-only check of the currently selected Meeting actor's exact

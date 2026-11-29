@@ -541,3 +541,15 @@ test("copy and search use the same transcript presentation owner", () => {
     assert.match(source, /filterMeetingTurns\(snapshot\?\.turns \?\? \[\], query\)/);
   }
 });
+
+
+test("Data Manage uses explicit confirmation and recognizes only owned finished Meeting files", () => {
+  const managed = archive.slice(archive.indexOf("pub fn delete_managed_meeting("), archive.indexOf("pub fn delete_saved_session("));
+  const command = meeting.slice(meeting.indexOf("pub async fn delete_managed_meeting("), meeting.indexOf("pub async fn delete_saved_meeting_transcript("));
+  assert.match(command, /if !delete_confirmed/);
+  assert.match(managed, /saved_session_operation_guard\(\)/);
+  assert.match(managed, /inspect_managed_group\(&roots, &id, true, &mut remaining\)/);
+  assert.match(managed, /remove_managed_part\(&roots.base, exports\)/);
+  assert.doesNotMatch(managed, /remove_dir_all\(/);
+  assert.match(archive, /fn managed_meeting_group_checks_exact_files_and_receipt\(/);
+});

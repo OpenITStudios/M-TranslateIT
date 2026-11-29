@@ -4,7 +4,7 @@ Status: SOURCE_AUTHORED / NATIVE_QA_NOT_EXECUTED
 Branch: Local
 Scope: Settings IA, interaction safety, feature preservation. This is not a claim of runtime capability.
 
-**Later design review (not implemented):** [29 November UI/UX checkpoint](../knowledge/proposals/2026-11-29-ui-ux-design-review.md) records the user-approved simplified Settings/Setup direction and pending My Voice refinement. Source-era descriptions below remain current-source/historical context until authorized implementation; the older target IA is not the latest accepted design.
+**Later design and source implementation:** [29 November UI/UX checkpoint](../knowledge/proposals/2026-11-29-ui-ux-design-review.md) records the accepted design, implementation increments and remaining proof limits. Older proposed controls below are not additional authorized scope.
 
 ## Non-negotiable preservation
 - Preserve existing Voice & Audio device selection, device validation, virtual microphone route check/repair, microphone test, translation engine and noise suppression controls.
@@ -24,7 +24,7 @@ C. Virtual Microphone / Call Routing — verify selected virtual endpoint, check
 D. Monitoring Output — proposed; requires separate native capability validation.
 E. Input profile, input/output volume, level meter, Push to Talk — proposed only; require backend audit and native tests.
 
-Current source groups device selection and Virtual Microphone in a single Devices panel, with an inset separator. Microphone and Meeting Audio use equal columns when space permits, and stack in narrow containers. Test microphone stays below its input; Meeting Audio retains its incoming-captions hint. The direct Noise Suppression panel has no Advanced disclosure. Shared semantic panel and select styling defines consistent heading/control alignment. Windows readiness does not prove calling-app selection. Required engine reconfirmation and resource-lock/recovery paths remain unchanged. Device status, selection, refresh, test, check and repair retain existing native authority. Voice Actor and Settings navigation are now source-authored; Data and My Voice workflow remain pending. Source changes do not establish rendered/native acceptance.
+Current source groups device selection and Virtual Microphone in a single Devices panel, with an inset separator. Microphone and Meeting Audio use equal columns when space permits, and stack in narrow containers. Test microphone stays below its input; Meeting Audio retains its incoming-captions hint. The direct Noise Suppression panel has no Advanced disclosure. Shared semantic panel and select styling defines consistent heading/control alignment. Windows readiness does not prove calling-app selection. Required engine reconfirmation and resource-lock/recovery paths remain unchanged. Device status, selection, refresh, test, check and repair retain existing native authority. Voice Actor, Settings navigation, selective Data management and the My Voice workflow are source-authored. Source changes do not establish rendered/native acceptance.
 
 ## Keybinds (proposed)
 - Actions: mute, deafen (if native), Push to Talk (if native), show/hide app, floating captions, optional meeting start/stop.
@@ -32,7 +32,7 @@ Current source groups device selection and Virtual Microphone in a single Device
 - Do not bind Start/Stop Meeting by default. Global shortcut registration and conflict handling require explicit native support.
 - Never intercept OS-reserved combinations.
 
-## Saved Data (partially source-authored)
+## Saved Data (source-authored; native verification held)
 
 Data now shows measured Meetings and Voice Models, remaining saved bytes when present, a separate unavailable Cache cleanup control and an explicit Open Folder action for the verified app data root. VoiceLab creation/recovery data is not treated as disposable; selected voice workspace is separated from personal model sizes. Manage Meetings is now source-authored through the existing archive/catalog owner: explicit selection and confirmation, owned transcript and export groups, active/incomplete/unrecognized data protected, and no external-copy deletion. Manage Voice Models and the Voice Library Delete menu now use the same explicit selection/confirmation owner. Only verified unreferenced native versions are eligible; active, stored, legacy, linked and recovery-dependent versions remain protected. Source recordings, datasets and backups are retained. Native verification remains NOT_EXECUTED.
 

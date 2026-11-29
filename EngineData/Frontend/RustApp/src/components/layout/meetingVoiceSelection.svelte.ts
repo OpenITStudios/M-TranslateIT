@@ -99,7 +99,7 @@ export class MeetingVoiceSelection {
         }
         return this.verified;
       } catch {
-        if (!this.disposed) { this.status = null; this.cancelConfirmation(); }
+        if (!this.disposed) { this.status = null; this.cancelConfirmation(); this.stopPreview(); }
         return false;
       } finally {
         this.readPromise = null;
@@ -208,7 +208,13 @@ export class MeetingVoiceSelection {
         finally {
           if (!this.disposed) {
             try { await this.onVoiceChanged("Voice preview request finished."); }
-            finally { await this.observe(); this.previewGenerating = false; }
+            finally {
+              // An observation started during synthesis may still report the
+              // old generation. Finish it, then read current native state.
+              if (this.readPromise) await this.readPromise;
+              try { await this.observe(); }
+              finally { this.previewGenerating = false; }
+            }
           }
         }
       } else if (id === "MaleVoice" || id === "FemaleVoice") {

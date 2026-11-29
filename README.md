@@ -45,7 +45,7 @@ Ready → Starting → Live → Stopping → Ended
 
 Meeting also supports **Original Microphone** passthrough over the same selected virtual device, with source switching between Original and TranslateIT audio, one native output Mute control, and Quick Access controls. These do not introduce a second capture/Meeting owner. Live only proves this app's session state, never external meeting-app reception.
 
-Meeting translation uses the current finalized utterance only; prior translated examples are not used as prompt context. Incoming remains context-free. Recognized Meeting turns are automatically retained in separate local session archives (not raw audio) until explicit saved-transcript deletion. A manual offline HTML export is a separate file and remains after source-archive Delete. Meeting Start fails closed if its required archive writer cannot start.
+Meeting translation uses the current finalized utterance only; prior translated examples are not used as prompt context. Incoming remains context-free. Recognized Meeting turns are automatically retained in separate local session archives (not raw audio) until explicit saved-transcript deletion. A manual offline HTML export is a separate file and remains after source-archive Delete. The separate confirmed Data → Manage Meetings action includes recognized app-owned exports; external copies remain. Meeting Start fails closed if its required archive writer cannot start.
 
 ### Internal translation verification
 
@@ -55,8 +55,6 @@ Direct Indonesian ↔ English text requests are internal worker/developer fixtur
 
 Meeting works on day one with two built-in English voice references. My Voice is an optional high-fidelity upgrade created from the user's authorized recordings:
 
-Settings → Data provides source-authored selective management of local Meeting archives and verified unused native voice versions. Active/referenced/uncertain versions, recordings, datasets and backups are protected. Voice & Audio can request a local synthesized preview of the selected approved native personal voice. Cache clearing remains unavailable until disposable data ownership is verified. These are source capabilities, not Windows validation.
-
 ```text
 guided recording
 → replay / accept / retry
@@ -65,6 +63,8 @@ guided recording
 → user approval
 → approved reusable My Voice
 ```
+
+Settings → Data provides source-authored selective management of local Meeting archives and verified unused native voice versions. Active/referenced/uncertain versions, recordings, datasets and backups are protected. Voice & Audio can request a local synthesized preview of the selected approved native personal voice. Cache clearing remains unavailable until disposable data ownership is verified. These are source capabilities, not Windows validation.
 
 ### Current exclusions
 

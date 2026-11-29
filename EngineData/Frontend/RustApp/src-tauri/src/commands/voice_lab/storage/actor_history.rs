@@ -63,8 +63,18 @@ pub(crate) fn rename_actor_version(storage: &VoiceLabStoragePaths, id: &str, nam
     let current = read_display_name_at(&dir)?;
     match fs::symlink_metadata(&pending) {
         Ok(_) => {
-            if read_regular_bounded(&pending, DISPLAY_NAME_LIMIT)? != bytes {
-                return Err("voice_lab:display_name_pending_needs_recovery".into());
+            let staged = read_regular_bounded(&pending, DISPLAY_NAME_LIMIT)?;
+            if staged != bytes {
+                // Only an explicit Rename may supersede a valid uncommitted
+                // display name. Invalid/linked/unknown stages stay protected.
+                let old: String = serde_json::from_slice(&staged)
+                    .map_err(|_| "voice_lab:display_name_pending_needs_recovery")?;
+                if validate_voice_name(&old)? != old {
+                    return Err("voice_lab:display_name_pending_needs_recovery".into());
+                }
+                fs::remove_file(&pending).map_err(|_| "voice_lab:display_name_pending_needs_recovery")?;
+                if current.as_deref() == Some(name.as_str()) { return Ok(name); }
+                write_new_synced(&pending, &bytes)?;
             }
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -742,7 +752,13 @@ mod tests {
         let named_dir = version_directory(&paths, named).unwrap();
         let receipt_before = fs::read(named_dir.join("version.json")).unwrap();
         assert_eq!(rename_actor_version(&paths, named, "My first voice").unwrap(), "My first voice");
+        fs::write(named_dir.join(".display-name.pending"), serde_json::to_vec("Interrupted name").unwrap()).unwrap();
         assert_eq!(rename_actor_version(&paths, named, "Renamed voice").unwrap(), "Renamed voice");
+        assert!(!named_dir.join(".display-name.pending").exists());
+        fs::write(named_dir.join(".display-name.pending"), b"invalid stage").unwrap();
+        assert!(rename_actor_version(&paths, named, "Another voice").is_err());
+        assert!(named_dir.join(".display-name.pending").exists());
+        fs::remove_file(named_dir.join(".display-name.pending")).unwrap();
         assert_eq!(actor_display_name(&paths, named).unwrap().as_deref(), Some("Renamed voice"));
         assert_eq!(fs::read(named_dir.join("version.json")).unwrap(), receipt_before);
         assert!(rename_actor_version(&paths, named, " ").is_err());

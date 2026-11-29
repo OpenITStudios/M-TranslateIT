@@ -764,6 +764,11 @@ fn inspect_managed_part(base: &Path, dir: PathBuf, transcript: bool, collect: bo
     if transcript && (!finished || !matches!(finished_receipt_count(&part.dir), Ok(Some(expected)) if expected == turn_count)) {
         return Err("Meeting transcript completion could not be verified.".into());
     }
+    // Retain the completion receipt until all recognized transcript entries
+    // are removed, so interrupted deletion remains visible as incomplete.
+    if transcript && collect {
+        part.files.sort_by_key(|path| path.file_name().and_then(|name| name.to_str()) == Some("finished"));
+    }
     Ok(part)
 }
 
@@ -897,9 +902,10 @@ pub fn delete_saved_session(session_id: String) -> ArchiveActionResult {
     if ensure_saved_session_writer_finished(&session_id).is_err() {
         return ArchiveActionResult { ok: false, message: "Cannot confirm transcript storage is finished. Retry Stop before deleting.".to_string() };
     }
-    let valid_dir = dir.is_dir() && !fs::symlink_metadata(&dir).is_ok_and(|m| m.file_type().is_symlink());
-    if !valid_dir {
-        return ArchiveActionResult { ok: false, message: "Saved transcript folder is not available.".to_string() };
+    let paths = ProjectPaths::discover();
+    if (!paths.packaged_context_initialized && !paths.development_root_verified)
+        || !matches!(owned_directory(Path::new(&paths.user_data_root), &dir), Ok(true)) {
+        return ArchiveActionResult { ok: false, message: "Saved transcript folder ownership could not be verified.".to_string() };
     }
     match fs::remove_dir_all(dir) {
         Ok(()) => {

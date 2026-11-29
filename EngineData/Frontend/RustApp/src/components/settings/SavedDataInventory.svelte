@@ -48,7 +48,7 @@
   function sizeLabel(bytes: number | null): string {
     if (bytes === null || !Number.isFinite(bytes) || bytes < 0) return "Unavailable";
     if (bytes < 1024) return `${bytes} B`;
-    const units = ["KB", "MB", "GB", "TB"];
+    const units = ["KiB", "MiB", "GiB", "TiB"];
     let value = bytes / 1024;
     let unit = 0;
     while (value >= 1024 && unit < units.length - 1) { value /= 1024; unit++; }
@@ -80,12 +80,12 @@
         <div class="flex flex-wrap items-center gap-3">
           <span class="text-[14px] font-semibold tabular-nums">{loading ? "Checking..." : sizeLabel(row.category?.bytes ?? null)}</span>
           {#if row.name === "Meetings"}
-            <ManageStoredData title="Manage Meetings" noun="meeting" description="Select meetings to delete."
+            <ManageStoredData disabled={loading} title="Manage Meetings" noun="meeting" description="Select meetings to delete."
               confirmation="Selected local transcripts and app-owned HTML exports will be permanently deleted. External copies will remain."
               loadPage={runtimeApi.listManagedMeetings} deleteItem={runtimeApi.deleteManagedMeeting}
               onChanged={reconcileMeetingData} {sizeLabel}/>
           {:else}
-            <ManageStoredData title="Manage Voice Models" noun="voice model" description="Select unused models to delete."
+            <ManageStoredData disabled={loading} title="Manage Voice Models" noun="voice model" description="Select unused models to delete."
               confirmation="Selected saved voice versions will be permanently deleted. Your active voice, recordings, datasets and backups will remain."
               loadPage={runtimeApi.listManagedVoiceModels} deleteItem={runtimeApi.deleteManagedVoiceModel}
               onChanged={refresh} {sizeLabel}/>

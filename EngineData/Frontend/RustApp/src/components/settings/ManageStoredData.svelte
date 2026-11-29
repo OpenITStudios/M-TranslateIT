@@ -1,10 +1,11 @@
 <script lang="ts">
   import type { ManagedStorageItem, ManagedStoragePage, SavedMeetingActionResult } from "../../app/bridge/runtimeApi";
 
-  let { title, noun, description, confirmation, loadPage, deleteItem, onChanged, sizeLabel, showTrigger = true, onClose }: {
+  let { title, noun, description, confirmation, loadPage, deleteItem, onChanged, sizeLabel, showTrigger = true, disabled = false, onClose }: {
     title: string; noun: string; description: string; confirmation: string;
     loadPage: (after: string | null, versionId?: string | null) => Promise<ManagedStoragePage>;
     showTrigger?: boolean;
+    disabled?: boolean;
     onClose?: () => void | Promise<void>;
     deleteItem: (id: string, deleteConfirmed: boolean) => Promise<SavedMeetingActionResult>;
     onChanged: () => void | Promise<void>;
@@ -45,20 +46,21 @@
     try {
       const page = await loadPage(more ? next : null, targetId);
       if (revision !== readRevision) return;
-      if (!page.ok) { message = page.message; return; }
+      if (!page.ok) { message = [message, page.message].filter(Boolean).join(" "); return; }
       const known = new Set(items.map(item => item.id));
       items = [...items, ...page.items.filter(item => !known.has(item.id))];
       next = page.next_cursor;
       if (!more && targetId && items.some(item => item.id === targetId && isEligible(item))) selected = [targetId];
       if (page.message) message = [message, page.message].filter(Boolean).join(" ");
     } catch {
-      if (revision === readRevision) message = "Storage could not be listed.";
+      if (revision === readRevision) message = [message, "Storage could not be listed."].filter(Boolean).join(" ");
     } finally {
       if (revision === readRevision) loading = false;
     }
   }
 
   export function open(versionId: string | null = null): void {
+    if (disabled || deleting || !dialog || dialog.open) return;
     targetId = versionId;
     message = "";
     confirming = false;
@@ -109,7 +111,7 @@
   }
 </script>
 
-{#if showTrigger}<button bind:this={trigger} type="button" class="ti-button ti-button-secondary" onclick={() => open()}>Manage</button>{/if}
+{#if showTrigger}<button bind:this={trigger} type="button" class="ti-button ti-button-secondary" {disabled} onclick={() => open()}>Manage</button>{/if}
 
 <dialog bind:this={dialog} aria-labelledby={headingId}
   class="ti-panel fixed inset-0 m-auto max-h-[calc(100%_-_32px)] w-[calc(100%_-_32px)] max-w-[620px] overflow-auto p-0 text-[var(--ti-text)] backdrop:bg-[var(--ti-overlay)]"

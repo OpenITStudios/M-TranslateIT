@@ -59,7 +59,7 @@
   }
 
   function modelSize(bytes: number | null): string {
-    if (bytes === null || !Number.isSafeInteger(bytes) || bytes <= 0) return "Unavailable";
+    if (bytes === null || !Number.isSafeInteger(bytes) || bytes < 0) return "Unavailable";
     if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(2)} GiB`;
     if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(1)} MiB`;
     if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
