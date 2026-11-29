@@ -574,6 +574,16 @@ pub(super) fn clear_inactive_committed_turns() -> bool {
     true
 }
 
+// The no-snapshot Stop path still owns the bounded active transcript.
+// Retain it before releasing the matching writer, never invent a session ID.
+pub(super) fn retain_inactive_committed_turns_for_review() -> bool {
+    let session_id = match committed_turn_store().lock() {
+        Ok(guard) => guard.as_ref().map(|store| store.session_id.clone()),
+        Err(_) => return false,
+    };
+    session_id.as_deref().is_none_or(retain_committed_turns_for_review)
+}
+
 pub(super) fn retain_committed_turns_for_review(session_id: &str) -> bool {
     let Ok(guard) = committed_turn_store().lock() else {
         return false;
@@ -595,6 +605,13 @@ pub(super) fn retain_committed_turns_for_review(session_id: &str) -> bool {
     let Ok(mut ended) = ended_transcript_store().lock() else {
         return false;
     };
+    if let Some(previous) = ended.as_ref().filter(|previous|
+        previous.session_id.as_deref() == Some(session_id))
+    {
+        // A Retry Stop can re-retain after the writer has already exited.
+        // Do not replace its final error count with the absent writer's zero.
+        snapshot.archive_write_errors = snapshot.archive_write_errors.max(previous.archive_write_errors);
+    }
     *ended = if snapshot.turns.is_empty() { None } else { Some(snapshot) };
     true
 }
@@ -971,8 +988,8 @@ pub(super) fn current_committed_turn_snapshot(
 #[cfg(test)]
 mod tests {
     use super::{
-        MeetingCommittedTurnStore, MeetingCommittedTurnsSnapshot, MAX_LIVE_COMMITTED_TURNS,
-        MAX_SESSION_COMMITTED_TURNS, MAX_SESSION_TRANSCRIPT_BYTES,
+        normalize_ended_turn, MeetingCommittedTurnStore, MeetingCommittedTurnsSnapshot,
+        MAX_LIVE_COMMITTED_TURNS, MAX_SESSION_COMMITTED_TURNS, MAX_SESSION_TRANSCRIPT_BYTES,
     };
     use crate::commands::meeting_session::MeetingOutboundTiming;
     use crate::engine::runtime_state::runtime_test_guard;
@@ -1294,6 +1311,8 @@ mod tests {
         assert!(super::record_finished_archive_errors("foreign-session", 9));
         assert_eq!(super::ended_transcript_store().lock().unwrap().as_ref().unwrap().archive_write_errors, 0);
         assert!(super::record_finished_archive_errors(session_id, 3));
+        assert!(super::retain_inactive_committed_turns_for_review());
+        assert_eq!(super::ended_transcript_store().lock().unwrap().as_ref().unwrap().archive_write_errors, 3);
         assert!(super::clear_committed_turns_for_session(session_id));
         assert!(super::clear_inactive_committed_turns());
         assert!(super::clear_inactive_committed_turns());

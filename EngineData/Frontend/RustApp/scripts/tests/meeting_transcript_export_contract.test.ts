@@ -575,3 +575,10 @@ test("saved archive and HTML paths reuse existing ownership validation", () => {
   assert.match(html, /!is_owned_final_html\(&file_name\)/);
   assert.match(html, /fs\.symlink_metadata\(&file\)\.is_ok_and\(\|meta\| meta\.is_file\(\) && !linked\(&meta\)\)/);
 });
+
+test("Stop drains the transcript only after turn-mutating owners exit", () => {
+  assert.match(lifecycle, /let transcript_ok = outbound\.ok && playback\.ok && clear_committed_turns_for_session\(session_id\)/);
+  assert.match(lifecycle, /let transcript_retained_for_review = outbound_cleanup\.ok && playback_cleanup\.ok\s*&& incoming_cleanup\.ok && retain_committed_turns_for_review\(&session_id\)/);
+  assert.match(lifecycle, /let writer_finished = orphan_consumers_cleanup\.is_ok\(\)\s*&& orphan_playback_cleanup\.is_ok\(\)\s*&& retain_inactive_committed_turns_for_review\(\)\s*&& super::transcript_archive::finish_writer_without_session\(\)/);
+  assert.match(memory, /snapshot\.archive_write_errors\.max\(previous\.archive_write_errors\)/);
+});

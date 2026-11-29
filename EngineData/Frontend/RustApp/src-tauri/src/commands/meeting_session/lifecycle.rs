@@ -42,7 +42,7 @@ use super::super::helper_bridge::{
 use super::committed_turns::{
     clear_inactive_committed_turns, clear_committed_turns_for_session,
     interrupt_committed_turns_for_generation, reset_committed_turns,
-    retain_committed_turns_for_review,
+    retain_committed_turns_for_review, retain_inactive_committed_turns_for_review,
 };
 use super::consumer_runtime::{
     finish_orphaned_meeting_consumers_without_session, inactive_meeting_consumers_may_need_stop,
@@ -198,7 +198,7 @@ fn rollback_starting_meeting_resources(
     // cleanup and all CPU/consumer owners confirm release.
     // Keep suppression ownership while incoming capture exit is uncertain.
     let suppression_ok = sound.ok && clear_self_output_suppression_for_session(session_id);
-    let transcript_ok = clear_committed_turns_for_session(session_id);
+    let transcript_ok = outbound.ok && playback.ok && clear_committed_turns_for_session(session_id);
     // A failed bounded consumer Stop still owns its thread and may be
     // writing a temporary ASR WAV. Do not sweep a file before its writer
     // has exited: reserve the session for Retry Stop instead.
@@ -1047,7 +1047,12 @@ pub(super) fn stop_meeting_translation_impl() -> MeetingSessionActionResult {
         } else {
             Err("meeting_incoming:orphan_consumer_or_producer_exit_unverified".to_string())
         };
-        let writer_finished = super::transcript_archive::finish_writer_without_session();
+        // No remaining consumer or playback owner may mutate a retained turn
+        // after the writer's terminal Finish record.
+        let writer_finished = orphan_consumers_cleanup.is_ok()
+            && orphan_playback_cleanup.is_ok()
+            && retain_inactive_committed_turns_for_review()
+            && super::transcript_archive::finish_writer_without_session();
         let transcript_cleanup_ok = clear_transcript_only_after_retention(
             writer_finished, clear_inactive_committed_turns,
         );
@@ -1169,7 +1174,6 @@ pub(super) fn stop_meeting_translation_impl() -> MeetingSessionActionResult {
     original_voice_pcm::stop(generation);
 
     interrupt_committed_turns_for_generation(&session_id, generation);
-    let transcript_retained_for_review = retain_committed_turns_for_review(&session_id);
     // Full native release stays with Stop and the existing cleanup gates.
     let original_stopped = stop_original_voice_output(generation);
     let output_cancelled = tts_cancelled && original_stopped;
@@ -1185,7 +1189,10 @@ pub(super) fn stop_meeting_translation_impl() -> MeetingSessionActionResult {
 
     let suppression_cleanup_ok = incoming_capture_stop.ok
         && clear_self_output_suppression_for_session(&session_id);
-    // Keep the original session's file identity through failed Stop.
+    // Only retain/finalize once every possible turn writer has exited.
+    // A failed bounded Stop keeps the original transcript owner for retry.
+    let transcript_retained_for_review = outbound_cleanup.ok && playback_cleanup.ok
+        && incoming_cleanup.ok && retain_committed_turns_for_review(&session_id);
     let transcript_cleanup_ok = clear_transcript_only_after_retention(
         transcript_retained_for_review,
         || clear_committed_turns_for_session(&session_id),
