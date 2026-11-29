@@ -5,7 +5,7 @@ import type { MeetingCommittedTurn, MeetingCommittedTurnsSnapshot, MeetingSessio
 import { defaultSettings } from "../../src/app/shared/state";
 import { APPLICATION_MEETING_OWNER_ID } from "../../src/app/shared/types";
 import type { GuidedRecordingState, GuidedLineStatus, SavedRecordingPage } from "../../src/app/bridge/myVoiceApi";
-import type { MyVoiceBuildStatus } from "../../src/app/bridge/myVoiceBuildApi";
+import type { MyVoiceBuildStatus, ActorVersionPage } from "../../src/app/bridge/myVoiceBuildApi";
 
 export type MeetingPreviewScenario =
   | "ready"
@@ -29,7 +29,7 @@ export const PREVIEW_SCENARIOS: ReadonlyArray<{ id: PreviewScenario; label: stri
   { id: "cleanup", label: "Stop needed" },
   { id: "translation-failed", label: "Translation failed" },
   { id: "long-transcript", label: "Long transcript" },
-  { id: "my-voice-choose", label: "My Voice · Choose" },
+  { id: "my-voice-choose", label: "My Voice · Empty library" },
   { id: "my-voice-record", label: "My Voice · Record" },
   { id: "my-voice-take-review", label: "My Voice · Review take" },
   { id: "my-voice-train", label: "My Voice · Train ready" },
@@ -233,10 +233,11 @@ export function isMyVoicePreviewScenario(scenario: PreviewScenario): scenario is
 }
 
 type MyVoiceFixture = {
-  workspace: "choose" | "create" | "library";
+  workspace: "create" | "library";
   recording: GuidedRecordingState;
   build: MyVoiceBuildStatus;
   savedRecordings: SavedRecordingPage;
+  savedVersions: ActorVersionPage;
 };
 
 const VOICE_LINES: GuidedLineStatus[] = [
@@ -324,7 +325,7 @@ export function makeMyVoicePreviewFixture(scenario: MyVoicePreviewScenario): MyV
     saved_personal_voice_available: true,
   };
   const savedRecordings: SavedRecordingPage = {
-    items: VOICE_LINES.slice(0, 4).map((line) => ({
+    items: (scenario === "my-voice-choose" ? [] : VOICE_LINES.slice(0, 4)).map((line) => ({
       archive_id: "synthetic-archive-" + line.line_id,
       line_id: line.line_id,
       text: line.text,
@@ -335,8 +336,8 @@ export function makeMyVoicePreviewFixture(scenario: MyVoicePreviewScenario): MyV
     attention_entries: 0,
   };
   return {
-    workspace: scenario === "my-voice-choose" ? "choose"
-      : scenario === "my-voice-library" ? "library" : "create",
+    workspace: scenario === "my-voice-choose" || scenario === "my-voice-library" ? "library" : "create",
     recording, build, savedRecordings,
+    savedVersions: { items: scenario === "my-voice-library" ? [{ version_id: "a".repeat(64), engine_revision: "zonos3-mini-reference-v1", verification_required: true }] : [], next_cursor: null, attention_entries: 0 },
   };
 }

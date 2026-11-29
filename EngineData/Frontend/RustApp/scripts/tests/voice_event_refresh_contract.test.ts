@@ -31,23 +31,19 @@ test("Voice selection and approval refresh the canonical runtime snapshot", () =
   assert.doesNotMatch(body, /setNotice\(/);
 });
 
-test("unknown My Voice selection responses never invite repeated writes", () => {
-  const source = readFileSync(new URL("../../src/pages/MyVoice.svelte", import.meta.url), "utf8");
-  for (const name of ["selectBuiltin", "selectStoredPersonalVoice"]) {
-    const start = source.indexOf(`async function ${name}(`);
-    const end = source.indexOf("\n  }", start);
-    assert.ok(start >= 0 && end > start);
-    const action = source.slice(start, end);
-    assert.match(action, /!selectedVoiceVerified/);
-    assert.match(action, /let nativeSelectionConfirmed = false/);
-    assert.match(action, /result\.state === "frontend_bridge_error" \|\| result\.build\.phase === "unavailable"/);
-    assert.match(action, /selectedVoiceVerified = false/);
-    assert.match(action, /nativeSelectionConfirmed = true/);
-    assert.match(action, /if \(!await refreshVoiceSelection\(\)\)/);
-    assert.match(action, /nativeSelectionConfirmed\s*\?/);
-    assert.doesNotMatch(action, /Could not switch to your saved My Voice\. Try again\./);
-  }
-  assert.match(source, /onRetry=\{\(\) => \{ void refreshVoiceSelection\(\); \}\}/);
+test("unknown shared voice selection responses never invite repeated writes", () => {
+  const source = readFileSync(new URL("../../src/components/layout/meetingVoiceSelection.svelte.ts", import.meta.url), "utf8");
+  const start = source.indexOf("private async select(");
+  const end = source.indexOf("\n  }", start);
+  assert.ok(start >= 0 && end > start);
+  const action = source.slice(start, end);
+  assert.match(action, /!this.canChange/);
+  assert.match(action, /result\.state === "frontend_bridge_error" \|\| result\.build\.phase === "unavailable"/);
+  assert.match(action, /this.status = null/);
+  assert.match(action, /await this.observe\(\)/);
+  assert.match(source, /this.verified && !this.loading/);
+  assert.match(source, /selectSavedPersonalVoice\(\)/);
+  assert.match(source, /selectBuiltin\(id, confirmed\)/);
 });
 
 test("native voice selection remains locked while Meeting Retry Stop owns orphan cleanup", () => {

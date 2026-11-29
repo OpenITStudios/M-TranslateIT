@@ -54,7 +54,7 @@ No SvelteKit, frontend router, Redux-like state library, heavy UI framework, CSS
 
 ## Product Surface
 
-Normal UI is Meeting / My Voice / Settings, with Setup shown when required. Audio Studio, History/Saved, Documents, tone/mode controls, and developer pipeline controls are not initial core.
+Normal UI is Meeting and Settings; My Voice lives under Settings → Setup, with first-run setup shown when required. Audio Studio, History/Saved, Documents, tone/mode controls, and developer pipeline controls are not initial core.
 
 Meeting lifecycle, settings persistence, audio truth, native AI readiness, My Voice candidate/review state, and translation execution remain owned by Rust and the single native CUDA runtime. Svelte state is presentation/application state only.
 

@@ -1,20 +1,26 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { ChevronDown, HardDriveDownload, ShieldCheck, FolderInput } from "@lucide/svelte";
   import { myVoiceApi, type MyVoiceBackupReport, type TrainingRecoveryStatus } from "../../app/bridge/myVoiceApi";
   let {
     voiceChangesLocked,
     onNotice,
     onRestored,
+    previewReadOnly = false,
+    onOperationChange,
   }: {
     voiceChangesLocked: boolean;
     onNotice: (message: string) => void;
     onRestored: () => void | Promise<void>;
+    previewReadOnly?: boolean;
+    onOperationChange?: (blocked: boolean) => void;
   } = $props();
 
   let open = $state(false);
   let trainingRecovery = $state<TrainingRecoveryStatus | null>(null);
   let recoveryUnknown = $state(false);
   async function loadRecoveryStatus(): Promise<void> {
+    if (previewReadOnly) return;
     try {
       const value = await myVoiceApi.getTrainingRecoveryStatus();
       trainingRecovery = value;
@@ -24,6 +30,7 @@
     }
   }
   let busy = $state(false);
+  $effect(() => { const blocked = busy; untrack(() => onOperationChange?.(blocked)); });
   let actionUnknown = $state(false);
   let destination = $state("");
   let source = $state("");
@@ -32,7 +39,7 @@
   let lastAction = $state<"export" | "verify" | "restore" | null>(null);
 
   async function run(action: "export" | "verify" | "restore"): Promise<void> {
-    if (busy || voiceChangesLocked) return;
+    if (previewReadOnly || busy || voiceChangesLocked) return;
     const folder = action === "export" ? destination.trim() : source.trim();
     if (!folder) {
       onNotice("Enter an existing folder path. You can copy the full path from File Explorer.");
@@ -76,11 +83,11 @@
   }
 </script>
 
-<section class="mt-4 min-w-0" aria-label="My Voice storage and backup">
+<section class="min-w-0" aria-label="My Voice storage and backup">
   <button type="button"
-    class="inline-flex min-h-10 items-center gap-2 rounded-[var(--ti-radius-sm)] px-2 text-left text-sm font-semibold text-[var(--ti-text-muted)] hover:bg-[var(--ti-surface-soft)] hover:text-[var(--ti-text)]"
-    aria-expanded={open} onclick={() => { open = !open; if (open) void loadRecoveryStatus(); }}>
-    <ShieldCheck size={15} aria-hidden="true" /> Storage &amp; backup <ChevronDown size={14} aria-hidden="true" class={open ? "rotate-180" : ""} />
+    class="flex min-h-10 w-full items-center gap-3 text-left text-sm font-semibold hover:text-[var(--ti-text)]"
+    aria-expanded={open} disabled={busy || previewReadOnly} onclick={() => { open = !open; if (open) void loadRecoveryStatus(); }}>
+    <ShieldCheck size={18} aria-hidden="true"/><span class="min-w-0 flex-1"><span class="block">Backup &amp; Restore</span><span class="mt-1 block text-[13px] font-normal text-[var(--ti-text-muted)]">Back up or restore your voice data.</span></span><ChevronDown size={16} aria-hidden="true" class={open ? "rotate-180" : ""} />
   </button>
   {#if open}
     <div class="ti-panel mt-3 min-w-0 space-y-4 p-4 sm:p-5">

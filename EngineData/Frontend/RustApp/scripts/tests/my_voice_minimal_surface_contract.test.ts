@@ -6,7 +6,7 @@ const root = new URL("../../", import.meta.url);
 const source = (path: string) => readFileSync(new URL(path, root), "utf8");
 const page = source("src/pages/MyVoice.svelte");
 const build = source("src/components/my-voice/MyVoiceBuild.svelte");
-const picker = source("src/components/my-voice/BuiltinVoicePicker.svelte");
+const voiceOwner = source("src/components/layout/meetingVoiceSelection.svelte.ts");
 const versions = source("src/components/my-voice/VoiceVersionBrowser.svelte");
 const voiceApi = source("src/app/bridge/myVoiceApi.ts");
 const registry = source("src-tauri/src/commands/registry.rs");
@@ -14,54 +14,28 @@ const recording = source("src-tauri/src/commands/voice_lab_recording.rs");
 const storage = source("src-tauri/src/commands/voice_lab_recording/storage_transaction.rs");
 const archive = source("src-tauri/src/commands/voice_lab/storage/recording_archive.rs");
 
-test("My Voice retains Current Voice, creation stages and archive tools on separate task surfaces", () => {
-  assert.match(page, /<BuiltinVoicePicker/);
-  assert.match(picker, />Current Voice<\/h3>/);
-  assert.match(picker, /Hide voice options/);
-  assert.match(picker, /Show voice options/);
-  assert.match(page, /id="my-voice-create-title"/);
-  assert.match(page, /aria-label="My Voice creation stages"/);
-  assert.match(page, />1\. Record<\/button>/);
-  assert.match(page, />2\. Create<\/button>/);
-  assert.match(page, />3\. Review &amp; Use<\/button>/);
-  assert.match(page, /<section id="my-voice-create-workspace"/);
-  assert.doesNotMatch(page, /creatorOpen|Hide Steps/);
-  assert.match(page, /id="my-voice-library-heading"/);
-  assert.ok(page.indexOf("<BuiltinVoicePicker") < page.indexOf('id="my-voice-create-title"'));
-  assert.ok(page.indexOf('aria-label="My Voice creation stages"') <
-    page.indexOf('id="my-voice-create-workspace"'));
-  assert.ok(page.indexOf('id="my-voice-create-workspace"') <
-    page.indexOf('id="my-voice-library-heading"'));
-});
-
-test("My Voice separates selection, creation and archive actions without hiding native recovery", () => {
-  assert.match(page, /type VoiceWorkspace = "choose" \| "create" \| "library"/);
-  assert.match(page, /let selectedWorkspace = \$state<VoiceWorkspace>\(initialPreview\?\.workspace \?\? "choose"\)/);
-  assert.match(page, /aria-label="My Voice workspaces"/);
+test("My Voice opens the library with one dedicated creation workspace", () => {
+  assert.doesNotMatch(page, /<BuiltinVoicePicker|my-voice-choose-workspace|aria-label="My Voice workspaces"/);
+  assert.match(voiceOwner, /class MeetingVoiceSelection/);
+  assert.match(page, /type VoiceWorkspace = "create" \| "library"/);
+  assert.match(page, /let selectedWorkspace = \$state<VoiceWorkspace>\(initialPreview\?\.workspace \?\? "library"\)/);
   assert.match(page, /const creationNeedsAttention = \$derived\(Boolean\(/);
   assert.match(page, /improvementStarting \? "library" : creationNeedsAttention \? "create" : selectedWorkspace/);
-  assert.match(page, /disabled=\{creationNeedsAttention \|\| improvementStarting\}/);
-  assert.match(page, /hidden=\{currentWorkspace !== "choose"\}/);
   assert.match(page, /hidden=\{currentWorkspace !== "create"\}/);
   assert.match(page, /hidden=\{currentWorkspace !== "library"\}/);
-
-  const chooserAt = page.indexOf('id="my-voice-choose-workspace"');
+  assert.match(page, /onclick=\{requestVoicePermission\}/);
+  assert.match(page, /consentDialog\?\.showModal\(\)/);
+  assert.match(page, /bind:checked=\{consentChecked\}/);
+  assert.match(page, /authorized = true;/);
+  assert.match(page, /onclick=\{\(\) => selectWorkspace\("library"\)\}/);
   const creationAt = page.indexOf('id="my-voice-create-view"');
   const libraryAt = page.indexOf('id="my-voice-library-workspace"');
-  assert.ok(chooserAt >= 0 && chooserAt < creationAt && creationAt < libraryAt);
-  const chooser = page.slice(chooserAt, creationAt);
-  const creation = page.slice(creationAt, libraryAt);
-  const library = page.slice(libraryAt);
-  assert.match(chooser, /<BuiltinVoicePicker/);
-  assert.match(chooser, /<VoiceVersionBrowser/);
-  assert.doesNotMatch(chooser, /<MyVoiceBuild\b/);
-  assert.match(creation, /<MyVoiceBuild\b/);
-  assert.doesNotMatch(creation, /<BuiltinVoicePicker/);
-  assert.match(library, /<VoiceBackupRestore/);
-  assert.doesNotMatch(library, /<BuiltinVoicePicker/);
+  assert.ok(creationAt >= 0 && libraryAt > creationAt);
+  assert.match(page.slice(creationAt, libraryAt), /<MyVoiceBuild/);
+  assert.match(page.slice(libraryAt), /<VoiceVersionBrowser/);
+  assert.match(page.slice(libraryAt), /<VoiceBackupRestore/);
   assert.equal((page.match(/<MyVoiceBuild\b/g) ?? []).length, 1);
   assert.equal((page.match(/<VoiceVersionBrowser\b/g) ?? []).length, 1);
-  assert.match(picker, /let choicesOpen = \$state\(true\)/);
   assert.match(page, /if \(destination !== currentWorkspace\) stopAllMyVoiceAudio\(\);/);
   assert.match(page, /void focusWorkspaceAfterSelection\(destination\)/);
 });
@@ -80,21 +54,20 @@ test("My Voice keeps a single native recording/build owner visible for recovery"
   assert.match(page, /function openCreationStage\(pane: "record" \| "create" \| "review"\): void \{[\s\S]*?stopAllMyVoiceAudio\(\);[\s\S]*?selectedPane = pane;/);
 });
 
-test("Recording puts truthful progress above one focus-sized sentence and context actions", () => {
+test("Recording has a reading workspace with microphone beside it and progress below", () => {
   const record = page.slice(page.indexOf('id="my-voice-create-workspace"'),
     page.indexOf('<div class="mt-4" hidden={!showBuildPanel}>'));
   assert.match(record, /class="grid grid-cols-1 gap-4"/);
-  assert.doesNotMatch(record, /xl:grid-cols-\[minmax\(0,1fr\)_280px\]/);
+  assert.match(record, /lg:grid-cols-\[minmax\(0,3fr\)_minmax\(220px,1fr\)\]/);
   assert.doesNotMatch(record, /Recording progress and lines/);
   assert.match(record, /aria-label="Recording progress"/);
   assert.match(record, /buildSnapshot\.accepted_duration_ms/);
   assert.match(record, /buildSnapshot\.accepted_take_count/);
   assert.match(record, /aria-valuenow=\{minimumProgress\}/);
-  assert.ok(record.indexOf('aria-label="Recording progress"') <
-    record.indexOf('>Microphone</strong>'));
-  assert.ok(record.indexOf('>Microphone</strong>') <
-    record.indexOf('{currentLine.text}'));
-  assert.match(record, /bind:checked=\{authorized\}/);
+  assert.ok(record.indexOf('{currentLine.text}') < record.indexOf('aria-label="Microphone check"'));
+  assert.ok(record.indexOf('aria-label="Microphone check"') < record.indexOf('aria-label="Recording progress"'));
+  assert.ok(record.indexOf('aria-label="Recording progress"') < record.indexOf('aria-label="Accepted recording lines"'));
+  assert.match(record, /!authorized/);
   assert.match(record, /aria-label="Recording actions"/);
   assert.match(record, /onclick=\{\(\) => void startRecording\(\)\}/);
   assert.match(record, /onclick=\{\(\) => void stopRecording\(\)\}/);
@@ -113,17 +86,23 @@ test("Voice Library opens saved recordings directly without nested global disclo
   assert.match(page, /my-voice-saved-recording-list/);
   assert.match(page, /aria-expanded=\{savedLibraryOpen\}/);
   assert.match(page, /if \(improvementStarting\) return;/);
-  assert.match(page, /if \(destination === "library" && !savedLibraryOpen\)/);
+  assert.match(page, /if \(destination === "library"\)/);
   assert.match(page, /void loadSavedLibrary\(\)/);
   assert.doesNotMatch(page, /voiceLibraryOpen|openVoiceLibrary/);
   assert.doesNotMatch(page, /Recording Library &amp; Backup/);
   assert.match(page, /<VoiceVersionBrowser/);
   assert.match(page, /<VoiceBackupRestore/);
-  assert.match(page, /Backup &amp; recovery/);
+  assert.match(page, /<VoiceBackupRestore/);
   assert.match(page, /protectLegacyRecordings\(\)/);
   assert.match(page, /myVoiceBuildApi\.improve\(\[\.\.\.improvementIds\], improvementAuthorized\)/);
   assert.match(page, /void focusWorkspaceAfterSelection\("create"\)/);
   assert.match(versions, /Full model integrity will be verified before use/);
+  assert.match(page, /improvementDuration/);
+  assert.match(page, /onclick=\{requestImprovementPermission\}/);
+  assert.match(page, /if \(improvementBlocked \|\| !improvementAuthorized\) return/);
+  assert.match(page, /savedLibraryBusy \|\| savedLibraryError \|\| !savedLibraryPage/);
+  assert.match(page, /Return to Review/);
+  assert.match(page, /grid-cols-\[20px_minmax\(0,1fr\)_64px_96px\]/);
 });
 
 

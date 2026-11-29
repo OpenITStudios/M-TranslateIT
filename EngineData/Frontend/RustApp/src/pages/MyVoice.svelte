@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Check, ChevronRight, Circle, Mic, Play, RotateCcw, SkipForward, Square } from "@lucide/svelte";
+  import { ArrowLeft, Check, ChevronRight, Circle, Mic, Play, RotateCcw, SkipForward, Square } from "@lucide/svelte";
   import { onMount, tick } from "svelte";
   import {
     myVoiceApi,
@@ -11,21 +11,20 @@
     type SavedRecording,
     type AcceptedTakeRecoveryInspection,
   } from "../app/bridge/myVoiceApi";
-  import { myVoiceBuildApi, type MyVoiceBuildStatus } from "../app/bridge/myVoiceBuildApi";
+  import { myVoiceBuildApi, type MyVoiceBuildStatus, type ActorVersionPage } from "../app/bridge/myVoiceBuildApi";
   import { runtimeApi } from "../app/bridge/runtimeApi";
   import { probeProductAudioDevice } from "../app/bridge/productAudioFacade";
   import MyVoiceBuild from "../components/my-voice/MyVoiceBuild.svelte";
-  import BuiltinVoicePicker from "../components/my-voice/BuiltinVoicePicker.svelte";
   import VoiceVersionBrowser from "../components/my-voice/VoiceVersionBrowser.svelte";
   import VoiceBackupRestore from "../components/my-voice/VoiceBackupRestore.svelte";
 
-  type BuiltinVoiceId = "MaleVoice" | "FemaleVoice";
-  type VoiceWorkspace = "choose" | "create" | "library";
+  type VoiceWorkspace = "create" | "library";
   type MyVoicePreviewFixture = {
     workspace: VoiceWorkspace;
     recording: GuidedRecordingState;
     build: MyVoiceBuildStatus;
     savedRecordings: SavedRecordingPage;
+    savedVersions?: ActorVersionPage;
   };
 
   let {
@@ -65,12 +64,8 @@
   let buildPlaybackOwner = $state<{ stopPlayback: () => void } | undefined>(undefined);
   let audio: HTMLAudioElement | null = null;
   let audioUrl: string | null = null;
-  let builtinPendingId = $state<BuiltinVoiceId | null>(null);
-  let builtinPreviewing = $state<BuiltinVoiceId | null>(null);
   let disposed = false;
   let selectedVoiceKind = $state(initialPreview?.build.selected_voice_kind ?? "unknown");
-  let selectedBuiltinVoiceId = $state<string | null>(initialPreview?.build.selected_builtin_voice_id ?? null);
-  let savedPersonalVoiceAvailable = $state(initialPreview?.build.saved_personal_voice_available ?? false);
   let selectedVoiceVerified = $state(Boolean(initialPreview && initialPreview.build.selected_voice_kind !== "unknown"));
   let selectedVoiceReadVersion = 0;
   let recordingStatusUnknown = $state(false);
@@ -80,7 +75,7 @@
   let legacyProtection = $state<LegacyProtectionStatus | null>(null);
   let legacyProtectionUnknown = $state(false);
   let legacyProtectionBusy = $state(false);
-  let savedLibraryOpen = $state(initialPreview?.workspace === "library");
+  let savedLibraryOpen = $state(Boolean(initialPreview?.workspace === "library" && initialPreview.savedRecordings.items.length));
   let savedLibraryBusy = $state(false);
   let savedLibraryError = $state(false);
   let savedLibraryPage = $state<SavedRecordingPage | null>(initialPreview?.savedRecordings ?? null);
@@ -95,13 +90,20 @@
   let improvementStarting = $state(false);
   let trainingComputeAllowed = $state(false);
   const improvementIds = $derived(Object.values(improvementTakes));
+  const improvementDuration = $derived((savedLibraryPage?.items ?? []).filter(take => improvementTakes[take.line_id] === take.archive_id).reduce((total, take) => total + take.duration_ms, 0));
   let microphoneCheckMessage = $state("");
   // Presentation-only copy of the build owner's VERIFIED snapshot. No second polling loop.
   let buildSnapshot = $state<MyVoiceBuildStatus | null>(initialPreview?.build ?? null);
   let buildStatusUnavailable = $state(false);
   let selectedPane = $state<"auto" | "record" | "create" | "review">("auto");
   // Presentation-only workspace choice. Native recording/build/voice selection remain the sole owners.
-  let selectedWorkspace = $state<VoiceWorkspace>(initialPreview?.workspace ?? "choose");
+  let selectedWorkspace = $state<VoiceWorkspace>(initialPreview?.workspace ?? "library");
+  let consentDialog = $state<HTMLDialogElement>();
+  let consentChecked = $state(false);
+  let consentIntent = $state<"record" | "improve">("record");
+  let versionActionBusy = $state(false);
+  let backupActionBusy = $state(false);
+  let versionsRefreshRevision = $state(0);
   let browseLinesOpen = $state(false);
   let browseLevel = $state("all");
   let browseQuery = $state("");
@@ -128,7 +130,6 @@
   let draftRecoveryButton = $state<HTMLButtonElement | undefined>(undefined);
   let microphoneCheckButton = $state<HTMLButtonElement | undefined>(undefined);
   let personalVoiceHeading = $state<HTMLHeadingElement | undefined>(undefined);
-  let chooseVoiceHeading = $state<HTMLHeadingElement | undefined>(undefined);
   let voiceLibraryHeading = $state<HTMLHeadingElement | undefined>(undefined);
 
   // Declare recording ownership before derivations that consume it.
@@ -167,7 +168,15 @@
   const currentWorkspace = $derived(
     improvementStarting ? "library" : creationNeedsAttention ? "create" : selectedWorkspace
   );
-  const acceptedCount = $derived(recordingState.lines.filter((line) => line.accepted).length);
+  const libraryOperationBusy = $derived(versionActionBusy || backupActionBusy);
+  const improvementBlocked = $derived(previewReadOnly || improvementStarting || busy || libraryOperationBusy ||
+    !trainingComputeAllowed || !savedLibraryOpen || savedLibraryBusy || savedLibraryError || !savedLibraryPage ||
+    improvementIds.length < 2 || improvementIds.length > 128 ||
+    recordingStatusUnknown || isRecording || pendingLineId !== null || buildStatusUnavailable ||
+    buildSnapshot?.active === true || buildSnapshot?.preview_active === true || buildSnapshot?.evaluation_ready === true ||
+    activeStage === "review" || voiceChangesLocked);
+  const acceptedLines = $derived(recordingState.lines.filter((line) => line.accepted));
+  const acceptedCount = $derived(acceptedLines.length);
   const minimumProgress = $derived(
     buildSnapshot && buildSnapshot.minimum_duration_ms > 0 && !buildStatusUnavailable
       ? Math.min(100, Math.round(buildSnapshot.accepted_duration_ms / buildSnapshot.minimum_duration_ms * 100))
@@ -212,6 +221,11 @@
       savedLibraryPage = more && savedLibraryPage
         ? { ...next, items: [...savedLibraryPage.items, ...next.items] }
         : next;
+      if (!more) {
+        const valid = new Set(next.items.map(take => take.archive_id));
+        improvementTakes = Object.fromEntries(Object.entries(improvementTakes).filter(([, id]) => valid.has(id)));
+        improvementAuthorized = false;
+      }
       savedLibraryError = false;
     } catch {
       if (!disposed) savedLibraryError = true;
@@ -225,23 +239,22 @@
     if (improvementStarting) return;
     savedLibraryOpen = !savedLibraryOpen;
     if (savedLibraryOpen) void loadSavedLibrary();
+    else { stopReplay(); improvementAuthorized = false; }
   }
 
 
   function selectSavedTake(take: SavedRecording): void {
-    if (improvementStarting || busy || buildSnapshot?.active || buildSnapshot?.preview_active) return;
+    if (previewReadOnly || improvementStarting || busy || libraryOperationBusy || savedLibraryBusy || savedLibraryError || !savedLibraryPage?.items.some(item => item.archive_id === take.archive_id) || buildSnapshot?.active || buildSnapshot?.preview_active) return;
+    if (improvementIds.length >= 128 && improvementTakes[take.line_id] === undefined) return;
     const next = { ...improvementTakes };
     if (next[take.line_id] === take.archive_id) delete next[take.line_id];
     else next[take.line_id] = take.archive_id;
     improvementTakes = next;
+    improvementAuthorized = false;
   }
 
   async function startImprovement(): Promise<void> {
-    if (improvementStarting || busy || !improvementAuthorized || !trainingComputeAllowed || !savedLibraryOpen ||
-        improvementIds.length < 2 || improvementIds.length > 128 ||
-        recordingStatusUnknown || isRecording || pendingLineId !== null ||
-        buildStatusUnavailable || buildSnapshot?.active || buildSnapshot?.preview_active ||
-        buildSnapshot?.evaluation_ready || activeStage === "review" || voiceChangesLocked) return;
+    if (improvementBlocked || !improvementAuthorized) return;
     improvementStarting = true;
     stopAllMyVoiceAudio();
     try {
@@ -276,7 +289,7 @@
   }
 
   async function playSavedRecording(id: string): Promise<void> {
-    if (busy || replaying || savedPlayingId || voiceChangesLocked
+    if (previewReadOnly || busy || libraryOperationBusy || savedLibraryBusy || savedLibraryError || replaying || savedPlayingId || voiceChangesLocked
       || recordingStatusUnknown || isRecording || isVoiceReviewActive()
       || buildSnapshot?.active || buildSnapshot?.preview_active) return;
     stopAllMyVoiceAudio();
@@ -365,8 +378,6 @@
       selectedVoiceVerified = verified;
       if (!verified) return false;
       selectedVoiceKind = status.selected_voice_kind;
-      selectedBuiltinVoiceId = status.selected_builtin_voice_id;
-      savedPersonalVoiceAvailable = status.saved_personal_voice_available;
       return true;
     } catch {
       if (!disposed && requestVersion === selectedVoiceReadVersion) selectedVoiceVerified = false;
@@ -411,136 +422,6 @@
                   ? `${acceptedCount} accepted recording${acceptedCount === 1 ? "" : "s"}. Continue adding clear, varied samples.`
                   : "Record guided English samples, then train and review before using your voice."
   );
-
-  function builtinLabel(voiceId: BuiltinVoiceId): string {
-    return voiceId === "MaleVoice" ? "Built-in Male" : "Built-in Female";
-  }
-
-  async function previewBuiltin(voiceId: BuiltinVoiceId): Promise<void> {
-    if (busy || replaying || builtinPreviewing || voiceChangesLocked
-      || recordingStatusUnknown || isRecording || pendingLineId !== null
-      || buildSnapshot?.active || buildSnapshot?.preview_active) return;
-    stopAllMyVoiceAudio();
-    const requestRevision = replayRevision;
-    builtinPreviewing = voiceId;
-    try {
-      const bytes = await myVoiceBuildApi.getBuiltinPreviewAudio(voiceId);
-      if (disposed || requestRevision !== replayRevision
-        || builtinPreviewing !== voiceId || voiceChangesLocked
-        || recordingStatusUnknown || isRecording || pendingLineId !== null) return;
-      if (!bytes) {
-        stopReplay();
-        onNotice("This built-in voice preview is unavailable.");
-        return;
-      }
-      audioUrl = URL.createObjectURL(new Blob([bytes], { type: "audio/wav" }));
-      const player = new Audio(audioUrl);
-      audio = player;
-      replaying = true;
-      player.onended = () => {
-        if (audio === player && requestRevision === replayRevision) stopReplay();
-      };
-      player.onerror = () => {
-        if (audio === player && requestRevision === replayRevision) {
-          stopReplay();
-          onNotice("This built-in voice preview couldn't be played.");
-        }
-      };
-      await player.play();
-      if (audio === player && requestRevision === replayRevision) {
-        onNotice(`Previewing ${builtinLabel(voiceId)}.`);
-      }
-    } catch {
-      if (!disposed && requestRevision === replayRevision) {
-        stopReplay();
-        onNotice("This built-in voice preview couldn't be played.");
-      }
-    }
-  }
-
-  async function selectBuiltin(voiceId: BuiltinVoiceId, confirmed = false): Promise<void> {
-    if (busy || !selectedVoiceVerified || voiceChangesLocked || buildStatusUnavailable || buildSnapshot?.active || buildSnapshot?.preview_active || recordingStatusUnknown || isRecording || pendingLineId !== null) return;
-    stopAllMyVoiceAudio();
-    busy = true;
-    let nativeSelectionConfirmed = false;
-    try {
-      const result = await myVoiceBuildApi.selectBuiltin(voiceId, confirmed);
-      if (disposed) return;
-      if (result.state === "approval_required") {
-        builtinPendingId = voiceId;
-        onNotice(`Confirm before replacing the current Meeting voice with ${builtinLabel(voiceId)}.`);
-        return;
-      }
-      builtinPendingId = null;
-      if (result.state === "frontend_bridge_error" || result.build.phase === "unavailable") {
-        selectedVoiceVerified = false;
-        onNotice("Couldn't verify whether the voice selection changed. Retry status before another selection.");
-        return;
-      }
-      if (result.ok) {
-        nativeSelectionConfirmed = true;
-        buildRefreshRevision++;
-        if (!await refreshVoiceSelection()) {
-          onNotice("Voice selection was acknowledged, but its current status is unavailable. Retry status.");
-          return;
-        }
-        await onMeetingVoiceChanged(result.message);
-      } else {
-        onNotice(result.message);
-      }
-    } catch {
-      if (!disposed) {
-        selectedVoiceVerified = false;
-        onNotice(nativeSelectionConfirmed
-          ? "Voice selection was acknowledged, but the display could not refresh. Retry status."
-          : "Couldn't verify whether the voice selection changed. Retry status before another selection.");
-      }
-    } finally {
-      busy = false;
-    }
-  }
-
-  async function confirmPendingBuiltin(): Promise<void> {
-    const voiceId = builtinPendingId;
-    if (!voiceId) return;
-    await selectBuiltin(voiceId, true);
-  }
-
-  async function selectStoredPersonalVoice(): Promise<void> {
-    if (busy || !selectedVoiceVerified || voiceChangesLocked || buildStatusUnavailable || buildSnapshot?.active || buildSnapshot?.preview_active || recordingStatusUnknown || isRecording || pendingLineId !== null) return;
-    stopAllMyVoiceAudio();
-    busy = true;
-    let nativeSelectionConfirmed = false;
-    try {
-      const result = await myVoiceBuildApi.selectSavedPersonalVoice();
-      if (disposed) return;
-      if (result.state === "frontend_bridge_error" || result.build.phase === "unavailable") {
-        selectedVoiceVerified = false;
-        onNotice("Couldn't verify whether the saved My Voice was selected. Retry status before trying again.");
-        return;
-      }
-      if (result.ok) {
-        nativeSelectionConfirmed = true;
-        buildRefreshRevision++;
-        if (!await refreshVoiceSelection()) {
-          onNotice("Saved My Voice selection was acknowledged, but its current status is unavailable. Retry status.");
-          return;
-        }
-        await onMeetingVoiceChanged(result.message);
-      } else {
-        onNotice(result.message);
-      }
-    } catch {
-      if (!disposed) {
-        selectedVoiceVerified = false;
-        onNotice(nativeSelectionConfirmed
-          ? "Saved My Voice selection was acknowledged, but the display could not refresh. Retry status."
-          : "Couldn't verify whether the saved My Voice selection changed. Retry status before trying again.");
-      }
-    } finally {
-      busy = false;
-    }
-  }
 
   function chooseDefaultLine(next: GuidedRecordingState): void {
     if (next.recording_line_id !== null) {
@@ -988,7 +869,6 @@
     audio = null;
     replaying = false;
     loadingReplay = false;
-    builtinPreviewing = null;
     savedPlayingId = null;
     if (audioUrl) URL.revokeObjectURL(audioUrl);
     audioUrl = null;
@@ -1006,23 +886,67 @@
     // Native polling must never scroll the user's current position.
     await tick();
     if (disposed || currentWorkspace !== destination || !document.hasFocus()) return;
-    const heading = destination === "choose" ? chooseVoiceHeading
-      : destination === "create" ? personalVoiceHeading : voiceLibraryHeading;
+    const heading = destination === "create" ? personalVoiceHeading : voiceLibraryHeading;
     heading?.focus({ preventScroll: true });
     heading?.scrollIntoView({ block: "start", behavior: "auto" });
   }
 
   function selectWorkspace(destination: VoiceWorkspace): void {
-    if ((creationNeedsAttention && destination !== "create") ||
+    if (busy || libraryOperationBusy || (creationNeedsAttention && destination !== "create") ||
         (improvementStarting && destination !== "library")) return;
     // Presentation switch only: no native start/approval/voice selection.
     if (destination !== currentWorkspace) stopAllMyVoiceAudio();
     selectedWorkspace = destination;
-    if (destination === "library" && !savedLibraryOpen) {
-      savedLibraryOpen = true;
-      void loadSavedLibrary();
+    if (destination === "library") {
+      authorized = false;
+      if (savedLibraryOpen) void loadSavedLibrary();
     }
     void focusWorkspaceAfterSelection(destination);
+  }
+
+  function requestVoicePermission(): void {
+    if (previewReadOnly || busy || libraryOperationBusy || improvementStarting || voiceChangesLocked || isRecording || pendingLineId !== null || consentDialog?.open) return;
+    if (currentWorkspace === "library" && buildSnapshot?.evaluation_ready) {
+      selectedPane = "review";
+      selectWorkspace("create");
+      return;
+    }
+    consentIntent = "record";
+    consentChecked = false;
+    consentDialog?.showModal();
+  }
+
+  function requestImprovementPermission(): void {
+    if (improvementBlocked || consentDialog?.open) return;
+    consentIntent = "improve";
+    consentChecked = false;
+    consentDialog?.showModal();
+  }
+
+  function confirmVoicePermission(): void {
+    if (!consentChecked || previewReadOnly || voiceChangesLocked || busy || libraryOperationBusy || improvementStarting || isRecording || pendingLineId !== null) return;
+    if (consentIntent === "improve") {
+      if (improvementBlocked) return;
+      improvementAuthorized = true;
+      consentDialog?.close();
+      void startImprovement();
+      return;
+    }
+    authorized = true;
+    consentDialog?.close();
+    if (currentWorkspace === "library") {
+      selectedPane = "record";
+      selectWorkspace("create");
+    } else {
+      void tick().then(() => recordActionButton?.focus());
+    }
+  }
+
+  async function listenAcceptedLine(lineId: number): Promise<void> {
+    if (previewReadOnly || busy || recordingStatusUnknown || replaying || loadingReplay || isRecording || pendingLineId !== null || voiceChangesLocked) return;
+    if (!acceptedLines.some(line => line.line_id === lineId)) return;
+    selectedLineId = lineId;
+    await replayTake();
   }
 
   function openCreationStage(pane: "record" | "create" | "review"): void {
@@ -1102,39 +1026,33 @@
 </script>
 
 <section class="ti-page ti-voice-page">
-  <header class="ti-page-header">
-    <div>
-      <h2 class="ti-page-title">My Voice</h2>
-      <p class="ti-page-copy">Choose a voice for your meetings, or create one from your own recordings.</p>
+  {#if currentWorkspace === "library"}
+    <header class="ti-page-header flex-wrap items-center">
+      <div>
+        <h2 class="ti-page-title">My Voice</h2>
+        <p class="ti-page-copy">Create and manage your personal voice.</p>
+      </div>
+      <button type="button" class="ti-button" disabled={previewReadOnly || creationNeedsAttention || improvementStarting || busy || libraryOperationBusy || voiceChangesLocked}
+        onclick={requestVoicePermission}><Mic size={16} aria-hidden="true"/> {buildSnapshot?.evaluation_ready ? "Return to Review" : "Create Voice"}</button>
+    </header>
+  {/if}
+  <dialog bind:this={consentDialog} class="ti-panel fixed inset-0 m-auto w-[calc(100%_-_32px)] max-w-[520px] p-0 text-[var(--ti-text)] backdrop:bg-[var(--ti-overlay)]"
+    aria-labelledby="voice-consent-title" onclose={() => { consentChecked = false; }}>
+    <header class="ti-settings-panel-head">
+      <h3 id="voice-consent-title" class="ti-settings-panel-title"><Mic size={18} aria-hidden="true"/> Use Your Voice</h3>
+    </header>
+    <div class="ti-settings-panel-body">
+      <p class="m-0 text-sm">{consentIntent === "improve" ? "Create an improved voice from the selected recordings." : "Create a personal voice for spoken translations."}</p>
+      <label class="flex items-start gap-3 text-sm">
+        <input type="checkbox" class="mt-0.5 size-5 shrink-0 accent-[var(--ti-accent)]" bind:checked={consentChecked}/>
+        <span>{consentIntent === "improve" ? "I confirm these recordings are mine or I have permission to use them." : "I confirm this is my voice or I have permission to use it."}</span>
+      </label>
     </div>
-  </header>
-
-  <nav class="grid grid-cols-1 gap-2 border-b border-[var(--ti-border)] pb-3 sm:grid-cols-3" aria-label="My Voice workspaces">
-    <button type="button" aria-current={currentWorkspace === "choose" ? "page" : undefined}
-      aria-controls="my-voice-choose-workspace"
-      disabled={creationNeedsAttention || improvementStarting}
-      class={currentWorkspace === "choose" ? "min-h-[62px] rounded-[var(--ti-radius-md)] border-b-2 border-[var(--ti-brand)] bg-[var(--ti-surface-raised)] px-4 py-2 text-left" : "min-h-[62px] rounded-[var(--ti-radius-md)] border-b-2 border-transparent px-4 py-2 text-left hover:bg-[var(--ti-surface-hover)]"}
-      onclick={() => selectWorkspace("choose")}>
-      <span class="block text-[14px] font-semibold">Choose Voice</span>
-      <span class="mt-1 block text-[12px] text-[var(--ti-text-muted)]">Select for Meetings</span>
-    </button>
-    <button type="button" aria-current={currentWorkspace === "create" ? "page" : undefined}
-      aria-controls="my-voice-create-view"
-      disabled={improvementStarting}
-      class={currentWorkspace === "create" ? "min-h-[62px] rounded-[var(--ti-radius-md)] border-b-2 border-[var(--ti-brand)] bg-[var(--ti-surface-raised)] px-4 py-2 text-left" : "min-h-[62px] rounded-[var(--ti-radius-md)] border-b-2 border-transparent px-4 py-2 text-left hover:bg-[var(--ti-surface-hover)]"}
-      onclick={() => selectWorkspace("create")}>
-      <span class="block text-[14px] font-semibold">Create My Voice</span>
-      <span class="mt-1 block text-[12px] text-[var(--ti-text-muted)]">Record · Create · Review</span>
-    </button>
-    <button type="button" aria-current={currentWorkspace === "library" ? "page" : undefined}
-      aria-controls="my-voice-library-workspace"
-      disabled={creationNeedsAttention}
-      class={currentWorkspace === "library" ? "min-h-[62px] rounded-[var(--ti-radius-md)] border-b-2 border-[var(--ti-brand)] bg-[var(--ti-surface-raised)] px-4 py-2 text-left" : "min-h-[62px] rounded-[var(--ti-radius-md)] border-b-2 border-transparent px-4 py-2 text-left hover:bg-[var(--ti-surface-hover)]"}
-      onclick={() => selectWorkspace("library")}>
-      <span class="block text-[14px] font-semibold">Voice Library</span>
-      <span class="mt-1 block text-[12px] text-[var(--ti-text-muted)]">Recordings · Improve · Backup</span>
-    </button>
-  </nav>
+    <footer class="flex justify-end gap-2 border-t border-[var(--ti-border)] p-4">
+      <button type="button" class="ti-button ti-button-secondary" onclick={() => consentDialog?.close()}>Cancel</button>
+      <button type="button" class="ti-button" disabled={!consentChecked || voiceChangesLocked || busy || libraryOperationBusy || (consentIntent === "improve" && improvementBlocked)} onclick={confirmVoicePermission}>Continue</button>
+    </footer>
+  </dialog>
   {#if creationNeedsAttention}
     <p class="m-0 text-[13px] leading-5 text-[var(--ti-warning)]" role="status">
       Recording, training or recovery needs attention. Finish or verify that work before switching areas.
@@ -1145,49 +1063,8 @@
     </p>
   {/if}
 
-  <section id="my-voice-choose-workspace" hidden={currentWorkspace !== "choose"} class="pt-5" aria-labelledby="my-voice-choose-title">
-    <header class="mb-5">
-      <h3 id="my-voice-choose-title" class="m-0 text-[19px] font-semibold tracking-[-0.02em]" tabindex="-1" bind:this={chooseVoiceHeading}>Choose your Meeting voice</h3>
-      <p class="m-0 mt-1 text-[13px] leading-5 text-[var(--ti-text-muted)]">Choose a built-in voice or one of your approved personal voices. Recording and training are separate.</p>
-    </header>
-    <div class="ti-panel min-w-0 p-5 sm:p-6">
-  <BuiltinVoicePicker
-    {busy}
-    {builtinPreviewing}
-    {builtinPendingId}
-    {selectedVoiceKind}
-    {selectedBuiltinVoiceId}
-    {savedPersonalVoiceAvailable}
-    {selectedVoiceVerified}
-    voiceChangesLocked={voiceChangesLocked || buildStatusUnavailable || buildSnapshot?.active === true || buildSnapshot?.preview_active === true || recordingStatusUnknown || isRecording || pendingLineId !== null}
-    onPreview={previewBuiltin}
-    onSelect={selectBuiltin}
-    onSelectPersonal={selectStoredPersonalVoice}
-    onConfirm={confirmPendingBuiltin}
-    onCancel={() => { builtinPendingId = null; }}
-    onRetry={() => { void refreshVoiceSelection(); }}
-  />
-      <div class="mt-4" aria-label="Previously saved voice versions">
-        <p class="m-0 text-[13px] text-[var(--ti-text-muted)]">Already created a voice? Open Voice versions to review and select a saved version.</p>
-  <VoiceVersionBrowser
-    voiceChangesLocked={voiceChangesLocked || busy || !selectedVoiceVerified || buildStatusUnavailable ||
-      buildSnapshot?.active === true || buildSnapshot?.preview_active === true ||
-      recordingStatusUnknown || isRecording || pendingLineId !== null}
-    {onNotice}
-    onVoiceActivated={async (versionId, message) => {
-      if (await verifySelectedVersion(versionId) !== true) {
-        throw new Error("selected_meeting_voice_unverified");
-      }
-      buildRefreshRevision += 1;
-      await onMeetingVoiceChanged(message);
-    }}
-    onRecheck={verifySelectedVersion}
-  />
-      </div>
-    </div>
-  </section>
-
-  <section id="my-voice-create-view" hidden={currentWorkspace !== "create"} class="pt-5" aria-label="Create My Voice workspace">
+  <section id="my-voice-create-view" hidden={currentWorkspace !== "create"} aria-label="Create My Voice workspace">
+  <button type="button" class="ti-button ti-button-secondary mb-4" disabled={creationNeedsAttention || improvementStarting || busy || libraryOperationBusy} onclick={() => selectWorkspace("library")}><ArrowLeft size={16} aria-hidden="true"/> My Voice</button>
   {#if recordingStatusUnknown}
     <div class="flex flex-wrap items-center justify-between gap-3 rounded-[var(--ti-radius-md)] border border-[var(--ti-warning-border)] p-4">
       <p class="m-0 text-sm text-[var(--ti-warning)]" role="alert">Couldn't verify recording status. The last confirmed state was kept.</p>
@@ -1199,8 +1076,8 @@
   <section class="pt-2" aria-labelledby="my-voice-create-title">
     <div class="flex flex-wrap items-start justify-between gap-3">
       <div class="min-w-0 flex-1">
-        <h3 id="my-voice-create-title" class="mb-0 text-[19px] font-semibold tracking-[-0.02em]"
-          tabindex="-1" bind:this={personalVoiceHeading}>Create My Voice</h3>
+        <h3 id="my-voice-create-title" class="ti-page-title"
+          tabindex="-1" bind:this={personalVoiceHeading}>Create Voice</h3>
         <p class="mb-0 mt-1 text-[13px] leading-5 text-[var(--ti-text-muted)]">
           Record guided samples, create your voice, then listen to the review.
         </p>
@@ -1226,7 +1103,7 @@
       <button type="button" aria-current={activeStage === "review" ? "step" : undefined}
         class={activeStage === "review" ? "inline-flex min-h-10 shrink-0 items-center rounded-[var(--ti-radius-md)] border border-[var(--ti-brand)] bg-[var(--ti-surface-raised)] px-4 text-[13px] font-semibold text-[var(--ti-text)]" : "inline-flex min-h-10 shrink-0 items-center rounded-[var(--ti-radius-md)] border border-transparent px-4 text-[13px] font-medium text-[var(--ti-text-muted)] hover:bg-[var(--ti-surface-soft)] hover:text-[var(--ti-text)]"}
         disabled={busy || recordingStatusUnknown || buildStatusUnavailable || isRecording || pendingLineId !== null || buildSnapshot?.active === true || !buildSnapshot?.evaluation_ready}
-        onclick={() => openCreationStage("review")}>3. Review &amp; Use</button>
+        onclick={() => openCreationStage("review")}>3. Review &amp; Save</button>
     </nav>
 
 
@@ -1237,90 +1114,37 @@
     {/if}
     <div class="mt-4" hidden={!showRecordPanel}>
       <div class="grid grid-cols-1 gap-4">
+        <div class="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(220px,1fr)]">
         <article class="ti-panel min-w-0 p-4 sm:p-6" aria-labelledby="my-voice-record-title">
           <div class="flex min-w-0 flex-wrap items-start justify-between gap-3">
             <div class="min-w-0">
               <h4 id="my-voice-record-title" class="m-0 text-[17px] font-semibold">Record your voice</h4>
               <p class="m-0 mt-1 text-[13px] leading-5 text-[var(--ti-text-muted)]">
-                Read the sentence in a quiet room, using your natural voice.
+                Read aloud at your natural pace.
               </p>
             </div>
-            {#if buildSnapshot && !buildStatusUnavailable}
-              <span class="shrink-0 text-[12px] font-medium text-[var(--ti-text-muted)]">
-                {buildSnapshot.accepted_take_count} accepted
-              </span>
-            {/if}
           </div>
 
-          <div class="mt-4 border-y border-[var(--ti-border)] py-3" aria-label="Recording progress">
-            {#if buildSnapshot && !buildStatusUnavailable}
-              <div class="flex min-w-0 flex-wrap items-center justify-between gap-2">
-                <span class="text-[13px] font-medium tabular-nums">
-                  {formatRecordingDuration(buildSnapshot.accepted_duration_ms)}
-                  <span class="font-normal text-[var(--ti-text-muted)]">
-                    / {formatRecordingDuration(buildSnapshot.minimum_duration_ms)} minimum
-                  </span>
-                </span>
-                {#if buildSnapshot.can_build}
-                  <span class="text-[12px] font-semibold text-[var(--ti-success)]">Recording requirements met</span>
-                {:else}
-                  <span class="text-[12px] text-[var(--ti-text-muted)]">Collecting samples</span>
-                {/if}
-              </div>
-              <div class="mt-2 h-1.5 overflow-hidden rounded-full bg-[var(--ti-border)]"
-                role="progressbar" aria-label="Minimum recording duration"
-                aria-valuemin="0" aria-valuemax="100" aria-valuenow={minimumProgress}
-                aria-valuetext={formatRecordingDuration(buildSnapshot.accepted_duration_ms) + " of " + formatRecordingDuration(buildSnapshot.minimum_duration_ms) + " minimum"}>
-                <div class="h-full rounded-full bg-[var(--ti-accent)]" style:width={minimumProgress + "%"}></div>
-              </div>
-              {#if buildSnapshot.evaluation_ready && !isRecording && pendingLineId === null}
-                <button type="button" class="ti-button ti-button-secondary mt-3"
-                  disabled={busy || recordingStatusUnknown}
-                  onclick={() => openCreationStage("review")}>Continue to Review</button>
-              {:else if buildSnapshot.can_build && !buildSnapshot.active && !isRecording && pendingLineId === null}
-                <button type="button" class="ti-button ti-button-secondary mt-3"
-                  disabled={busy || voiceChangesLocked || recordingStatusUnknown}
-                  onclick={() => openCreationStage("create")}>Continue to Create</button>
-              {/if}
-            {:else}
-              <p class="m-0 text-[13px] text-[var(--ti-text-muted)]" role="status">Checking saved recording progress…</p>
-            {/if}
-          </div>
-
-          <div class="mt-4 flex min-w-0 flex-wrap items-center justify-between gap-3">
-            <div class="min-w-0 flex-1">
-              <strong class="text-[13px] font-semibold">Microphone</strong>
-              <p class="m-0 mt-1 text-[12px] text-[var(--ti-text-muted)]">Check your input before recording.</p>
+          {#if !authorized && !isRecording && pendingLineId === null}
+            <div class="mt-3 flex flex-wrap items-center justify-between gap-2">
+              <p class="m-0 text-[13px] text-[var(--ti-text-muted)]">Confirm voice permission before recording.</p>
+              <button type="button" class="ti-button ti-button-secondary" disabled={busy || voiceChangesLocked} onclick={requestVoicePermission}>Confirm permission</button>
             </div>
-            <button type="button" class="ti-button ti-button-secondary" bind:this={microphoneCheckButton} aria-busy={microphoneCheck === "checking"} disabled={busy || voiceChangesLocked || buildStatusUnavailable || buildSnapshot?.active === true || buildSnapshot?.preview_active === true || recordingStatusUnknown || isRecording || pendingLineId !== null} onclick={() => void checkMicrophone()}>
-              <Mic size={15} /><span>{microphoneCheck === "checking" ? "Checking..." : "Check microphone"}</span>
-            </button>
-            {#if microphoneCheck !== "idle"}
-              <p role={microphoneCheck === "unavailable" ? "alert" : "status"}
-                class={microphoneCheck === "unavailable" ? "m-0 w-full text-[12px] leading-5 text-[var(--ti-danger)]" : "m-0 w-full text-[12px] leading-5 text-[var(--ti-text-muted)]"}>
-                {microphoneCheckMessage}
-              </p>
-            {/if}
-          </div>
-
-          <label class="mt-3 flex items-start gap-3 py-2">
-            <input class="mt-0.5 size-5 shrink-0 accent-[var(--ti-accent)]" type="checkbox" bind:checked={authorized} disabled={isRecording} />
-            <span class="text-sm leading-5 text-[var(--ti-text-muted)]">I confirm this is my voice, or I have permission to use it.</span>
-          </label>
+          {/if}
 
           {#if buildSnapshot?.evaluation_ready}
             <p class="mb-0 mt-4 text-[13px] leading-5 text-[var(--ti-warning)]">Replacing an accepted recording will invalidate the current voice review. You can create and review another candidate afterward.</p>
           {/if}
 
           {#if currentLine}
-            <div class="mt-4 min-w-0 rounded-[var(--ti-radius-md)] border border-[var(--ti-border-strong)] bg-[var(--ti-surface-raised)] p-4 sm:p-5">
+            <div class="mt-6 min-w-0 py-3">
               <div class="flex items-center justify-between gap-3">
                 <h5 class="ti-field-label m-0" tabindex="-1" bind:this={lineHeading} aria-live="polite">Line {currentLine.line_id}</h5>
                 {#if currentLine.accepted}
                   <span class="flex items-center gap-1.5 text-[13px] font-semibold text-[var(--ti-success)]"><Check size={14} />Saved</span>
                 {/if}
               </div>
-              <p class="mb-0 mt-4 whitespace-pre-wrap break-words text-[19px] font-medium leading-7 tracking-[-0.015em] sm:text-[22px] sm:leading-8">{currentLine.text}</p>
+              <p class="mb-0 mt-4 whitespace-pre-wrap break-words text-[22px] font-normal leading-8 sm:text-[24px] sm:leading-9">{currentLine.text}</p>
 
             </div>
             {#if selectedAcceptedEvidence}
@@ -1365,7 +1189,7 @@
                 {#if selectedOrphanDraft.pair_present}
                   {#if !authorized}
                     <p class="mt-2 text-[13px] leading-5 text-[var(--ti-warning)]">
-                      Confirm voice ownership above to enable recovery.
+                      Confirm voice permission to enable recovery.
                     </p>
                   {/if}
                   <button type="button" class="ti-button ti-button-secondary mt-3"
@@ -1472,9 +1296,78 @@
                 </div>
               </details>
         </article>
-
-        <section class="mt-1 min-w-0 border-t border-[var(--ti-border)] pt-4" aria-label="Additional recording lines">
-          <div class="border-t border-[var(--ti-border)] px-4 py-3">
+          <aside class="ti-panel grid min-w-0 content-start gap-3 p-4" aria-label="Microphone check">
+            <div class="min-w-0 flex-1">
+              <strong class="flex items-center gap-2 text-[15px] font-semibold"><Mic size={18} aria-hidden="true"/> Microphone</strong>
+              <p class="m-0 mt-1 text-[12px] text-[var(--ti-text-muted)]">Check your input before recording.</p>
+            </div>
+            <button type="button" class="ti-button ti-button-secondary justify-self-start" bind:this={microphoneCheckButton} aria-busy={microphoneCheck === "checking"} disabled={busy || voiceChangesLocked || buildStatusUnavailable || buildSnapshot?.active === true || buildSnapshot?.preview_active === true || recordingStatusUnknown || isRecording || pendingLineId !== null} onclick={() => void checkMicrophone()}>
+              <Mic size={15} /><span>{microphoneCheck === "checking" ? "Checking..." : "Check microphone"}</span>
+            </button>
+            {#if microphoneCheck !== "idle"}
+              <p role={microphoneCheck === "unavailable" ? "alert" : "status"}
+                class={microphoneCheck === "unavailable" ? "m-0 w-full text-[12px] leading-5 text-[var(--ti-danger)]" : "m-0 w-full text-[12px] leading-5 text-[var(--ti-text-muted)]"}>
+                {microphoneCheckMessage}
+              </p>
+            {/if}
+          </aside>
+        </div>
+          <div class="ti-panel min-w-0 p-4 sm:p-5" aria-label="Recording progress">
+            <h4 class="m-0 mb-3 text-[16px] font-semibold">Recording Progress</h4>
+            {#if buildSnapshot && !buildStatusUnavailable}
+              <div class="flex min-w-0 flex-wrap items-center justify-between gap-2">
+                <span class="text-[13px] font-medium tabular-nums">
+                  {formatRecordingDuration(buildSnapshot.accepted_duration_ms)}
+                  <span class="font-normal text-[var(--ti-text-muted)]">
+                    / {formatRecordingDuration(buildSnapshot.minimum_duration_ms)} minimum
+                  </span>
+                </span>
+                {#if buildSnapshot.can_build}
+                  <span class="text-[12px] font-semibold text-[var(--ti-success)]">Recording requirements met</span>
+                {:else}
+                  <span class="text-[12px] text-[var(--ti-text-muted)]">Collecting samples</span>
+                {/if}
+              </div>
+              <div class="mt-2 h-1.5 overflow-hidden rounded-full bg-[var(--ti-border)]"
+                role="progressbar" aria-label="Minimum recording duration"
+                aria-valuemin="0" aria-valuemax="100" aria-valuenow={minimumProgress}
+                aria-valuetext={formatRecordingDuration(buildSnapshot.accepted_duration_ms) + " of " + formatRecordingDuration(buildSnapshot.minimum_duration_ms) + " minimum"}>
+                <div class="h-full rounded-full bg-[var(--ti-accent)]" style:width={minimumProgress + "%"}></div>
+              </div>
+              <p class="m-0 mt-2 text-[13px] text-[var(--ti-text-muted)]">{buildSnapshot.accepted_take_count} recordings saved</p>
+              {#if buildSnapshot.evaluation_ready && !isRecording && pendingLineId === null}
+                <button type="button" class="ti-button ti-button-secondary mt-3"
+                  disabled={busy || recordingStatusUnknown}
+                  onclick={() => openCreationStage("review")}>Continue to Review</button>
+              {:else if buildSnapshot.can_build && !buildSnapshot.active && !isRecording && pendingLineId === null}
+                <button type="button" class="ti-button ti-button-secondary mt-3"
+                  disabled={busy || voiceChangesLocked || recordingStatusUnknown}
+                  onclick={() => openCreationStage("create")}>Continue to Create</button>
+              {/if}
+            {:else}
+              <p class="m-0 text-[13px] text-[var(--ti-text-muted)]" role="status">Checking saved recording progress…</p>
+            {/if}
+          </div>
+        <details class="ti-panel min-w-0 p-4 sm:p-5">
+          <summary class="cursor-pointer text-[16px] font-semibold">Saved Recordings <span class="ml-2 text-[13px] font-normal text-[var(--ti-text-muted)]">{acceptedCount} saved</span></summary>
+          {#if acceptedCount === 0}
+            <p class="mb-0 mt-3 text-sm text-[var(--ti-text-muted)]">No saved recordings.</p>
+          {:else}
+            <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users need access to scroll this list.) -->
+            <div class="mt-3 max-h-[260px] divide-y divide-[var(--ti-border)] overflow-y-auto" role="region" aria-label="Accepted recording lines" tabindex="0">
+              {#each acceptedLines as line (line.line_id)}
+                <div class="flex min-w-0 items-center gap-3 py-3">
+                  <div class="min-w-0 flex-1"><strong class="block text-sm">Line {line.line_id}</strong><p class="m-0 mt-1 break-words text-[13px] text-[var(--ti-text-muted)]">{line.text}</p></div>
+                  <button type="button" class="ti-button ti-button-secondary shrink-0" aria-label={`Listen to saved Line ${line.line_id}`}
+                    disabled={busy || voiceChangesLocked || recordingStatusUnknown || isRecording || pendingLineId !== null || replaying || loadingReplay}
+                    onclick={() => void listenAcceptedLine(line.line_id)}><Play size={16} aria-hidden="true"/> Listen</button>
+                </div>
+              {/each}
+            </div>
+          {/if}
+        </details>
+        <section class="ti-panel min-w-0" aria-label="Additional recording lines">
+          <div class="px-4 py-3">
             <details bind:open={browseLinesOpen}>
               <summary class="min-h-10 cursor-pointer py-2 text-[13px] font-semibold">Browse lines <span class="ml-1 text-[13px] font-normal text-[var(--ti-text-muted)]">({acceptedCount} saved)</span></summary>
               <p class="mb-2 mt-2 text-[13px] leading-5 text-[var(--ti-text-muted)]">Choose what feels natural. You don't have to record all {recordingState.lines.length} sentences.</p>
@@ -1543,6 +1436,7 @@
         voiceChangesLocked={voiceChangesLocked || recordingStatusUnknown || isRecording || pendingLineId !== null}
         onMeetingVoiceChanged={async (message) => {
           await refreshVoiceSelection();
+          versionsRefreshRevision += 1;
           await onMeetingVoiceChanged(message);
         }}
         onBuildStatus={(status) => { buildSnapshot = status; buildStatusUnavailable = false; }}
@@ -1555,35 +1449,50 @@
 
   </section>
 
-  <section id="my-voice-library-workspace" hidden={currentWorkspace !== "library"} class="pt-5" aria-label="Voice Library workspace">
+  <section id="my-voice-library-workspace" hidden={currentWorkspace !== "library"} aria-label="Voice Library workspace">
   <section class="pt-2" aria-labelledby="my-voice-library-heading">
     <div class="flex min-w-0 flex-wrap items-start justify-between gap-3">
       <div class="min-w-0 flex-1">
         <h3 id="my-voice-library-heading" class="mb-0 text-[19px] font-semibold tracking-[-0.02em]" tabindex="-1" bind:this={voiceLibraryHeading}>Voice Library</h3>
-        <p class="m-0 mt-1 text-[13px] leading-5 text-[var(--ti-text-muted)]">
-          Review saved recordings, improve your personal voice and manage backups. Your active Meeting voice is protected.
-        </p>
       </div>
-      </div>
+    </div>
     {#if legacyProtectionUnknown || (legacyProtection?.attention_sources ?? 0) > 0}
-      <p class="m-0 mt-2 text-[12px] leading-5 text-[var(--ti-warning)]" role="status">
-        Some earlier recordings require storage verification; originals remain protected.
-      </p>
+      <p class="m-0 mt-2 text-[13px] text-[var(--ti-warning)]" role="status">Some earlier recordings need verification. Originals remain protected.</p>
     {/if}
-    <p class="m-0 mt-3 text-[13px] leading-5 text-[var(--ti-text-muted)]">
-      To change the Meeting voice, use Choose Voice. Saved recordings and backups stay on this computer.
-    </p>
+    {#if !selectedVoiceVerified && !previewReadOnly}
+      <div class="mt-3 flex flex-wrap items-center gap-3" role="status">
+        <span class="text-[13px] text-[var(--ti-warning)]">Meeting voice status is unavailable.</span>
+        <button type="button" class="ti-button ti-button-secondary" disabled={busy} onclick={() => void refreshVoiceSelection()}>Retry status</button>
+      </div>
+    {/if}
+  <VoiceVersionBrowser
+    inline={true} visible={currentWorkspace === "library"} {previewReadOnly}
+    previewVersions={initialPreview?.savedVersions ?? null} openRevision={versionsRefreshRevision}
+    onOperationChange={(blocked) => { versionActionBusy = blocked; }}
+    voiceChangesLocked={voiceChangesLocked || busy || backupActionBusy || !selectedVoiceVerified || buildStatusUnavailable ||
+      buildSnapshot?.active === true || buildSnapshot?.preview_active === true ||
+      recordingStatusUnknown || isRecording || pendingLineId !== null}
+    {onNotice}
+    onVoiceActivated={async (versionId, message) => {
+      if (await verifySelectedVersion(versionId) !== true) {
+        throw new Error("selected_meeting_voice_unverified");
+      }
+      buildRefreshRevision += 1;
+      await onMeetingVoiceChanged(message);
+    }}
+    onRecheck={verifySelectedVersion}
+  />
   <section class="ti-panel mt-5 min-w-0 p-4 sm:p-5" aria-label="Recording library">
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div class="min-w-0 flex-1">
         <h4 class="m-0 text-[16px] font-semibold">Saved recordings</h4>
         <p class="m-0 mt-1 text-[13px] leading-5 text-[var(--ti-text-muted)]">
-          Listen, choose takes, then create an improved voice. The current Meeting voice stays unchanged.
+          Review samples and improve your voice.
         </p>
       </div>
       <button type="button" class="ti-button ti-button-secondary" aria-expanded={savedLibraryOpen}
-        aria-controls="my-voice-saved-recording-list" disabled={improvementStarting}
-        onclick={toggleSavedLibrary}>{savedLibraryOpen ? "Hide recordings" : "Browse recordings"}</button>
+        aria-controls={savedLibraryOpen ? "my-voice-saved-recording-list" : undefined} disabled={improvementStarting}
+        onclick={toggleSavedLibrary}>{savedLibraryOpen ? "Close" : "Browse recordings"}</button>
     </div>
     {#if savedLibraryOpen}
       <div id="my-voice-saved-recording-list" class="mt-4 min-w-0 border-t border-[var(--ti-border)] pt-4">
@@ -1604,25 +1513,22 @@
           {#if savedLibraryPage.items.length === 0}
             <p class="text-sm text-[var(--ti-text-muted)]">No verified saved recordings in this page yet.</p>
           {:else}
-            <div class="space-y-2">
+            <div class="min-w-0 rounded-[var(--ti-radius-md)] border border-[var(--ti-border)]">
+              <div class="grid grid-cols-[20px_minmax(0,1fr)_64px_96px] items-center gap-2 rounded-t-[var(--ti-radius-md)] bg-[var(--ti-surface-soft)] px-3 py-3 text-[12px] font-medium text-[var(--ti-text-muted)] sm:gap-3">
+                <span></span><span>Recording</span><span class="text-right">Duration</span><span class="text-right">Playback</span>
+              </div>
               {#each savedLibraryPage.items as take (take.archive_id)}
-                <div class="flex flex-wrap items-center gap-3 rounded-[var(--ti-radius-md)] border border-[var(--ti-border)] p-3">
-                  <div class="min-w-0 flex-1">
-                    <p class="m-0 text-xs font-semibold">Line {take.line_id} · {formatRecordingDuration(take.duration_ms)}</p>
-                    <p class="mb-0 mt-1 text-sm leading-5 text-[var(--ti-text-muted)]">{take.text}</p>
-                  </div>
-
-                  <label class="flex shrink-0 items-center gap-2 text-xs text-[var(--ti-text-muted)]">
-                    <input type="checkbox" class="size-4 accent-[var(--ti-accent)]"
-                      checked={improvementTakes[take.line_id] === take.archive_id}
-                      disabled={improvementStarting || busy || isRecording || buildSnapshot?.active === true || buildSnapshot?.preview_active === true}
-                      onchange={() => selectSavedTake(take)} />
-                    Include
-                  </label>
-                  <button type="button" class="ti-button ti-button-secondary"
-                    disabled={busy || replaying || voiceChangesLocked || isRecording || activeStage === "review" || buildSnapshot?.active === true || buildSnapshot?.preview_active === true}
+                <div class={"grid min-w-0 grid-cols-[20px_minmax(0,1fr)_64px_96px] items-center gap-2 border-t border-[var(--ti-border)] px-3 py-3 sm:gap-3 " + (improvementTakes[take.line_id] === take.archive_id ? "bg-[var(--ti-surface-raised)]" : "")}>
+                  <input type="checkbox" class="size-4 accent-[var(--ti-accent)]" aria-label={`Include Line ${take.line_id}`}
+                    checked={improvementTakes[take.line_id] === take.archive_id}
+                    disabled={previewReadOnly || improvementStarting || busy || libraryOperationBusy || savedLibraryBusy || isRecording || buildSnapshot?.active === true || buildSnapshot?.preview_active === true || (improvementIds.length >= 128 && improvementTakes[take.line_id] === undefined)}
+                    onchange={() => selectSavedTake(take)} />
+                  <div class="min-w-0"><p class="m-0 text-sm font-semibold">Line {take.line_id}</p><p class="mb-0 mt-1 break-words text-[13px] leading-5 text-[var(--ti-text-muted)]">{take.text}</p></div>
+                  <span class="text-right text-[13px] tabular-nums">{formatRecordingDuration(take.duration_ms)}</span>
+                  <button type="button" class="ti-button ti-button-secondary max-w-full justify-self-end px-2" aria-label={`Listen to Line ${take.line_id}`}
+                    disabled={previewReadOnly || busy || libraryOperationBusy || savedLibraryBusy || replaying || savedPlayingId !== null || voiceChangesLocked || isRecording || activeStage === "review" || buildSnapshot?.active === true || buildSnapshot?.preview_active === true}
                     onclick={() => void playSavedRecording(take.archive_id)}>
-                    <Play size={14} /><span>{savedPlayingId === take.archive_id ? "Playing..." : "Listen"}</span>
+                    <Play size={14} aria-hidden="true"/><span>{savedPlayingId === take.archive_id ? "Playing..." : "Listen"}</span>
                   </button>
                 </div>
               {/each}
@@ -1632,25 +1538,19 @@
           <div class="mt-4 border-t border-[var(--ti-border)] pt-4">
             <strong class="text-sm font-semibold">Improve My Voice</strong>
             <p class="mb-0 mt-1 text-sm leading-5 text-[var(--ti-text-muted)]">
-              Choose one saved recording per sentence. You can mix earlier and newer recordings.
-              Your current Meeting voice and all saved takes will be kept.
+              Choose one recording per line. Your current voice and recordings are kept.
             </p>
-            <p class="mt-2 text-sm font-medium">{improvementIds.length} recordings chosen · maximum 128 per build</p>
+            <p class="mt-2 text-sm font-medium">{improvementIds.length} selected · {formatRecordingDuration(improvementDuration)}</p>
             {#if !trainingComputeAllowed}
               <p class="mb-0 mt-2 text-xs leading-5 text-[var(--ti-text-muted)]" role="status">Reviewed native runtime and verifier pins are required.</p>
             {/if}
             <p class="mb-0 mt-1 text-xs text-[var(--ti-text-muted)]">
               Choose at least two distinct clear recordings between 3 and 10 seconds. GPU admission is checked when creation starts.
             </p>
-            <label class="mt-3 flex items-start gap-3 rounded-[var(--ti-radius-md)] border border-[var(--ti-border)] p-3">
-              <input type="checkbox" class="mt-0.5 size-4 accent-[var(--ti-accent)]"
-                bind:checked={improvementAuthorized} disabled={improvementStarting} />
-              <span class="text-sm text-[var(--ti-text-muted)]">I own these recordings or have permission to create this personal voice.</span>
-            </label>
             <button type="button" class="ti-button mt-3"
-              disabled={improvementStarting || busy || !improvementAuthorized || !trainingComputeAllowed || improvementIds.length < 2 || improvementIds.length > 128 || voiceChangesLocked || recordingStatusUnknown || isRecording || pendingLineId !== null || buildStatusUnavailable || buildSnapshot?.active === true || buildSnapshot?.preview_active === true || buildSnapshot?.evaluation_ready === true || activeStage === "review"}
-              onclick={() => void startImprovement()}>
-              {improvementStarting ? "Starting..." : "Create improved version"}
+              disabled={improvementBlocked}
+              onclick={requestImprovementPermission}>
+              {improvementStarting ? "Starting..." : "Improve Voice"}
             </button>
           </div>
           {#if savedLibraryPage.next_cursor}
@@ -1664,18 +1564,22 @@
     {/if}
   </section>
 
-  <div class="mt-6 border-t border-[var(--ti-border)] pt-5">
-    <h4 class="m-0 text-[16px] font-semibold">Backup &amp; recovery</h4>
-    <p class="m-0 mt-1 text-[13px] leading-5 text-[var(--ti-text-muted)]">Create, verify or restore a local copy without replacing your selected voice.</p>
+  <div class="mt-5 ti-panel p-4 sm:p-5">
   <VoiceBackupRestore
-    voiceChangesLocked={voiceChangesLocked || busy || improvementStarting || recordingStatusUnknown ||
+    {previewReadOnly} onOperationChange={(blocked) => { backupActionBusy = blocked; }}
+    voiceChangesLocked={voiceChangesLocked || busy || versionActionBusy || improvementStarting || recordingStatusUnknown ||
       isRecording || pendingLineId !== null || buildStatusUnavailable ||
       buildSnapshot?.active === true || buildSnapshot?.preview_active === true}
     {onNotice}
     onRestored={async () => {
       savedLibraryPage = null;
+      improvementTakes = {};
+      improvementAuthorized = false;
+      versionsRefreshRevision += 1;
       if (savedLibraryOpen) await loadSavedLibrary();
       await refreshLegacyProtection();
+      await refreshVoiceSelection();
+      await onMeetingVoiceChanged("Voice library restored.");
     }}
   />
 

@@ -235,21 +235,14 @@ async function main() {
       checks.long_transcript_rendered = await frame.locator('article[aria-label="You"], article[aria-label="Meeting audio"]').count() >= 30;
     } else {
       const pageVoice = frame.locator("section.ti-voice-page");
-      const choose = frame.locator("#my-voice-choose-workspace");
       const create = frame.locator("#my-voice-create-view");
       const library = frame.locator("#my-voice-library-workspace");
-      const expected = input.scenario === "my-voice-choose" ? "choose"
-        : input.scenario === "my-voice-library" ? "library" : "create";
+      const expected = input.scenario === "my-voice-choose" || input.scenario === "my-voice-library" ? "library" : "create";
       checks.my_voice_production_page = await pageVoice.count() === 1;
-      checks.my_voice_three_workspaces = await choose.count() === 1 &&
+      checks.my_voice_two_workspaces = await frame.locator("#my-voice-choose-workspace").count() === 0 &&
         await create.count() === 1 && await library.count() === 1;
-      checks.my_voice_focus_workspace = expected === "choose" ? await choose.isVisible()
-        : expected === "create" ? await create.isVisible() : await library.isVisible();
-      checks.my_voice_other_workspaces_hidden = expected === "choose"
-        ? !await create.isVisible() && !await library.isVisible()
-        : expected === "create" ? !await choose.isVisible() && !await library.isVisible()
-          : !await choose.isVisible() && !await create.isVisible();
-      checks.my_voice_active_nav = await frame.locator('nav[aria-label="My Voice workspaces"] button[aria-current="page"]').count() === 1;
+      checks.my_voice_focus_workspace = expected === "create" ? await create.isVisible() : await library.isVisible();
+      checks.my_voice_other_workspaces_hidden = expected === "create" ? !await library.isVisible() : !await create.isVisible();
       checks.my_voice_single_recording_owner = await frame.locator("section.ti-voice-page section#my-voice-create-workspace").count() === 1;
       if (input.scenario === "my-voice-record")
         checks.my_voice_record_sentence = await frame.locator('[aria-label="Recording actions"]').count() === 1 &&
@@ -262,7 +255,7 @@ async function main() {
         checks.my_voice_held_out_eight = (await create.textContent())?.includes("8 previews") === true;
       if (input.scenario === "my-voice-library")
         checks.my_voice_library_direct = await frame.locator('[aria-label="Recording library"]').count() === 1 &&
-          (await library.textContent())?.includes("Create improved version") === true;
+          (await library.textContent())?.includes("Improve Voice") === true;
       if (input.scenario === "my-voice-recovery")
         checks.my_voice_recovery_visible = (await create.textContent())?.includes("Recover for review") === true;
     }

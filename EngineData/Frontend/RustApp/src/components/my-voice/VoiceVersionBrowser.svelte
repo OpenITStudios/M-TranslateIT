@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Check, ChevronDown, History, RotateCcw } from "@lucide/svelte";
-  import { onMount, tick } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import { myVoiceBuildApi, type ActorVersionPage } from "../../app/bridge/myVoiceBuildApi";
 
   let {
@@ -9,12 +9,19 @@
     onVoiceActivated,
     onRecheck,
     openRevision = 0,
+    inline = false, visible = true, previewReadOnly = false, previewVersions = null,
+    onOperationChange,
   }: {
     voiceChangesLocked: boolean;
     onNotice: (message: string) => void;
     onVoiceActivated: (versionId: string, message?: string) => void | Promise<void>;
     onRecheck: (versionId: string) => Promise<boolean | null>;
     openRevision?: number;
+    inline?: boolean;
+    visible?: boolean;
+    previewReadOnly?: boolean;
+    previewVersions?: ActorVersionPage | null;
+    onOperationChange?: (blocked: boolean) => void;
   } = $props();
 
   let opened = $state(false);
@@ -25,14 +32,19 @@
   let error = $state(false);
   let selectionUnknown = $state(false);
   let uncertainVersionId = $state<string | null>(null);
-  let versions = $state<ActorVersionPage | null>(null);
+  let versions = $state<ActorVersionPage | null>(previewReadOnly ? previewVersions : null);
   let pendingId = $state<string | null>(null);
   let disposed = false;
   let disclosureButton: HTMLButtonElement | undefined;
   let confirmationPanel = $state<HTMLDivElement>();
 
+  $effect(() => {
+    const blocked = busy || selectionUnknown || pendingId !== null;
+    untrack(() => onOperationChange?.(blocked));
+  });
+
   async function load(more = false): Promise<void> {
-    if (busy || (more && !versions?.next_cursor)) return;
+    if (previewReadOnly || busy || (more && !versions?.next_cursor)) return;
     busy = true;
     try {
       const next = await myVoiceBuildApi.listActorVersions(
@@ -63,6 +75,14 @@
 
   $effect(() => {
     const revision = openRevision;
+    if (inline) {
+      const show = visible;
+      untrack(() => {
+        opened = show;
+        if (show && !previewReadOnly) void load();
+      });
+      return;
+    }
     if (revision <= lastOpenRevision) return;
     lastOpenRevision = revision;
     if (!opened) {
@@ -95,7 +115,7 @@
   }
 
   async function retrySelectionStatus(): Promise<void> {
-    if (busy) return;
+    if (previewReadOnly || busy) return;
     const versionId = uncertainVersionId;
     if (!versionId) return;
     busy = true;
@@ -139,7 +159,7 @@
   }
 
   async function selectVersion(versionId: string, confirmed: boolean): Promise<void> {
-    if (busy || error || selectionUnknown || voiceChangesLocked || !opened) return;
+    if (busy || error || selectionUnknown || voiceChangesLocked || !opened || previewReadOnly) return;
     if (!versions?.items.some((entry) => entry.version_id === versionId)) return;
     busy = true;
     try {
@@ -188,31 +208,29 @@
 
   onMount(() => {
     disposed = false;
-    return () => { disposed = true; };
+    return () => { disposed = true; onOperationChange?.(false); };
   });
 </script>
 
 <section class="mt-4" aria-label="Saved voice versions">
-  <button type="button"
+  {#if !inline}<button type="button"
     class="inline-flex min-h-10 items-center gap-2 rounded-[var(--ti-radius-sm)] px-2 text-left text-sm font-semibold text-[var(--ti-text-muted)] hover:bg-[var(--ti-surface-soft)] hover:text-[var(--ti-text)]"
     bind:this={disclosureButton} aria-expanded={opened} disabled={busy} onclick={toggle}>
     <History size={15} aria-hidden="true" /><span>Voice versions</span><ChevronDown size={14} aria-hidden="true" class={opened ? "rotate-180" : ""} />
-  </button>
+  </button>{/if}
 
   {#if opened}
-    <div class="ti-panel mt-3 min-w-0 p-4 sm:p-5">
-      <p class="mb-3 text-sm leading-5 text-[var(--ti-text-muted)]">
-        Previous voice versions are stored on this computer. Full model verification happens before selection. Your existing voice is preserved.
-      </p>
+    <div class="ti-panel min-w-0 p-4 sm:p-5">
+      {#if inline}<div class="mb-3 flex items-center justify-between gap-3"><span class="text-[13px] text-[var(--ti-text-muted)]">{versions ? `${versions.items.length}${versions.next_cursor ? "+" : ""} saved models` : "Saved models"}</span><button bind:this={disclosureButton} type="button" class="ti-button ti-button-secondary" disabled={busy || previewReadOnly} onclick={() => void retryVersions()}>Refresh</button></div>{/if}
 
       {#if busy}
         <p role="status" class="mb-3 text-sm text-[var(--ti-text-muted)]">
-          Checking saved voice files or switching the selected version...
+          Checking saved voices...
         </p>
       {/if}
       {#if selectionUnknown}
         <p role="alert" class="text-sm text-[var(--ti-warning)]">
-          Selection status is unknown. Check the current voice above before trying another change.
+          Selection status is unknown. Retry voice status before trying another change.
         </p>
         <button type="button" class="ti-button ti-button-secondary mb-3"
           disabled={busy} onclick={() => void retrySelectionStatus()}>Retry voice status</button>
@@ -235,9 +253,10 @@
         {#if versions.items.length === 0}
           <p class="text-sm text-[var(--ti-text-muted)]">No saved personal voice versions found yet.</p>
         {:else}
-          <div class="space-y-2">
+          <div class="divide-y divide-[var(--ti-border)] rounded-[var(--ti-radius-md)] border border-[var(--ti-border)]">
             {#each versions.items as voice (voice.version_id)}
-              <div class="flex min-w-0 flex-wrap items-start gap-3 rounded-[var(--ti-radius-md)] border border-[var(--ti-border)] p-4 sm:items-center">
+              <div class="flex min-w-0 flex-wrap items-center gap-3 p-4">
+                <span class="grid size-10 shrink-0 place-items-center rounded-[var(--ti-radius-md)] bg-[var(--ti-surface-soft)]"><History size={18} aria-hidden="true"/></span>
                 <div class="min-w-0 flex-1">
                   <p class="m-0 break-words text-[14px] font-semibold">Saved version · {voice.version_id.slice(0, 10)}</p>
                   <p class="mb-0 mt-1 text-[13px] leading-5 text-[var(--ti-text-muted)]">
@@ -252,7 +271,7 @@
                   aria-label={`Review saved voice version ${voice.version_id.slice(0, 10)} for Meeting`}
                   disabled={busy || error || voiceChangesLocked || selectionUnknown}
                   onclick={() => void selectVersion(voice.version_id, false)}>
-                  <RotateCcw size={14} /> Use version
+                  <RotateCcw size={14} /> Use Voice
                 </button>
               </div>
             {/each}

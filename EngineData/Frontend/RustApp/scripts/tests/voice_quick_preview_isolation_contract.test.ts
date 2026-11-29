@@ -55,12 +55,11 @@ test("typed Quick Preview bridge exposes only generation, cancellation and readi
   assert.doesNotMatch(preview, /get_meeting_session_status|start_meeting_translation/);
 });
 
-test("My Voice UI has one collapsible voice selector and a stage-aware recording workspace", () => {
-  const selector = readFileSync(new URL("../../src/components/my-voice/BuiltinVoicePicker.svelte", import.meta.url), "utf8");
-  assert.match(selector, /Current Voice/);
-  assert.match(selector, /aria-expanded={choicesOpen \|\| builtinPendingId !== null}/);
-  assert.match(selector, /hidden={!choicesOpen && !builtinPendingId}/);
-  assert.match(recordingUi, /Create My Voice/);
+test("My Voice uses the shared voice selector outside its stage-aware recording workspace", () => {
+  const selector = readFileSync(new URL("../../src/components/layout/meetingVoiceSelection.svelte.ts", import.meta.url), "utf8");
+  assert.match(selector, /class MeetingVoiceSelection/);
+  assert.doesNotMatch(recordingUi, /<BuiltinVoicePicker/);
+  assert.match(recordingUi, /Create Voice/);
   assert.match(recordingUi, /const activeStage = \$derived/);
   assert.match(recordingUi, /hidden={!showRecordPanel}/);
   assert.match(recordingUi, /hidden={!showBuildPanel}/);
@@ -72,7 +71,8 @@ test("My Voice UI has one collapsible voice selector and a stage-aware recording
   assert.match(recordingUi, /You don't have to record all \{recordingState\.lines\.length\} sentences\./);
   assert.doesNotMatch(recordingUi, /You don't have to record all 128/);
   assert.match(status, /takes\.len\(\) <= MAX_TRAINING_TAKES/);
-  assert.match(recordingUi, /!buildSnapshot\.can_build/);
+  assert.match(recordingUi, /buildSnapshot\.can_build/);
+  assert.match(recordingUi, /buildSnapshot\.can_build && !buildSnapshot\.active/);
   assert.match(recordingUi, /buildSnapshot\.minimum_duration_ms/);
 });
 
@@ -268,26 +268,15 @@ test("review playback hashes the actual returned WAV and never accepts a stale c
   assert.ok(ended.indexOf("audio !== player") < ended.indexOf("reviewedLineIds ="));
 });
 
-test("My Voice puts the compact current Meeting voice above an accessible three-stage workspace and advanced libraries below it", () => {
+test("My Voice keeps the accessible three-stage workspace separate from the library", () => {
   const page = readFileSync(new URL("../../src/pages/MyVoice.svelte", import.meta.url), "utf8");
-  const picker = readFileSync(new URL("../../src/components/my-voice/BuiltinVoicePicker.svelte", import.meta.url), "utf8");
   const versions = readFileSync(new URL("../../src/components/my-voice/VoiceVersionBrowser.svelte", import.meta.url), "utf8");
-
-  const current = page.indexOf("<BuiltinVoicePicker");
   const create = page.indexOf('aria-labelledby="my-voice-create-title"');
-  const library = page.indexOf('aria-label="Recording library"');
+  const library = page.indexOf('id="my-voice-library-workspace"');
   const history = page.indexOf("<VoiceVersionBrowser");
   const backup = page.indexOf("<VoiceBackupRestore");
-  assert.ok(current >= 0 && current < create, "current voice stays above creation");
-  assert.ok(create < library && library < history && history < backup,
-    "record/create/review must precede secondary saved-version and backup controls");
-  assert.match(picker, /Current Voice/);
-  assert.match(picker, /border-b border-\[var\(--ti-border\)\] px-0 pb-5/);
-  assert.match(picker, /onPreview=|onSelect|onConfirm/);
-  assert.match(page, /onPreview=\{previewBuiltin\}/);
-  assert.match(page, /onSelect=\{selectBuiltin\}/);
-  assert.match(page, /onConfirm=\{confirmPendingBuiltin\}/);
-  assert.match(page, /onSelectPersonal=\{selectStoredPersonalVoice\}/);
+  assert.ok(create >= 0 && create < library && library < history && history < backup);
+  assert.doesNotMatch(page, /<BuiltinVoicePicker/);
   assert.match(page, /onVoiceActivated=\{async \(versionId, message\)/);
   assert.match(versions, /<details class="mt-2 text-xs/);
   assert.match(versions, /\{voice\.version_id\}<\/code>/);
