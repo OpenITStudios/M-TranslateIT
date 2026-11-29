@@ -258,6 +258,9 @@ pub(super) fn required_resource_failure(
     if failed(super::playback_runtime::playback_owner_healthy(generation, session_id)) {
         return Some("meeting_playback:required_owner_failed");
     }
+    if failed(super::super::helper_bridge::meeting_helper_healthy(generation, session_id)) {
+        return Some("helper_bridge:required_meeting_binding_unavailable");
+    }
     None
 }
 
@@ -279,6 +282,12 @@ pub(super) fn status_from_report(
     let failure = snapshot.and_then(required_live_resource_failure);
     let mut outbound = current_outbound_status();
     if let Some(reason) = failure {
+        preflight.ready_for_start = false;
+        preflight.start_eligible = false;
+        if reason == "helper_bridge:required_meeting_binding_unavailable" {
+            preflight.functional_outbound_ready = false;
+            preflight.functional_outbound_verified_unix_ms = None;
+        }
         outbound.stage = "attention_needed".into();
         outbound.last_stage_ok = false;
         outbound.blocker = reason.into();
@@ -306,7 +315,7 @@ pub(super) fn status_from_report(
             .unwrap_or(false),
         capture_active: snapshot
             .map(|value| value.live_capture_stream_active)
-            .unwrap_or(false),
+            .unwrap_or(false) && failure != Some("live_capture:required_owner_failed"),
         owner_id: snapshot.map(|value| value.owner_id.clone()),
         blocker: if failure.is_some() { "meeting_session:required_resource_failed".into() } else { report.blocker },
         note: if let Some(reason) = failure {
@@ -320,13 +329,30 @@ pub(super) fn status_from_report(
     }
 }
 
+// Keep the generation-bound setup observation, but never reuse its
+// historical helper readiness as a current native capability receipt.
+fn refresh_cached_helper(preflight: &mut MeetingSessionPreflightStatus, helper: &HelperBridgeStatus) {
+    preflight.helper_ready = helper.state == "ready";
+    preflight.provider_ready = helper.provider_ready;
+    preflight.models_ready = preflight.helper_ready && preflight.provider_ready;
+    preflight.functional_outbound_ready = preflight.models_ready && helper.functional_outbound_ready;
+    preflight.functional_outbound_verified_unix_ms = helper.functional_outbound_verified_unix_ms;
+    preflight.ready_for_start = preflight.start_eligible && preflight.functional_outbound_ready;
+}
+
 fn preflight_for_report(
     report: &RuntimeSessionStateReport,
+    observed_helper: Option<&HelperBridgeStatus>,
     build: impl FnOnce() -> MeetingSessionPreflightStatus,
 ) -> MeetingSessionPreflightStatus {
     if let Some(snapshot) = report.snapshot.as_ref() {
         if snapshot.owner_id == APPLICATION_MEETING_OWNER_ID {
-            if let Some(cached) = current_start_preflight(snapshot.generation) {
+            if let Some(mut cached) = current_start_preflight(snapshot.generation) {
+                if let Some(helper) = observed_helper {
+                    refresh_cached_helper(&mut cached, helper);
+                } else {
+                    refresh_cached_helper(&mut cached, &get_helper_bridge_status());
+                }
                 return cached;
             }
         }
@@ -337,7 +363,7 @@ fn preflight_for_report(
 // Reuse the same generation-bound preflight projection for read-only status
 // and duplicate Start; never run a fresh Start transaction for Live reporting.
 pub(super) fn status_for_report(report: RuntimeSessionStateReport) -> MeetingSessionStatus {
-    let preflight = preflight_for_report(&report, build_preflight);
+    let preflight = preflight_for_report(&report, None, build_preflight);
     status_from_report(report, preflight)
 }
 
@@ -351,7 +377,7 @@ pub(super) fn current_status_from_observations(
     helper: &HelperBridgeStatus,
 ) -> MeetingSessionStatus {
     let report = latest_runtime_session_state();
-    let preflight = preflight_for_report(&report, ||
+    let preflight = preflight_for_report(&report, Some(helper), ||
         build_preflight_from_observations(input, admission, Some(helper), get_virtual_mic_route_selection()).0);
     status_from_report(report, preflight)
 }

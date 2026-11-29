@@ -344,6 +344,22 @@ impl HelperBridgeRuntime {
         }
     }
 
+    // Borrow the existing exact Meeting binding; never infer residency from
+    // a cold, initialized helper lifecycle or a diagnostic cache.
+    pub(super) fn meeting_voice_actor_token(&self, generation: u64, session_id: &str) -> Option<&str> {
+        #[cfg(windows)]
+        {
+            let native = self.native_inference.as_ref()?;
+            let binding = native.native_voice.as_ref()?;
+            (self.native_lifecycle_ready() && self.provider_ready && native.owner.is_available()
+                && native.session_id.as_deref() == Some(session_id)
+                && binding.generation == Some(generation))
+                .then_some(binding.actor_token.as_str())
+        }
+        #[cfg(not(windows))]
+        { let _ = (generation, session_id); None }
+    }
+
     pub(super) fn has_meeting_resources(&self) -> bool {
         self.pending_meeting_cleanup_session_id.is_some()
             || self.active_meeting_session_id.is_some()

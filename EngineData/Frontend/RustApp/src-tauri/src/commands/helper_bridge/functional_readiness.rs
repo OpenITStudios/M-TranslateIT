@@ -75,6 +75,17 @@ pub fn required_outbound_voice_actor_token(meeting_generation: u64) -> Option<St
         .map(|cached| cached.actor_token.clone())
 }
 
+pub(super) fn meeting_functional_binding_matches(
+    generation_token: u64, meeting_generation: u64, actor_token: &str,
+) -> bool {
+    generation_token != 0 && meeting_generation != 0 && !actor_token.is_empty()
+        && required_outbound_functional_readiness_store().lock().map(|guard| {
+            guard.as_ref().is_some_and(|cached| cached.generation_token == generation_token
+                && cached.meeting_generation == meeting_generation
+                && cached.actor_token == actor_token && cached.verified_unix_ms > 0)
+        }).unwrap_or(false)
+}
+
 pub(super) fn invalidate_required_outbound_ai_readiness() {
     if let Ok(mut guard) = required_outbound_functional_readiness_store().lock() {
         *guard = None;

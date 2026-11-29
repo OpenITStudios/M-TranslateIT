@@ -288,6 +288,17 @@ fn status_lock_busy() -> HelperBridgeStatus {
     }
 }
 
+// Same lock order as status decoration and native receipt publication.
+pub(super) fn meeting_helper_healthy(generation: u64, session_id: &str) -> Option<bool> {
+    let host = match runtime().try_lock() {
+        Ok(host) => host,
+        Err(TryLockError::WouldBlock) => return None,
+        Err(TryLockError::Poisoned(_)) => return Some(false),
+    };
+    Some(host.meeting_voice_actor_token(generation, session_id).is_some_and(|token|
+        functional_readiness::meeting_functional_binding_matches(host.generation_token, generation, token)))
+}
+
 pub fn get_helper_bridge_status() -> HelperBridgeStatus {
     // Routine state observations are not lifecycle transitions. Do not
     // discover paths or write a log file on every snapshot/reconciliation.

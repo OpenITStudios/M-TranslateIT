@@ -150,8 +150,22 @@ test("native recovery status cannot publish cached Start readiness", () => {
   assert.match(projection, /"ownership_unknown" => \([\s\S]*?"runtime_session:state_lock_failed"/);
   assert.match(projection, /preflight\.ready_for_start = false;\s*preflight\.start_eligible = false;/);
   assert.match(projection, /report\.has_active_session \|\| report\.blocker == "runtime_session:state_lock_failed"[\s\S]*?"ownership_unknown"\.to_string\(\)/);
-  assert.match(projection, /constrain_recovery_preflight\(&mut preflight, &lifecycle\);\s*MeetingSessionStatus \{/);
-  assert.doesNotMatch(projection, /functional_outbound_ready = false/);
+  assert.match(projection, /constrain_recovery_preflight\(&mut preflight, &lifecycle\);[\s\S]*?MeetingSessionStatus \{/);
+  const recovery = projection.slice(0, projection.indexOf("fn required_live_resource_failure("));
+  assert.doesNotMatch(recovery, /functional_outbound_ready = false/);
+});
+
+test("live readiness uses current helper observations and exact resident voice authority", () => {
+  assert.match(rustPreflight, /if let Some\(mut cached\) = current_start_preflight\(snapshot.generation\)[\s\S]*?refresh_cached_helper\(&mut cached, helper\)/);
+  assert.match(rustPreflight, /preflight_for_report\(&report, Some\(helper\)/);
+  assert.match(rustPreflight, /preflight.functional_outbound_ready = preflight.models_ready && helper.functional_outbound_ready/);
+  assert.match(rustPreflight, /if failed\(super::super::helper_bridge::meeting_helper_healthy\(generation, session_id\)\)/);
+  assert.match(rustPreflight, /if original \{[\s\S]*?return failed\(crate::engine::audio::meeting_output::original_voice_output_healthy/);
+  const bridge = readFileSync(new URL("../../src-tauri/src/commands/helper_bridge.rs", import.meta.url), "utf8");
+  const health = bridge.slice(bridge.indexOf("pub(super) fn meeting_helper_healthy("), bridge.indexOf("pub fn get_helper_bridge_status("));
+  assert.match(health, /Err\(TryLockError::WouldBlock\) => return None/);
+  assert.match(health, /meeting_voice_actor_token\(generation, session_id\)[\s\S]*?meeting_functional_binding_matches\(host.generation_token, generation, token\)/);
+  assert.doesNotMatch(health, /run_required_outbound_ai_probe|start_helper_bridge/);
 });
 
 test("source changes are disabled during cleanup and unknown Meeting ownership", () => {
