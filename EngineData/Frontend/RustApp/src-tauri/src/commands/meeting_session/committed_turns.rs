@@ -646,6 +646,23 @@ pub(super) fn commit_meeting_turn(
     accepted
 }
 
+// Both lanes promote terminal native translation receipts through the same
+// canonical turn owner. Incoming deferral/expiry is handled before this call.
+// A rejected commit never returns text that could reach voice synthesis.
+pub(super) fn commit_meeting_translation_response<'a>(
+    turn: super::MeetingTurnIdentity<'_>,
+    response: &'a super::HelperBridgeWorkerResponse,
+    source_language: &str,
+    target_language: &str,
+) -> Result<Option<&'a str>, String> {
+    let outcome = super::classify_meeting_translation_response(response, source_language, target_language);
+    let committed = finish_meeting_turn_translation(
+        turn.session_id, turn.event_sequence, turn.generation, turn.utterance_id,
+        turn.lane(), outcome.as_ref().ok().copied(),
+    );
+    outcome.map(|text| committed.then_some(text))
+}
+
 pub(super) fn finish_meeting_turn_translation(
     session_id: &str,
     sequence: u64,

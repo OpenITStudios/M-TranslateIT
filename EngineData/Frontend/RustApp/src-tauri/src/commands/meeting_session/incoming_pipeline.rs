@@ -2,7 +2,7 @@ use crate::engine::audio::finalized_utterance::FinalizedMeetingUtterance;
 use crate::engine::runtime_settings::load_settings_with_admission;
 
 use super::committed_turns::{
-    commit_meeting_turn, finish_meeting_turn_translation,
+    commit_meeting_turn, commit_meeting_translation_response, finish_meeting_turn_translation,
 };
 use super::incoming_deferred::{
     deferred_expiration, enqueue_deferred_incoming,
@@ -11,8 +11,7 @@ use super::incoming_deferred::{
     take_due_deferred_incoming, DeferredIncomingJob, DeferredIncomingStage,
     MAX_DEFERRED_INCOMING,
 };
-use super::{incoming_session_is_eligible, classify_meeting_asr_response,
-    classify_meeting_translation_response, MeetingTurnIdentity};
+use super::{incoming_session_is_eligible, classify_meeting_asr_response, MeetingTurnIdentity};
 use super::session_state::update_incoming_status;
 use super::super::helper_bridge::{
     incoming_deferred_for_required_outbound, send_helper_worker_pcm_task, send_helper_meeting_translation,
@@ -279,14 +278,11 @@ fn translate_and_commit_incoming_transcript(
         );
         return true;
     }
-    let translated_text = match classify_meeting_translation_response(
-        &translation, &source_language, &target_language,
+    let committed = match commit_meeting_translation_response(
+        turn, &translation, &source_language, &target_language,
     ) {
-        Ok(text) => text,
+        Ok(text) => text.is_some(),
         Err(blocker) => {
-            let _ = finish_meeting_turn_translation(
-                session_id, event_sequence, None, utterance_id, "incoming", None,
-            );
             update_incoming_status(
                 session_id,
                 "degraded",
@@ -297,9 +293,6 @@ fn translate_and_commit_incoming_transcript(
             return false;
         }
     };
-    let committed = finish_meeting_turn_translation(
-        session_id, event_sequence, None, utterance_id, "incoming", Some(translated_text),
-    );
     update_incoming_status(
         session_id,
         if committed { "listening" } else { "degraded" },

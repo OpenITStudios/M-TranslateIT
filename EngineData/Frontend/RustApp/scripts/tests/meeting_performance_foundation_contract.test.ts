@@ -238,6 +238,21 @@ test("finalization checks only the required signal and clipping evidence before 
   assert.doesNotMatch(check, /frame_metrics\(|AudioEvidenceReport::from_samples/);
 });
 
+test("terminal translation shares one validated promotion and preserves lane-specific deferral", () => {
+  const turns = source("src-tauri/src/commands/meeting_session/committed_turns.rs");
+  const incoming = source("src-tauri/src/commands/meeting_session/incoming_pipeline.rs");
+  const promotion = turns.slice(turns.indexOf("pub(super) fn commit_meeting_translation_response<"), turns.indexOf("pub(super) fn finish_meeting_turn_translation("));
+  assert.match(promotion, /classify_meeting_translation_response\(response, source_language, target_language\)/);
+  assert.equal([...promotion.matchAll(/finish_meeting_turn_translation\(/g)].length, 1);
+  assert.match(promotion, /turn\.lane\(\), outcome\.as_ref\(\)\.ok\(\)\.copied\(\)/);
+  assert.match(promotion, /outcome\.map\(\|text\| committed\.then_some\(text\)\)/);
+  const mt = incoming.slice(incoming.indexOf("fn translate_and_commit_incoming_transcript("));
+  assert.ok(mt.indexOf("commit_meeting_translation_response(") > mt.indexOf("incoming_deferred_for_required_outbound(&translation)"));
+  assert.match(mt, /Ok\(text\) => text\.is_some\(\)/);
+  assert.match(outbound, /commit_meeting_translation_response\(turn, &translation, "id", "en"\)[\s\S]*?Ok\(Some\(text\)\) => text,[\s\S]*?Ok\(None\) => \{/);
+  assert.doesNotMatch(incoming + outbound, /classify_meeting_translation_response\(/);
+});
+
 test("Meeting critical path borrows session authority without building diagnostic reports", () => {
   const meeting = source("src-tauri/src/commands/meeting_session.rs");
   const phase = meeting.slice(meeting.indexOf("fn generation_in_phase("), meeting.indexOf("fn process_authoritative_finalized_outbound_pcm("));

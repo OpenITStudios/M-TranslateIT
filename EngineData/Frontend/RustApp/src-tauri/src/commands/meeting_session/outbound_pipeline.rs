@@ -7,7 +7,7 @@ use crate::engine::paths::ProjectPaths;
 use crate::engine::audio::original_voice_pcm;
 
 use super::committed_turns::{
-    commit_meeting_turn, finish_meeting_turn_translation,
+    commit_meeting_turn, commit_meeting_translation_response,
     update_committed_turn_delivery_state,
     update_committed_turn_outbound_timing,
 };
@@ -18,7 +18,7 @@ use super::super::helper_bridge::{
 };
 use crate::engine::audio::finalized_utterance::FinalizedMeetingUtterance;
 use super::{
-    generation_is_live, classify_meeting_asr_response, classify_meeting_translation_response,
+    generation_is_live, classify_meeting_asr_response,
     worker_blocker, worker_number,
     MeetingOutboundProcessResult, MeetingTurnIdentity,
 };
@@ -359,12 +359,9 @@ fn process_outbound_transcript(
     if !generation_is_live(generation) || !original_voice_pcm::translated_epoch_matches(generation, source_epoch) {
         return stale_outbound_result(generation, session_id, event_sequence, utterance_id);
     }
-    let translated_text = match classify_meeting_translation_response(&translation, "id", "en") {
-        Ok(text) => text,
+    let translated_text = match commit_meeting_translation_response(turn, &translation, "id", "en") {
+        Ok(Some(text)) => text,
         Err(blocker) => {
-            let _ = finish_meeting_turn_translation(
-                session_id, event_sequence, Some(generation), utterance_id, "you", None,
-            );
             update_outbound_status(
                 generation,
                 session_id,
@@ -386,26 +383,24 @@ fn process_outbound_transcript(
                 runtime_claim: "meeting_outbound_translation_failed_before_output".to_string(),
             };
         }
+        Ok(None) => {
+            update_outbound_status(
+                generation, session_id, "attention_needed", event_sequence, false, false,
+                "meeting_outbound:translation_record_failed",
+                "Translated speech could not be committed to its original source turn; playback was blocked.",
+            );
+            return MeetingOutboundProcessResult {
+                ok: false,
+                delivered: false,
+                state: "translation_record_failed".to_string(),
+                blocker: "meeting_outbound:translation_record_failed".to_string(),
+                note: "Translation was not linked to an authoritative source turn.".to_string(),
+                generation,
+                utterance_sequence: event_sequence,
+                runtime_claim: "meeting_outbound_translation_not_committed".to_string(),
+            };
+        }
     };
-    if !finish_meeting_turn_translation(
-        session_id, event_sequence, Some(generation), utterance_id, "you", Some(translated_text),
-    ) {
-        update_outbound_status(
-            generation, session_id, "attention_needed", event_sequence, false, false,
-            "meeting_outbound:translation_record_failed",
-            "Translated speech could not be committed to its original source turn; playback was blocked.",
-        );
-        return MeetingOutboundProcessResult {
-            ok: false,
-            delivered: false,
-            state: "translation_record_failed".to_string(),
-            blocker: "meeting_outbound:translation_record_failed".to_string(),
-            note: "Translation was not linked to an authoritative source turn.".to_string(),
-            generation,
-            utterance_sequence: event_sequence,
-            runtime_claim: "meeting_outbound_translation_not_committed".to_string(),
-        };
-    }
 
     update_outbound_status(
         generation,
