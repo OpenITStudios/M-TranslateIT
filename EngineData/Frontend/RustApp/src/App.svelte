@@ -64,6 +64,7 @@ import { discardLegacyOverlayCaption } from "./app/runtime/translationOverlaySta
   let selectedSurface = $state<"recent" | "project">("recent");
   let library = $state<MeetingLibrary | null>(null);
   let libraryBusy = $state(false);
+  let libraryReadRevision = 0;
   let settingsTab = $state<"meeting" | "translation" | "saved-data">("meeting");
   let muteBusy = $state(false);
   let voiceSelectionRevision = $state(0);
@@ -206,9 +207,23 @@ import { discardLegacyOverlayCaption } from "./app/runtime/translationOverlaySta
   }
 
   async function refreshMeetingLibrary(): Promise<void> {
-    const result = await runtimeApi.listMeetingLibrary();
-    library = result;
-    reconcileSelectedMeetingLocation(result);
+    const revision = ++libraryReadRevision;
+    try {
+      const result = await runtimeApi.listMeetingLibrary();
+      if (revision !== libraryReadRevision) return;
+      // A failed bridge fallback is not proof that the archive is empty.
+      // Keep the last observed list read-only until a fresh read succeeds.
+      if (!result.ok && result.revision <= 0 && result.sessions.length === 0 && library) {
+        library = { ...library, ok: false, message: result.message };
+        return;
+      }
+      library = result;
+      reconcileSelectedMeetingLocation(result);
+    } catch {
+      if (revision !== libraryReadRevision) return;
+      library = { ...(library ?? { revision: 0, projects: [], sessions: [], active_write_errors: 0 }),
+        ok: false, message: "Meeting library could not be checked. Retry the read." };
+    }
   }
 
   async function changeMeetingLibrary(change: Omit<MeetingLibraryChange, "expectedRevision">): Promise<boolean> {
@@ -217,6 +232,7 @@ import { discardLegacyOverlayCaption } from "./app/runtime/translationOverlaySta
       return false;
     }
     libraryBusy = true;
+    libraryReadRevision++; // Fence reads started before the mutation.
     try {
       const result = await runtimeApi.updateMeetingLibrary({ ...change, expectedRevision: library.revision });
       if (!result.ok) {
@@ -224,6 +240,7 @@ import { discardLegacyOverlayCaption } from "./app/runtime/translationOverlaySta
         await refreshMeetingLibrary();
         return false;
       }
+      libraryReadRevision++; // The accepted write supersedes pending reads.
       library = result;
       reconcileSelectedMeetingLocation(result);
       setNotice("Meeting library updated.");
@@ -238,6 +255,7 @@ import { discardLegacyOverlayCaption } from "./app/runtime/translationOverlaySta
   async function deleteMeetingChannel(id: string): Promise<boolean> {
     if (libraryBusy || !library?.ok || !library.sessions.some(s => s.session_id === id)) return false;
     libraryBusy = true;
+    libraryReadRevision++; // Fence reads started before the mutation.
     try {
       const result = await runtimeApi.deleteSavedMeetingTranscript(id);
       await refreshMeetingLibrary();
@@ -759,6 +777,7 @@ import { discardLegacyOverlayCaption } from "./app/runtime/translationOverlaySta
       onOpenSession={openMeetingSession}
       onLibraryChange={changeMeetingLibrary}
       onDeleteSession={deleteMeetingChannel}
+      onRefreshLibrary={refreshMeetingLibrary}
       onSettingsTab={openSettingsTab}
       onToggleMute={toggleMeetingMute}
       onSettingsChange={applySettings}

@@ -67,3 +67,10 @@ test("finishing or deferring setup returns to Meeting without claiming readiness
   assert.match(entry, /await refreshSnapshot/);
   assert.doesNotMatch(entry, /destination|text/);
 });
+
+test("unverified setup mutations require fresh readback and unsafe mic choices are disabled", () => {
+  assert.match(firstSetup, /if \(!result\.ok\) \{\s*setupReadState = "unavailable"/);
+  assert.match(firstSetup, /if \(busy \|\| setupReadState !== "verified" \|\| !devices\?\.ok \|\| selectedMicrophoneUnsafe\) return/);
+  assert.match(firstSetup, /devices\?\.ambiguous_input_names\.includes\(device\.name\)/);
+  assert.match(firstSetup, /current\.selected_voice_kind === "built_in" && current\.selected_builtin_voice_id === voiceId/);
+});

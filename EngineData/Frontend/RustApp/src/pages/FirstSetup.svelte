@@ -61,6 +61,11 @@
   const microphoneSelectionPending = $derived(
     selectedMicrophone.trim() !== String(settings.audio.input_device_id ?? "").trim(),
   );
+  const selectedMicrophoneUnsafe = $derived(Boolean(selectedMicrophone &&
+    (devices?.ambiguous_input_names.includes(selectedMicrophone)
+      || routeStatus?.selected_input_device === selectedMicrophone
+      || !devices?.input_devices.some(device => deviceId(device) === selectedMicrophone))));
+
 
   function microphoneDevices() {
     return devices?.input_devices ?? [];
@@ -202,6 +207,7 @@
     try {
       const result = await runtimeApi.saveSettings(candidate, expected);
       if (!result.ok) {
+        setupReadState = "unavailable";
         message = result.message || "Setup settings changed. Refresh setup before saving.";
         return false;
       }
@@ -219,7 +225,7 @@
       settings = cloneSettings(savedSettings);
       return true;
     } catch {
-      if (savedByNative) setupReadState = "unavailable";
+      setupReadState = "unavailable";
       message = savedByNative
         ? "Setup save was acknowledged, but its current settings could not be read back. Select Check setup status before another change."
         : "Couldn't verify whether setup progress was saved. Check the current setup status before trying again.";
@@ -261,7 +267,7 @@
   }
 
   async function saveSelectedMicrophone(): Promise<void> {
-    if (busy) return;
+    if (busy || setupReadState !== "verified" || !devices?.ok || selectedMicrophoneUnsafe) return;
     const candidate = selectedMicrophone.trim() || null;
     let savedByNative = false;
 
@@ -269,8 +275,14 @@
     message = "Checking microphone...";
     try {
       const result = await runtimeProductFacade.selectProductAudioDevice("microphone", candidate, settings);
-      settings = cloneSettings(result.settings);
       message = result.message;
+      if (!result.ok) {
+        // The facade may return the previous settings after a lost receipt.
+        // Require readback before another mutation or Continue.
+        setupReadState = "unavailable";
+        return;
+      }
+      settings = cloneSettings(result.settings);
       if (result.ok) {
         savedByNative = true;
         selectedMicrophone = String(settings.audio.input_device_id ?? "");
@@ -280,6 +292,7 @@
           : "Windows acknowledged the microphone selection, but setup status could not be verified. Select Check selection.";
       }
     } catch {
+      setupReadState = "unavailable";
       message = savedByNative
         ? "The microphone selection was acknowledged, but the display could not refresh. Select Check selection."
         : "Couldn't verify whether the microphone changed. Select Check selection before trying again.";
@@ -376,7 +389,7 @@
   }
 
   async function selectBuiltin(voiceId: BuiltinVoiceId, confirmed = false): Promise<void> {
-    if (busy) return;
+    if (busy || setupReadState !== "verified") return;
     let selectedByNative = false;
     busy = true;
     message = `Selecting ${builtinLabel(voiceId)}...`;
@@ -389,17 +402,33 @@
       }
       builtinPendingId = null;
       message = result.message;
+      if (result.state === "frontend_bridge_error" || result.build.phase === "unavailable") {
+        setupReadState = "unavailable";
+        return;
+      }
       if (result.ok) {
         selectedByNative = true;
         await runtimeProductFacade.runProductSetupAction("check-readiness");
         await refreshSnapshot();
-        message = setupReadState === "verified"
-          ? `${builtinLabel(voiceId)} is selected.`
-          : "The voice selection was acknowledged, but setup status could not be verified. Select Check Again.";
+        if (setupReadState === "verified") {
+          const current = await myVoiceBuildApi.getStatus();
+          if (current.phase === "unavailable" || current.selected_voice_kind === "unknown") {
+            setupReadState = "unavailable";
+          } else if (current.selected_voice_kind === "built_in" && current.selected_builtin_voice_id === voiceId) {
+            message = `${builtinLabel(voiceId)} is selected.`;
+            return;
+          } else {
+            message = "The selected voice changed. Review the current voice before continuing.";
+            setupReadState = "unavailable";
+            return;
+          }
+        }
+        message = "The voice selection was acknowledged, but setup status could not be verified. Select Check setup status.";
       }
     } catch {
+      setupReadState = "unavailable";
       message = selectedByNative
-        ? "The voice selection was acknowledged, but its current setup status could not be checked. Select Check Again."
+        ? "The voice selection was acknowledged, but its current setup status could not be checked. Select Check setup status."
         : "Couldn't verify whether the Meeting voice changed. Select Check Again before selecting another voice.";
     } finally {
       busy = false;
@@ -462,7 +491,7 @@
         <p class="m-0 text-sm leading-6 text-[var(--ti-text-muted)]"
           role={setupReadState === "unavailable" ? "alert" : "status"}>
           {setupReadState === "unavailable"
-            ? "Saved setup status could not be verified. Select Check setup status to retry. No settings were replaced."
+            ? "Saved setup status could not be verified. Select Check setup status before changing it again."
             : "Checking saved engine settings before setup can continue."}
         </p>
         <button type="button" class="ti-button ti-button-secondary" aria-busy={checkingSetup}
@@ -508,14 +537,14 @@
             <select class="ti-field min-h-11 px-3" disabled={busy || microphonesLoading || !devices?.ok || setupReadState !== "verified"} value={selectedMicrophone} onchange={(event) => { selectedMicrophone = selectValue(event); }}>
               <option value="">Windows Default</option>
               {#each microphoneDevices() as device (deviceId(device))}
-                <option value={deviceId(device)}>{device.name}{device.is_default ? " · Windows default" : ""}</option>
+                <option value={deviceId(device)} disabled={devices?.ambiguous_input_names.includes(device.name) || routeStatus?.selected_input_device === device.name}>{device.name}{devices?.ambiguous_input_names.includes(device.name) ? " · ambiguous" : routeStatus?.selected_input_device === device.name ? " · virtual output (not a spoken mic)" : device.is_default ? " · Windows default" : ""}</option>
               {/each}
               {#if savedMicrophoneMissing()}
                 <option value={currentMicrophoneId()}>{currentMicrophoneId()} · unavailable</option>
               {/if}
             </select>
           </label>
-          <button type="button" class="ti-button ti-button-secondary" disabled={busy || microphonesLoading || !devices?.ok || setupReadState !== "verified"} onclick={() => void saveSelectedMicrophone()}>Use this microphone</button>
+          <button type="button" class="ti-button ti-button-secondary" disabled={busy || microphonesLoading || !devices?.ok || setupReadState !== "verified" || selectedMicrophoneUnsafe} onclick={() => void saveSelectedMicrophone()}>Use this microphone</button>
         </div>
         <div class="flex flex-wrap items-center justify-between gap-3">
           {#if microphonesLoading}

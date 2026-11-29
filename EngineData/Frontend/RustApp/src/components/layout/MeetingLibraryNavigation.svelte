@@ -6,7 +6,7 @@
 
   let {
     library, selectedSessionId, liveSessionId = null, selectedSurface = "recent",
-    onOpenSession, onChange, onDeleteSession,
+    onOpenSession, onChange, onDeleteSession, onRefreshLibrary,
   }: {
     library: MeetingLibrary | null;
     selectedSessionId: string | null;
@@ -15,6 +15,7 @@
     onOpenSession: (sessionId: string, surface: "recent" | "project") => void;
     onChange: (change: Omit<MeetingLibraryChange, "expectedRevision">) => Promise<boolean>;
     onDeleteSession: (sessionId: string) => Promise<boolean>;
+    onRefreshLibrary?: () => Promise<void>;
   } = $props();
 
   type Edit = { kind: "create_project" | "rename_project" | "rename_meeting"; id: string };
@@ -25,6 +26,14 @@
   let moving = $state<string | null>(null);
   let confirmingDelete = $state<string | null>(null);
   let busy = $state(false);
+  let retrying = $state(false);
+
+  async function retryLibrary(): Promise<void> {
+    if (busy || retrying || !onRefreshLibrary) return;
+    retrying = true;
+    try { await onRefreshLibrary(); }
+    finally { retrying = false; }
+  }
   let returnFocus = $state<HTMLButtonElement | null>(null);
   let fallbackFocus = $state<HTMLButtonElement | null>(null);
   let editInput = $state<HTMLInputElement | null>(null);
@@ -286,8 +295,12 @@
 {:else}
   {#if !library.ok}
     <p class="mx-3 my-3 text-[12px] leading-5 text-[var(--ti-warning)]" role="status">
-      {library.message || "Meeting metadata unavailable. Archived sessions remain accessible."}
+      {library.message || "Meeting library could not be verified."}
     </p>
+    {#if onRefreshLibrary}
+      <button type="button" class="ti-library-view-all mx-3" disabled={busy || retrying}
+        onclick={() => void retryLibrary()}>{retrying ? "Checking..." : "Retry library"}</button>
+    {/if}
   {/if}
   <div class="mt-5">
     <div class="flex items-center justify-between gap-2 px-2">
@@ -298,7 +311,7 @@
         onclick={() => { if (!busy) { clearMenus(); showAllRecent = !showAllRecent; } }}>{showAllRecent ? "Show Less" : "View All"}</button>
     </div>
     {#if recent.length === 0}
-      <p class="mx-3 my-2 text-[12px] text-[var(--ti-text-soft)]">No recent meetings</p>
+      <p class="mx-3 my-2 text-[12px] text-[var(--ti-text-soft)]">{library.ok ? "No recent meetings" : "Recent Meetings unavailable"}</p>
     {:else}
       {#each recent as session (session.session_id)}
         {@render meetingRow(session, "recent")}
@@ -312,7 +325,7 @@
   </div>
   {@render actionEditor("create_project")}
   {#if library.projects.length === 0}
-    <p class="mx-3 my-2 text-[12px] text-[var(--ti-text-soft)]">No projects yet. Use + to create one.</p>
+    <p class="mx-3 my-2 text-[12px] text-[var(--ti-text-soft)]">{library.ok ? "No projects yet. Use + to create one." : "Projects unavailable"}</p>
   {/if}
   <div class="ti-library-channel mt-2">
     <button type="button" class="ti-channel-item min-w-0 flex-1" aria-expanded={!uncategorizedCollapsed}

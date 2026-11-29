@@ -472,3 +472,13 @@ test("Live transcript follows updated turn content and scopes copy feedback", ()
   assert.match(live, /revision !== copyRevision \|\| status\.session_id !== sessionId/);
   assert.match(live, /onDestroy\(\(\) => \{[\s\S]*?clearTimeout\(copyTimer\)/);
 });
+
+test("library read failures preserve a read-only observed list and expose explicit retry", () => {
+  const app = readFileSync(new URL("../../src/App.svelte", import.meta.url), "utf8");
+  const nav = readFileSync(new URL("../../src/components/layout/MeetingLibraryNavigation.svelte", import.meta.url), "utf8");
+  assert.match(app, /revision !== libraryReadRevision/);
+  assert.match(app, /library = \{ \.\.\.library, ok: false, message: result\.message \}/);
+  assert.match(app, /libraryReadRevision\+\+; \/\/ The accepted write supersedes pending reads/);
+  assert.match(nav, /Retry library/);
+  assert.match(nav, /library\.ok \? "No recent meetings" : "Recent Meetings unavailable"/);
+});

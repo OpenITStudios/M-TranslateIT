@@ -18,7 +18,7 @@
     onMeetingSection, onSettingsTab, onToggleMute, onSettingsChange,
     onRefresh, onNotice,
     library = null, selectedSessionId = null, liveSessionId = null, selectedSurface = "recent",
-    onOpenSession, onLibraryChange, onDeleteSession,
+    onOpenSession, onLibraryChange, onDeleteSession, onRefreshLibrary,
   }: {
     active: AppRoute;
     presence: string;
@@ -47,6 +47,7 @@
     onOpenSession?: (id: string, surface: "recent" | "project") => void;
     onLibraryChange?: (change: Omit<MeetingLibraryChange, "expectedRevision">) => Promise<boolean>;
     onDeleteSession?: (id: string) => Promise<boolean>;
+    onRefreshLibrary?: () => Promise<void>;
   } = $props();
 
   const settingItems = [
@@ -109,7 +110,7 @@
         <MeetingLibraryNavigation {library} selectedSessionId={navigationSessionId}
           {liveSessionId} {selectedSurface}
           {onOpenSession}
-          onChange={onLibraryChange} {onDeleteSession}/>
+          onChange={onLibraryChange} {onDeleteSession} {onRefreshLibrary}/>
       {/if}
 
     {/if}
