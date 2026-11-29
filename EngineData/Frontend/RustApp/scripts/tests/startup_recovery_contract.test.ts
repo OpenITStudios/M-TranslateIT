@@ -421,3 +421,13 @@ test("no-snapshot Meeting Stop cannot skip original output or physical microphon
   assert.match(original, /fn original_output_orphan_is_scoped_and_never_reports_failed_join_clean/);
   assert.match(capture, /fn meeting_microphone_orphan_cleanup_keeps_non_meeting_and_failed_owners/);
 });
+
+test("startup recovery reuses owned file grammar and rejects unverified directories", () => {
+  assert.match(recovery, /finalized_wav_belongs_to_session\(name, session\)/);
+  assert.match(recovery, /session_tts_filename_matches\(name, session, None\)/);
+  assert.match(recovery, /owned_directory\(base, directory\)/);
+  assert.match(recovery, /!metadata\.is_file\(\) \|\| linked\(&metadata\)/);
+  assert.match(recovery, /marker_filename_pid/);
+  assert.match(recovery, /read_marker\(&path\)\.filter\(\|marker\| marker\.process_id == pid\)/);
+  assert.match(recovery, /fs::File::create_new\(&temp\)/);
+});

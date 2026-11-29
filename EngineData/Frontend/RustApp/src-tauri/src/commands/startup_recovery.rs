@@ -9,6 +9,9 @@ use sysinfo::{Pid, System};
 use crate::engine::paths::ProjectPaths;
 
 use super::incident_log::record_runtime_incident;
+use super::storage_inventory::{linked, owned_directory};
+use super::meeting_session::session_tts_filename_matches;
+use crate::engine::audio::live_segment_writer::finalized_wav_belongs_to_session;
 
 const MARKER_DIR: &str = "runtime_sessions";
 const MAX_RECOVERY_BLOCKERS: usize = 8;
@@ -79,6 +82,13 @@ fn marker_process_is_alive(system: &System, marker: &RuntimeOpenMarker) -> bool 
         .is_some_and(|process| marker_matches_process_start(marker.started_unix_ms, process.start_time()))
 }
 
+fn marker_filename_pid(name: &str) -> Option<u32> {
+    let stem = name.strip_prefix("runtime_")?;
+    let digits = stem.strip_suffix(".json.tmp").or_else(|| stem.strip_suffix(".json"))?;
+    let pid = digits.parse::<u32>().ok()?;
+    (pid != 0 && digits == pid.to_string()).then_some(pid)
+}
+
 fn read_marker(path: &Path) -> Option<RuntimeOpenMarker> {
     let bytes = fs::read(path).ok()?;
     serde_json::from_slice::<RuntimeOpenMarker>(&bytes).ok()
@@ -92,17 +102,47 @@ fn write_marker(path: &Path, marker: &RuntimeOpenMarker) -> io::Result<()> {
     let temp = path.with_extension("json.tmp");
     let body = serde_json::to_vec(marker)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-    fs::write(&temp, body)?;
-    if path.exists() {
-        fs::remove_file(path)?;
-    }
+    // A stale or linked temporary entry must not be opened for overwrite.
+    let mut file = fs::File::create_new(&temp)?;
+    use std::io::Write;
+    file.write_all(&body)?;
+    file.sync_all()?;
+    drop(file);
     fs::rename(temp, path)
 }
 
+// Runtime session IDs are generated as meeting_<timestamp>_<generation>.
+// Reuse the normal Stop filename validators rather than a WAV wildcard.
+fn generated_meeting_prefix(name: &str) -> Option<&str> {
+    let (stamp, rest) = name.strip_prefix("meeting_")?.split_once('_')?;
+    let (generation, _) = rest.split_once('_')?;
+    if stamp.parse::<u128>().ok()? == 0 || generation.parse::<u64>().ok()? == 0
+        || !stamp.bytes().all(|b| b.is_ascii_digit())
+        || !generation.bytes().all(|b| b.is_ascii_digit())
+    { return None; }
+    Some(&name[.."meeting_".len() + stamp.len() + 1 + generation.len()])
+}
+
+fn owned_finalized_cache_name(name: &str) -> bool {
+    name.strip_prefix("final_").and_then(generated_meeting_prefix)
+        .is_some_and(|session| finalized_wav_belongs_to_session(name, session))
+}
+
+fn owned_tts_cache_name(name: &str) -> bool {
+    generated_meeting_prefix(name)
+        .is_some_and(|session| session_tts_filename_matches(name, session, None))
+}
+
 fn remove_matching_files(
+    base: &Path,
     directory: &Path,
     predicate: impl Fn(&str) -> bool,
 ) -> Result<usize, String> {
+    match owned_directory(base, directory) {
+        Ok(true) => {}
+        Ok(false) => return Ok(0),
+        Err(_) => return Err("cache_directory_ownership_unverified".into()),
+    }
     let entries = match fs::read_dir(directory) {
         Ok(entries) => entries,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(0),
@@ -111,17 +151,18 @@ fn remove_matching_files(
     let mut removed = 0usize;
     for entry in entries {
         let entry = entry.map_err(|_| format!("read_entry:{}", directory.display()))?;
-        let file_type = entry
-            .file_type()
-            .map_err(|_| format!("file_type:{}", directory.display()))?;
-        if !file_type.is_file() {
-            continue;
+        let Some(name) = entry.file_name().to_str().map(str::to_owned) else { continue };
+        if !predicate(&name) { continue; }
+        // Do not follow junctions or links, even when the name is valid.
+        if !matches!(owned_directory(base, directory), Ok(true)) {
+            return Err("cache_directory_ownership_changed".into());
         }
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if !predicate(&name) {
-            continue;
+        let metadata = fs::symlink_metadata(entry.path())
+            .map_err(|_| "cache_entry_metadata_unverified".to_string())?;
+        if !metadata.is_file() || linked(&metadata) {
+            return Err("cache_entry_ownership_unverified".into());
         }
-        fs::remove_file(entry.path()).map_err(|_| format!("remove_file:{name}"))?;
+        fs::remove_file(entry.path()).map_err(|_| "cache_entry_remove_failed".to_string())?;
         removed = removed.saturating_add(1);
     }
     Ok(removed)
@@ -135,14 +176,11 @@ fn cleanup_interrupted_meeting_cache(paths: &ProjectPaths) -> (usize, Vec<String
     let jobs = [
         (
             cache.join("audio_segments"),
-            Box::new(|name: &str| {
-                name.starts_with("final_") && (name.ends_with(".wav") || name.ends_with(".wav.tmp"))
-            }) as Box<dyn Fn(&str) -> bool>,
+            Box::new(owned_finalized_cache_name) as Box<dyn Fn(&str) -> bool>,
         ),
         (
             cache.join("meeting_tts"),
-            Box::new(|name: &str| name.ends_with(".wav") || name.ends_with(".wav.tmp"))
-                as Box<dyn Fn(&str) -> bool>,
+            Box::new(owned_tts_cache_name) as Box<dyn Fn(&str) -> bool>,
         ),
         (
             cache.join("helper_functional_readiness"),
@@ -159,7 +197,7 @@ fn cleanup_interrupted_meeting_cache(paths: &ProjectPaths) -> (usize, Vec<String
     ];
 
     for (directory, predicate) in jobs {
-        match remove_matching_files(&directory, predicate) {
+        match remove_matching_files(Path::new(&paths.user_data_root), &directory, predicate) {
             Ok(count) => removed = removed.saturating_add(count),
             Err(blocker) if blockers.len() < MAX_RECOVERY_BLOCKERS => blockers.push(blocker),
             Err(_) => {}
@@ -174,18 +212,36 @@ fn inspect_previous_markers(
     current_pid: u32,
     system: &System,
 ) -> (bool, bool) {
-    let Ok(entries) = fs::read_dir(marker_dir(paths)) else {
-        return (false, false);
+    let dir = marker_dir(paths);
+    match owned_directory(Path::new(&paths.user_data_root), &dir) {
+        Ok(false) => return (false, false),
+        // Unverified marker ownership must never authorize shared cleanup.
+        Err(_) => return (false, true),
+        Ok(true) => {}
+    }
+    let Ok(entries) = fs::read_dir(&dir) else {
+        return (false, true);
     };
     let mut stale_found = false;
     let mut live_other_found = false;
 
-    for entry in entries.flatten() {
-        if !entry.file_type().map(|kind| kind.is_file()).unwrap_or(false) {
+    for entry in entries {
+        let Ok(entry) = entry else { live_other_found = true; continue };
+        let Some(pid) = entry.file_name().to_str().and_then(marker_filename_pid) else { continue };
+        let path = entry.path();
+        if !matches!(owned_directory(Path::new(&paths.user_data_root), &dir), Ok(true))
+            || !fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file() && !linked(&meta))
+        {
+            live_other_found = true;
             continue;
         }
-        let path = entry.path();
-        let Some(marker) = read_marker(&path) else {
+        let Some(marker) = read_marker(&path).filter(|marker| marker.process_id == pid) else {
+            // A damaged marker belonging to a live PID is ambiguous, not
+            // permission to erase a shared cache. Current PID is our own.
+            if pid != current_pid && system.process(Pid::from_u32(pid)).is_some() {
+                live_other_found = true;
+                continue;
+            }
             stale_found = true;
             let _ = fs::remove_file(path);
             continue;
@@ -237,6 +293,14 @@ pub fn begin_startup_recovery(paths: &ProjectPaths) -> io::Result<StartupRecover
         report.note = "Another TranslateIT process appears to be running. This instance owns a separate startup marker and did not modify the other process's Meeting cache.".to_string();
     }
 
+    // A linked marker directory is never a valid write target.
+    let dir = marker_dir(paths);
+    let base = Path::new(&paths.user_data_root);
+    owned_directory(base, &dir).map_err(io::Error::other)?;
+    fs::create_dir_all(&dir)?;
+    if !owned_directory(base, &dir).map_err(io::Error::other)? {
+        return Err(io::Error::other("Startup marker directory ownership unverified"));
+    }
     write_marker(
         &marker_path(paths, current_pid),
         &RuntimeOpenMarker {
@@ -262,7 +326,18 @@ pub fn begin_startup_recovery(paths: &ProjectPaths) -> io::Result<StartupRecover
 
 pub fn mark_clean_shutdown() -> bool {
     let paths = ProjectPaths::discover();
+    let dir = marker_dir(&paths);
+    match owned_directory(Path::new(&paths.user_data_root), &dir) {
+        Ok(false) => return true,
+        Err(_) => return false,
+        Ok(true) => {}
+    }
     let path = marker_path(&paths, std::process::id());
+    match fs::symlink_metadata(&path) {
+        Ok(meta) if meta.is_file() && !linked(&meta) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return true,
+        _ => return false,
+    }
     match fs::remove_file(path) {
         Ok(()) => true,
         Err(error) if error.kind() == io::ErrorKind::NotFound => true,
@@ -336,17 +411,21 @@ mod tests {
         fs::create_dir_all(&tts).expect("tts dir");
         fs::create_dir_all(&readiness).expect("readiness dir");
 
-        fs::write(audio.join("final_session_s1_you_g1_u1.wav"), b"x").expect("meeting audio");
+        fs::write(audio.join("final_meeting_100_1_s1_you_g1_u1.wav"), b"x").expect("meeting audio");
         fs::write(audio.join("keep_reference.wav"), b"x").expect("foreign audio");
-        fs::write(tts.join("session_g1_s1.wav"), b"x").expect("meeting tts");
+        fs::write(tts.join("meeting_100_1_g1_s1.wav"), b"x").expect("meeting tts");
         fs::write(readiness.join("required_outbound_myvoice.wav"), b"x").expect("probe");
         fs::write(readiness.join("keep.txt"), b"x").expect("foreign readiness");
+        fs::write(tts.join("keep_reference.wav"), b"x").expect("foreign tts");
+        fs::write(audio.join("final_notes.wav"), b"x").expect("foreign final prefix");
 
         let (removed, blockers) = cleanup_interrupted_meeting_cache(&paths);
         assert_eq!(removed, 3);
         assert!(blockers.is_empty());
         assert!(audio.join("keep_reference.wav").exists());
         assert!(readiness.join("keep.txt").exists());
+        assert!(tts.join("keep_reference.wav").exists());
+        assert!(audio.join("final_notes.wav").exists());
 
         let _ = fs::remove_dir_all(&paths.user_data_root);
     }
@@ -358,7 +437,9 @@ mod tests {
         let paths = temp_paths();
         let markers = marker_dir(&paths);
         fs::create_dir_all(&markers).expect("create marker dir");
-        fs::write(markers.join("runtime_corrupt.json"), b"{not-json").expect("write corrupt marker");
+        let corrupt = marker_path(&paths, std::process::id());
+        fs::write(&corrupt, b"{not-json").expect("write corrupt marker");
+        fs::write(markers.join("keep.json"), b"unknown").unwrap();
 
         let system = System::new_all();
         let (stale_found, live_other_found) =
@@ -366,8 +447,26 @@ mod tests {
 
         assert!(stale_found);
         assert!(!live_other_found);
-        assert!(!markers.join("runtime_corrupt.json").exists());
+        assert!(!corrupt.exists());
+        assert!(markers.join("keep.json").exists());
         let _ = fs::remove_dir_all(&paths.user_data_root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn recovery_does_not_follow_linked_cache_directory() {
+        let paths = temp_paths();
+        let root = std::path::PathBuf::from(&paths.user_data_root);
+        let outside = root.join("foreign");
+        fs::create_dir_all(&outside).unwrap();
+        let file = outside.join("meeting_100_1_g1_s1.wav");
+        fs::write(&file, b"keep").unwrap();
+        std::os::unix::fs::symlink(&outside, std::path::Path::new(&paths.user_cache_dir).join("meeting_tts")).unwrap();
+        let (removed, blockers) = cleanup_interrupted_meeting_cache(&paths);
+        assert_eq!(removed, 0);
+        assert!(!blockers.is_empty());
+        assert!(file.exists());
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

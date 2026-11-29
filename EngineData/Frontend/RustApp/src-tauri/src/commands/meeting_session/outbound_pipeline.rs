@@ -59,7 +59,7 @@ pub(super) fn cleanup_meeting_tts_for_idle_session(session_id: &str) -> Result<u
     cleanup_meeting_tts_for_scope_in_dir(&tts_dir, session_id, None)
 }
 
-fn session_tts_filename_matches(name: &str, session_id: &str, generation: Option<u64>) -> bool {
+pub(crate) fn session_tts_filename_matches(name: &str, session_id: &str, generation: Option<u64>) -> bool {
     let prefix = format!("{session_id}_g");
     let Some(rest) = name.strip_prefix(&prefix) else { return false };
     let stem = rest.strip_suffix(".wav.tmp")

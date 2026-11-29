@@ -55,7 +55,7 @@ fn cleanup_finalized_meeting_session_wavs_in_dir(
 // Match the complete app-owned final_<session>_s<event>_<lane>_<id>
 // grammar, not merely a session prefix. Session IDs can contain "_s",
 // so starts_with("final_<session>_") can delete a different session's WAV.
-fn finalized_wav_belongs_to_session(filename: &str, session: &str) -> bool {
+pub(crate) fn finalized_wav_belongs_to_session(filename: &str, session: &str) -> bool {
     let prefix = format!("final_{session}_s");
     let Some(rest) = filename.strip_prefix(&prefix) else { return false };
     let stem = rest.strip_suffix(".wav.tmp")

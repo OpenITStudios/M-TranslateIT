@@ -17,6 +17,7 @@ mod incoming_pipeline;
 mod lifecycle;
 mod meeting_catalog;
 mod outbound_pipeline;
+pub(crate) use outbound_pipeline::session_tts_filename_matches;
 mod playback_runtime;
 pub(crate) use playback_runtime::wake_playback_waiters;
 mod preflight;
