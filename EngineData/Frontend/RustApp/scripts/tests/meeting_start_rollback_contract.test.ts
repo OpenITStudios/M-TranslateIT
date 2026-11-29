@@ -56,6 +56,16 @@ test("Start retains lifecycle ownership through activation and rollback before S
   assert.match(lifecycle.slice(stopRevoke, cleanup), /stop_revoked_own_generation\(&revoked, generation, &session_id\)/);
 });
 
+test("consumer producer cleanup waits for the corresponding native capture exit", () => {
+  const activation = readFileSync(new URL("../../src-tauri/src/commands/meeting_session/incoming_activation.rs", import.meta.url), "utf8");
+  assert.match(lifecycle, /fn stop_consumer_after_capture\([\s\S]*?if capture_stopped \{\s*stop\(\)\s*\} else \{[\s\S]*?ok: false/);
+  assert.match(lifecycle, /let outbound = stop_consumer_after_capture\(microphone\.ok,\s*\|\| stop_meeting_outbound_consumer\(generation\)\)/);
+  assert.match(lifecycle, /let outbound_cleanup = stop_consumer_after_capture\(capture_stop\.ok,\s*\|\| stop_meeting_outbound_consumer\(generation\)\)/);
+  assert.match(lifecycle, /let incoming_cleanup = stop_consumer_after_capture\(incoming_capture_stop\.ok,\s*\|\| stop_meeting_incoming_consumer\(&session_id\)\)/);
+  assert.match(lifecycle, /let incoming_capture_stop = finish_orphaned_meeting_sound_capture_without_session\(\);[\s\S]*?let orphan_consumers_cleanup = if microphone_cleanup\.is_ok\(\) && incoming_capture_stop\.ok \{\s*finish_orphaned_meeting_consumers_without_session\(\)/);
+  assert.match(activation, /let stopped = stop_meeting_sound_capture_runtime_for_session\(session_id\);\s*if stopped\.ok \{\s*let _ = stop_meeting_incoming_consumer\(session_id\)/);
+});
+
 test("Retry Stop owns WAV sweeping until consumers and playback have exited", () => {
   const rollback = lifecycle.slice(
     lifecycle.indexOf("fn rollback_starting_meeting_resources("),
@@ -68,7 +78,7 @@ test("Retry Stop owns WAV sweeping until consumers and playback have exited", ()
     lifecycle.indexOf("pub(super) fn stop_meeting_translation_impl()"),
     lifecycle.indexOf("pub(super) fn meeting_cleanup_complete("),
   );
-  const consumers = stop.indexOf("let incoming_cleanup = stop_meeting_incoming_consumer(&session_id);");
+  const consumers = stop.indexOf("let incoming_cleanup = stop_consumer_after_capture(incoming_capture_stop.ok,");
   const finalized = stop.indexOf("let finalized_audio_cleanup = if outbound_cleanup.ok && incoming_cleanup.ok");
   const tts = stop.indexOf("let tts_cache_cleanup = if output_cancelled && helper_cancel.ok");
   assert.ok(consumers > 0 && finalized > consumers && tts > finalized,

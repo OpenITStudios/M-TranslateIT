@@ -47,7 +47,7 @@ use super::committed_turns::{
 use super::consumer_runtime::{
     finish_orphaned_meeting_consumers_without_session, inactive_meeting_consumers_may_need_stop,
     start_meeting_outbound_consumer, stop_meeting_incoming_consumer,
-    stop_meeting_outbound_consumer,
+    stop_meeting_outbound_consumer, MeetingConsumerCleanupResult,
 };
 use super::incoming_activation::schedule_optional_incoming_lane;
 use super::incoming_deferred::{
@@ -162,6 +162,22 @@ fn starting_rollback_cleanup_complete(
     )
 }
 
+// The consumer Stop also clears its producer. Never run it while the
+// corresponding native capture may still be calling that producer.
+fn stop_consumer_after_capture(
+    capture_stopped: bool,
+    stop: impl FnOnce() -> MeetingConsumerCleanupResult,
+) -> MeetingConsumerCleanupResult {
+    if capture_stopped {
+        stop()
+    } else {
+        MeetingConsumerCleanupResult {
+            ok: false,
+            message: "Capture exit is unverified. Consumer and producer cleanup retained for Retry Stop.".into(),
+        }
+    }
+}
+
 fn rollback_starting_meeting_resources(
     generation: u64,
     session_id: &str,
@@ -174,7 +190,8 @@ fn rollback_starting_meeting_resources(
     let microphone = stop_live_capture_runtime();
     let sound = stop_meeting_sound_capture_runtime();
     let helper = cancel_helper_bridge_meeting_session(session_id);
-    let outbound = stop_meeting_outbound_consumer(generation);
+    let outbound = stop_consumer_after_capture(microphone.ok,
+        || stop_meeting_outbound_consumer(generation));
     let playback = stop_meeting_playback_runtime(generation);
     // Preserve the old session's sequence identity until scoped temp-file
     // cleanup and all CPU/consumer owners confirm release.
@@ -328,6 +345,27 @@ mod rollback_cleanup_contract_tests {
         report.snapshot.as_mut().unwrap().authority_active = false;
         report.blocker = "runtime_session:generation_mismatch".to_string();
         assert!(!stop_revoked_own_generation(&report, 42, "meeting-old"));
+    }
+
+    #[test]
+    fn consumer_cleanup_waits_for_capture_exit_without_losing_retry() {
+        use super::{stop_consumer_after_capture, MeetingConsumerCleanupResult};
+        let mut calls = 0;
+        let deferred = stop_consumer_after_capture(false, || {
+            calls += 1;
+            MeetingConsumerCleanupResult { ok: true, message: String::new() }
+        });
+        assert!(!deferred.ok);
+        assert_eq!(calls, 0);
+        let retried = stop_consumer_after_capture(true, || {
+            calls += 1;
+            MeetingConsumerCleanupResult { ok: true, message: String::new() }
+        });
+        assert!(retried.ok);
+        assert_eq!(calls, 1);
+        assert!(!stop_consumer_after_capture(true, || MeetingConsumerCleanupResult {
+            ok: false, message: "consumer join still unverified".into(),
+        }).ok);
     }
 
     #[test]
@@ -928,7 +966,6 @@ pub(super) fn stop_meeting_translation_impl() -> MeetingSessionActionResult {
         let original_cleanup = finish_orphaned_original_output_without_session();
         let microphone_cleanup = finish_orphaned_meeting_microphone_without_session();
         let orphan_helper_cleanup = finish_orphaned_meeting_helper_without_session();
-        let orphan_consumers_cleanup = finish_orphaned_meeting_consumers_without_session();
         let orphan_playback_cleanup = finish_orphaned_meeting_playback_without_session();
         clear_all_start_preflight();
         clear_prepared_meeting_output_device();
@@ -936,6 +973,13 @@ pub(super) fn stop_meeting_translation_impl() -> MeetingSessionActionResult {
         // Read its exact native session and use scoped Stop, not an unscoped
         // producer clear when the authoritative Meeting snapshot is absent.
         let incoming_capture_stop = finish_orphaned_meeting_sound_capture_without_session();
+        // The orphan consumer owner clears both producers internally. Do not
+        // invoke it until both corresponding capture exits are confirmed.
+        let orphan_consumers_cleanup = if microphone_cleanup.is_ok() && incoming_capture_stop.ok {
+            finish_orphaned_meeting_consumers_without_session()
+        } else {
+            Err("meeting_consumers:orphan_capture_exit_unverified".to_string())
+        };
 
         let producer_cleanup: Result<(), String> = match orphan_producers.as_ref() {
             _ if microphone_cleanup.is_err() || !incoming_capture_stop.ok =>
@@ -1105,9 +1149,11 @@ pub(super) fn stop_meeting_translation_impl() -> MeetingSessionActionResult {
     let capture_stop = stop_live_capture_runtime();
     let incoming_capture_stop = stop_meeting_sound_capture_runtime();
     let helper_cancel = cancel_helper_bridge_meeting_session(&session_id);
-    let outbound_cleanup = stop_meeting_outbound_consumer(generation);
+    let outbound_cleanup = stop_consumer_after_capture(capture_stop.ok,
+        || stop_meeting_outbound_consumer(generation));
     let playback_cleanup = stop_meeting_playback_runtime(generation);
-    let incoming_cleanup = stop_meeting_incoming_consumer(&session_id);
+    let incoming_cleanup = stop_consumer_after_capture(incoming_capture_stop.ok,
+        || stop_meeting_incoming_consumer(&session_id));
 
     let suppression_cleanup_ok = clear_self_output_suppression_for_session(&session_id);
     // Keep the original session's file identity through failed Stop.

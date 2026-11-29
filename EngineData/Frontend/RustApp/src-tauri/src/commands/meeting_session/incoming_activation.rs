@@ -81,8 +81,10 @@ fn start_optional_incoming_lane(session_id: &str) -> String {
     }
 
     if !incoming_session_is_eligible(session_id) {
-        let _ = stop_meeting_incoming_consumer(session_id);
-        let _ = stop_meeting_sound_capture_runtime_for_session(session_id);
+        let stopped = stop_meeting_sound_capture_runtime_for_session(session_id);
+        if stopped.ok {
+            let _ = stop_meeting_incoming_consumer(session_id);
+        }
         return "Incoming activation ended because the Meeting stopped before optional capture became active."
             .to_string();
     }
