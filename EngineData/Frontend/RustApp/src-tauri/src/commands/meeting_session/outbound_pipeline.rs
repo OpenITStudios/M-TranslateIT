@@ -18,7 +18,7 @@ use super::super::helper_bridge::{
 };
 use crate::engine::audio::finalized_utterance::FinalizedMeetingUtterance;
 use super::{
-    generation_is_live, validated_meeting_asr_transcript, validated_meeting_translation,
+    generation_is_live, classify_meeting_asr_response, classify_meeting_translation_response,
     worker_blocker, worker_number,
     MeetingOutboundProcessResult, MeetingTurnIdentity,
 };
@@ -227,14 +227,10 @@ pub(super) fn process_outbound_pcm(
     if !generation_is_live(generation) || !original_voice_pcm::translated_epoch_matches(generation, source_epoch) {
         return stale_outbound_result(generation, session_id, event_sequence, utterance_id);
     }
-    let transcript = validated_meeting_asr_transcript(&asr, "id");
-    if transcript.is_none() {
-        let blocker = if asr.ok {
-            "asr:invalid_response".to_string()
-        } else {
-            worker_blocker(&asr, "asr:invalid_response")
-        };
-        let empty = !asr.ok && blocker == "asr:empty_transcript";
+    let asr_outcome = classify_meeting_asr_response(&asr, "id");
+    let Ok(Some(transcript)) = asr_outcome else {
+        let empty = asr_outcome.is_ok();
+        let blocker = asr_outcome.err().unwrap_or_default();
         update_outbound_status(
             generation,
             session_id,
@@ -268,8 +264,7 @@ pub(super) fn process_outbound_pcm(
             utterance_sequence: event_sequence,
             runtime_claim: "meeting_outbound_finalized_segment_not_delivered".to_string(),
         };
-    }
-    let transcript = transcript.unwrap_or_default();
+    };
     // The ASR owner already released its PCM before returning.
     process_outbound_transcript(
         turn,
@@ -360,38 +355,34 @@ fn process_outbound_transcript(
     if !generation_is_live(generation) || !original_voice_pcm::translated_epoch_matches(generation, source_epoch) {
         return stale_outbound_result(generation, session_id, event_sequence, utterance_id);
     }
-    let translated_text = validated_meeting_translation(&translation, "id", "en");
-    if translated_text.is_none() {
-        let _ = finish_meeting_turn_translation(
-            session_id, event_sequence, Some(generation), utterance_id, "you", None,
-        );
-        let blocker = if translation.ok {
-            "translation:invalid_meeting_response".to_string()
-        } else {
-            worker_blocker(&translation, "translation:empty_output")
-        };
-        update_outbound_status(
-            generation,
-            session_id,
-            "attention_needed",
-            event_sequence,
-            false,
-            false,
-            &blocker,
-            "Local translation failed before TTS. No Meeting output was generated.",
-        );
-        return MeetingOutboundProcessResult {
-            ok: false,
-            delivered: false,
-            state: "translation_failed".to_string(),
-            blocker,
-            note: "No Meeting output was generated from this finalized segment.".to_string(),
-            generation,
-            utterance_sequence: event_sequence,
-            runtime_claim: "meeting_outbound_translation_failed_before_output".to_string(),
-        };
-    }
-    let translated_text = translated_text.unwrap_or_default();
+    let translated_text = match classify_meeting_translation_response(&translation, "id", "en") {
+        Ok(text) => text,
+        Err(blocker) => {
+            let _ = finish_meeting_turn_translation(
+                session_id, event_sequence, Some(generation), utterance_id, "you", None,
+            );
+            update_outbound_status(
+                generation,
+                session_id,
+                "attention_needed",
+                event_sequence,
+                false,
+                false,
+                &blocker,
+                "Local translation failed before TTS. No Meeting output was generated.",
+            );
+            return MeetingOutboundProcessResult {
+                ok: false,
+                delivered: false,
+                state: "translation_failed".to_string(),
+                blocker,
+                note: "No Meeting output was generated from this finalized segment.".to_string(),
+                generation,
+                utterance_sequence: event_sequence,
+                runtime_claim: "meeting_outbound_translation_failed_before_output".to_string(),
+            };
+        }
+    };
     if !finish_meeting_turn_translation(
         session_id, event_sequence, Some(generation), utterance_id, "you", Some(translated_text),
     ) {

@@ -5,20 +5,11 @@ use std::time::{Duration, Instant};
 
 use crate::engine::audio::finalized_utterance::FinalizedMeetingUtterance;
 
-use super::{validated_meeting_asr_transcript, worker_blocker};
 use super::committed_turns::finish_meeting_turn_translation;
-use super::super::helper_bridge::{incoming_deferred_for_required_outbound, meeting_outbound_pipeline_active, HelperBridgeWorkerResponse};
+use super::super::helper_bridge::{meeting_outbound_pipeline_active, HelperBridgeWorkerResponse};
 
 pub(super) const MAX_DEFERRED_INCOMING: usize = 4;
 const MAX_DEFERRED_INCOMING_AGE: Duration = Duration::from_secs(20);
-
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum IncomingAsrDisposition<'a> {
-    Deferred,
-    EmptyTranscript,
-    Failed(String),
-    Transcript(&'a str),
-}
 
 pub(super) enum DeferredIncomingStage {
     NeedsAsr {
@@ -50,29 +41,6 @@ static DEFERRED_DROPPED_STALE: AtomicU64 = AtomicU64::new(0);
 
 fn deferred_incoming_queue() -> &'static Mutex<VecDeque<DeferredIncomingJob>> {
     DEFERRED_INCOMING_QUEUE.get_or_init(|| Mutex::new(VecDeque::new()))
-}
-
-pub(super) fn classify_incoming_asr_response<'a>(
-    asr: &'a HelperBridgeWorkerResponse,
-    expected_language: &str,
-) -> IncomingAsrDisposition<'a> {
-    if incoming_deferred_for_required_outbound(asr) {
-        return IncomingAsrDisposition::Deferred;
-    }
-    if let Some(transcript) = validated_meeting_asr_transcript(asr, expected_language) {
-        return IncomingAsrDisposition::Transcript(transcript);
-    }
-    // A malformed successful ASR response is not silence. Only an explicit
-    // failed empty-transcript receipt may resume listening without warning.
-    if asr.ok {
-        return IncomingAsrDisposition::Failed("asr:invalid_response".to_string());
-    }
-    let blocker = worker_blocker(asr, "asr:invalid_response");
-    if blocker == "asr:empty_transcript" {
-        IncomingAsrDisposition::EmptyTranscript
-    } else {
-        IncomingAsrDisposition::Failed(blocker)
-    }
 }
 
 pub(super) fn deferred_expiration(first_deadline: Option<Instant>, now: Instant) -> Instant {
@@ -279,6 +247,8 @@ pub(super) fn clear_deferred_incoming_queue() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::classify_meeting_asr_response;
+    use crate::commands::helper_bridge::incoming_deferred_for_required_outbound;
 
     fn test_time(ms: u64) -> Instant {
         static BASE: OnceLock<Instant> = OnceLock::new();
@@ -408,10 +378,11 @@ mod tests {
             }),
         };
 
-        assert_eq!(
-            classify_incoming_asr_response(&response, "en"),
-            IncomingAsrDisposition::Deferred
-        );
+        assert!(incoming_deferred_for_required_outbound(&response));
+        // The shared terminal classifier never treats a scheduler deferral as
+        // silence or stable text; only the incoming lane owns requeue.
+        assert_eq!(classify_meeting_asr_response(&response, "en"),
+            Err("helper_scheduler:incoming_deferred_for_outbound".into()));
     }
 
 
@@ -435,32 +406,32 @@ mod tests {
             worker_response_json: valid.clone(),
         };
         assert_eq!(
-            classify_incoming_asr_response(&response, "en"),
-            IncomingAsrDisposition::Transcript("The meeting is open."),
+            classify_meeting_asr_response(&response, "en"),
+            Ok(Some("The meeting is open.")),
         );
         assert_eq!(
-            classify_incoming_asr_response(&response, "id"),
-            IncomingAsrDisposition::Failed("asr:invalid_response".into()),
+            classify_meeting_asr_response(&response, "id"),
+            Err("asr:invalid_response".into()),
         );
         let mut misleading = valid;
         misleading["stage"] = serde_json::json!("translate");
         response.worker_response_json = misleading;
         assert_eq!(
-            classify_incoming_asr_response(&response, "en"),
-            IncomingAsrDisposition::Failed("asr:invalid_response".into()),
+            classify_meeting_asr_response(&response, "en"),
+            Err("asr:invalid_response".into()),
         );
         response.ok = false;
         response.worker_response_json = serde_json::json!({
             "ok": false, "stage": "transcribe", "blocker": "asr:empty_transcript",
         });
         assert_eq!(
-            classify_incoming_asr_response(&response, "en"),
-            IncomingAsrDisposition::EmptyTranscript,
+            classify_meeting_asr_response(&response, "en"),
+            Ok(None),
         );
         response.ok = true;
         assert_eq!(
-            classify_incoming_asr_response(&response, "en"),
-            IncomingAsrDisposition::Failed("asr:invalid_response".into()),
+            classify_meeting_asr_response(&response, "en"),
+            Err("asr:invalid_response".into()),
         );
     }
 

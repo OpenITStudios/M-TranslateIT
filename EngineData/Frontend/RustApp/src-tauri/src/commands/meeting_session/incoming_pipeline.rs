@@ -5,13 +5,14 @@ use super::committed_turns::{
     commit_meeting_turn, finish_meeting_turn_translation,
 };
 use super::incoming_deferred::{
-    classify_incoming_asr_response, deferred_expiration, enqueue_deferred_incoming,
+    deferred_expiration, enqueue_deferred_incoming,
     record_deferred_expiration,
     requeue_deferred_incoming_front,
     take_due_deferred_incoming, DeferredIncomingJob, DeferredIncomingStage,
-    IncomingAsrDisposition, MAX_DEFERRED_INCOMING,
+    MAX_DEFERRED_INCOMING,
 };
-use super::{incoming_session_is_eligible, validated_meeting_translation, worker_blocker, MeetingTurnIdentity};
+use super::{incoming_session_is_eligible, classify_meeting_asr_response,
+    classify_meeting_translation_response, MeetingTurnIdentity};
 use super::session_state::update_incoming_status;
 use super::super::helper_bridge::{
     incoming_deferred_for_required_outbound, send_helper_worker_pcm_task, send_helper_meeting_translation,
@@ -94,58 +95,58 @@ fn process_incoming_pcm_with_direction(
             "Expired deferred Meeting Sound was discarded before inference.");
         return IncomingAudioProcessResult::Complete;
     }
-    let transcript = match classify_incoming_asr_response(&asr, &source_language) {
-        IncomingAsrDisposition::Deferred => {
-            let expires_at =
-                deferred_expiration(deferred_deadline, Instant::now());
-            // Only a verified pre-execution deferral returns owned PCM.
-            let Some(utterance) = deferred_utterance else {
-                update_incoming_status(
-                    session_id, "degraded", true,
-                    "meeting_incoming:deferred_pcm_missing",
-                    "Incoming ASR returned a deferral without its original PCM. The event was not queued.",
-                );
-                return IncomingAudioProcessResult::Complete;
-            };
-            let job = DeferredIncomingJob {
-                session_id: owned_session_id.clone(),
-                event_sequence,
-                utterance_id,
-                stage: DeferredIncomingStage::NeedsAsr {
-                    utterance,
-                    noise_suppression_enabled,
-                    source_language,
-                    target_language,
-                },
-                expires_at,
-            };
-            let held = if retrying_deferred {
-                requeue_deferred_incoming_front(job)
-            } else {
-                enqueue_deferred_incoming(job)
-            };
-            if held == 0 {
-                update_incoming_status(
-                    session_id,
-                    "degraded",
-                    true,
-                    "meeting_incoming:deferred_queue_unavailable",
-                    "Incoming ASR yielded to required outbound work, but the deferred queue was unavailable. Outbound remains available.",
-                );
-                return IncomingAudioProcessResult::Complete;
-            }
+    if incoming_deferred_for_required_outbound(&asr) {
+        let expires_at =
+            deferred_expiration(deferred_deadline, Instant::now());
+        // Only a verified pre-execution deferral returns owned PCM.
+        let Some(utterance) = deferred_utterance else {
+            update_incoming_status(
+                session_id, "degraded", true,
+                "meeting_incoming:deferred_pcm_missing",
+                "Incoming ASR returned a deferral without its original PCM. The event was not queued.",
+            );
+            return IncomingAudioProcessResult::Complete;
+        };
+        let job = DeferredIncomingJob {
+            session_id: owned_session_id.clone(),
+            event_sequence,
+            utterance_id,
+            stage: DeferredIncomingStage::NeedsAsr {
+                utterance,
+                noise_suppression_enabled,
+                source_language,
+                target_language,
+            },
+            expires_at,
+        };
+        let held = if retrying_deferred {
+            requeue_deferred_incoming_front(job)
+        } else {
+            enqueue_deferred_incoming(job)
+        };
+        if held == 0 {
             update_incoming_status(
                 session_id,
-                "listening",
-                false,
-                "",
-                &format!(
-                    "Held {held}/{MAX_DEFERRED_INCOMING} before ASR while your outbound translation finishes. This Meeting Sound segment will resume first when the helper pipeline is available."
-                ),
+                "degraded",
+                true,
+                "meeting_incoming:deferred_queue_unavailable",
+                "Incoming ASR yielded to required outbound work, but the deferred queue was unavailable. Outbound remains available.",
             );
-            return IncomingAudioProcessResult::DeferredAsr;
+            return IncomingAudioProcessResult::Complete;
         }
-        IncomingAsrDisposition::EmptyTranscript => {
+        update_incoming_status(
+            session_id,
+            "listening",
+            false,
+            "",
+            &format!(
+                "Held {held}/{MAX_DEFERRED_INCOMING} before ASR while your outbound translation finishes. This Meeting Sound segment will resume first when the helper pipeline is available."
+            ),
+        );
+        return IncomingAudioProcessResult::DeferredAsr;
+    }
+    let transcript = match classify_meeting_asr_response(&asr, &source_language) {
+        Ok(None) => {
             update_incoming_status(
                 session_id,
                 "listening",
@@ -155,7 +156,7 @@ fn process_incoming_pcm_with_direction(
             );
             return IncomingAudioProcessResult::Complete;
         }
-        IncomingAsrDisposition::Failed(blocker) => {
+        Err(blocker) => {
             update_incoming_status(
                 session_id,
                 "listening",
@@ -165,7 +166,7 @@ fn process_incoming_pcm_with_direction(
             );
             return IncomingAudioProcessResult::Complete;
         }
-        IncomingAsrDisposition::Transcript(transcript) => transcript,
+        Ok(Some(transcript)) => transcript,
     };
 
     // The ASR owner already released its PCM before returning.
@@ -277,31 +278,24 @@ fn translate_and_commit_incoming_transcript(
         );
         return true;
     }
-    let translated_text = validated_meeting_translation(
-        &translation,
-        &source_language,
-        &target_language,
-    );
-    if translated_text.is_none() {
-        let _ = finish_meeting_turn_translation(
-            session_id, event_sequence, None, utterance_id, "incoming", None,
-        );
-        let blocker = if translation.ok {
-            "translation:invalid_meeting_response".to_string()
-        } else {
-            worker_blocker(&translation, "translation:empty_output")
-        };
-        update_incoming_status(
-            session_id,
-            "degraded",
-            true,
-            &blocker,
-            "Incoming translation failed for the latest event. Outbound Meeting translation remains unaffected.",
-        );
-        return false;
-    }
-
-    let translated_text = translated_text.unwrap_or_default();
+    let translated_text = match classify_meeting_translation_response(
+        &translation, &source_language, &target_language,
+    ) {
+        Ok(text) => text,
+        Err(blocker) => {
+            let _ = finish_meeting_turn_translation(
+                session_id, event_sequence, None, utterance_id, "incoming", None,
+            );
+            update_incoming_status(
+                session_id,
+                "degraded",
+                true,
+                &blocker,
+                "Incoming translation failed for the latest event. Outbound Meeting translation remains unaffected.",
+            );
+            return false;
+        }
+    };
     let committed = finish_meeting_turn_translation(
         session_id, event_sequence, None, utterance_id, "incoming", Some(translated_text),
     );

@@ -354,8 +354,43 @@ fn validated_meeting_asr_transcript<'a>(
     worker_text_ref(response, "transcript_text")
 }
 
-// The selected actor must match the exact Start-bound token. Path ownership
-// and playable WAV data are checked separately by the existing outbound owner.
+// Both Meeting lanes consume the same terminal ASR classification. Scheduler
+// deferral/expiry is handled first by the incoming lane, never as silence.
+fn classify_meeting_asr_response<'a>(
+    response: &'a HelperBridgeWorkerResponse,
+    expected_language: &str,
+) -> Result<Option<&'a str>, String> {
+    if let Some(transcript) = validated_meeting_asr_transcript(response, expected_language) {
+        return Ok(Some(transcript));
+    }
+    // A malformed successful response is not silence. Only the existing
+    // explicit failed empty-transcript receipt is a normal no-speech result.
+    if response.ok {
+        return Err("asr:invalid_response".to_string());
+    }
+    let blocker = worker_blocker(response, "asr:invalid_response");
+    if blocker == "asr:empty_transcript" {
+        Ok(None)
+    } else {
+        Err(blocker)
+    }
+}
+
+fn classify_meeting_translation_response<'a>(
+    response: &'a HelperBridgeWorkerResponse,
+    source_language: &str,
+    target_language: &str,
+) -> Result<&'a str, String> {
+    validated_meeting_translation(response, source_language, target_language)
+        .ok_or_else(|| {
+            if response.ok {
+                "translation:invalid_meeting_response".to_string()
+            } else {
+                worker_blocker(response, "translation:empty_output")
+            }
+        })
+}
+
 fn worker_blocker(response: &HelperBridgeWorkerResponse, fallback: &str) -> String {
     worker_text(response, "blocker").unwrap_or_else(|| fallback.to_string())
 }
@@ -809,7 +844,8 @@ mod cleanup_truth_tests {
 
 #[cfg(test)]
 mod translation_delivery_contract_tests {
-    use super::{validated_meeting_asr_transcript, validated_meeting_translation};
+    use super::{classify_meeting_asr_response, classify_meeting_translation_response,
+        validated_meeting_asr_transcript, validated_meeting_translation};
     use super::super::helper_bridge::HelperBridgeWorkerResponse;
     use serde_json::{json, Value};
 
@@ -843,7 +879,7 @@ mod translation_delivery_contract_tests {
             Some("Selamat pagi."),
         );
         let original = outgoing.worker_response_json["transcript_text"].as_str().unwrap();
-        let admitted = validated_meeting_asr_transcript(&outgoing, "id").unwrap();
+        let admitted = classify_meeting_asr_response(&outgoing, "id").unwrap().unwrap();
         assert_eq!(admitted.as_ptr(), original.trim().as_ptr(), "borrow the receipt allocation");
         assert!(validated_meeting_asr_transcript(&outgoing, "en").is_none());
         for (key, replacement) in [
@@ -901,7 +937,7 @@ mod translation_delivery_contract_tests {
         );
         let owned_receipt = response(valid.clone());
         let original = owned_receipt.worker_response_json["translated_text"].as_str().unwrap();
-        let admitted = validated_meeting_translation(&owned_receipt, "id", "en").unwrap();
+        let admitted = classify_meeting_translation_response(&owned_receipt, "id", "en").unwrap();
         assert_eq!(admitted.as_ptr(), original.trim().as_ptr(), "borrow the receipt allocation");
         assert!(validated_meeting_translation(&owned_receipt, "id", "id").is_none());
         for (key, replacement) in [
@@ -955,6 +991,14 @@ mod translation_delivery_contract_tests {
         let mut failed_transport = response(valid);
         failed_transport.ok = false;
         assert!(validated_meeting_translation(&failed_transport, "id", "en").is_none());
+        assert_eq!(classify_meeting_translation_response(&failed_transport, "id", "en"),
+            Err("translation:empty_output".into()));
+        failed_transport.worker_response_json["blocker"] = json!("translation:token_ceiling");
+        assert_eq!(classify_meeting_translation_response(&failed_transport, "id", "en"),
+            Err("translation:token_ceiling".into()));
+        failed_transport.ok = true;
+        assert_eq!(classify_meeting_translation_response(&failed_transport, "id", "en"),
+            Err("translation:invalid_meeting_response".into()));
         assert!(validated_meeting_translation(&response(json!({
             "ok": true, "stage": "translate", "complete": true,
             "finished_with_eos": true, "translated_text": "unverified"
