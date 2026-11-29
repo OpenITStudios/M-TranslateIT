@@ -183,8 +183,14 @@ test("Mute blocks new VAD speech in all supported capture formats", () => {
   const capture = read("src-tauri/src/engine/audio/live_capture.rs");
   const source = read("src-tauri/src/commands/meeting_session/audio_source.rs");
   assert.equal(
-    (capture.match(/&& !original_voice_pcm::is_output_muted\(generation\)/g) ?? []).length, 4,
+    (capture.match(/let translated_epoch = if finalized_outbound_enabled/g) ?? []).length, 3,
   );
+  assert.equal((capture.match(/generation, translated_epoch,/g) ?? []).length, 4);
+  const finalizer = read("src-tauri/src/engine/audio/finalized_utterance.rs");
+  const reset = finalizer.slice(finalizer.indexOf("pub fn reset_finalized_outbound_speech_boundary("), finalizer.indexOf("pub fn reset_finalized_incoming_speech_boundary("));
+  assert.ok(reset.indexOf("sync.ingress.write()") >= 0 && reset.indexOf("sync.ingress.write()") < reset.indexOf("sync.state.lock()"));
+  const ingress = finalizer.slice(finalizer.indexOf("fn observe_finalized_mono_samples("), finalizer.indexOf("fn observe_energy_fixture("));
+  assert.match(ingress, /sync\.ingress\.try_read\(\)[\s\S]*?runtime_generation_matches_epoch\(generation\)[\s\S]*?translated_epoch_matches\(generation, source_epoch\)[\s\S]*?cpu\.generation != Some\(generation\)[\s\S]*?cpu\.push\(samples, sample_rate_hz\)/);
   assert.match(source, /reset_finalized_outbound_speech_boundary\(&session\.session_id, generation\)/);
 });
 

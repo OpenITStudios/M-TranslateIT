@@ -113,7 +113,11 @@ impl OutboundPcmVadReplay {
         self.cursor.pump(
             handoff,
             self.max_samples_per_pump,
-            |samples| observe_finalized_outbound_mono_f32_samples(samples, sample_rate_hz),
+            |samples| {
+                if let Some(epoch) = super::original_voice_pcm::translated_epoch(generation) {
+                    observe_finalized_outbound_mono_f32_samples(samples, sample_rate_hz, generation, epoch);
+                }
+            },
             || {
                 let _ = reset_finalized_outbound_speech_boundary(session_id, generation);
             },

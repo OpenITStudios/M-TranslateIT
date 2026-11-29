@@ -11,12 +11,12 @@ fn ingress_rejection_is_separate_from_handoff_loss_and_exports_only_counts() {
         callback_lock_wait_max_ns: AtomicU64::new(0),
     };
     let status_reader = sync.ingress.read().unwrap();
-    observe_finalized_mono_samples(&sync, &[0.1; 16], 16_000);
+    observe_finalized_mono_samples(&sync, &[0.1; 16], 16_000, None);
     assert_eq!(sync.transport_loss.load(Ordering::Acquire), 0,
         "a concurrent status reader must allow callback admission");
     drop(status_reader);
     let ingress = sync.ingress.write().unwrap();
-    observe_finalized_mono_samples(&sync, &[0.1; 16], 16_000);
+    observe_finalized_mono_samples(&sync, &[0.1; 16], 16_000, None);
     drop(ingress);
     let snapshot = serde_json::to_value(pcm_drop_breakdown(&sync)).unwrap();
     assert_eq!(snapshot, serde_json::json!({
@@ -29,6 +29,41 @@ fn ingress_rejection_is_separate_from_handoff_loss_and_exports_only_counts() {
     }));
     reset_producer(&sync, "new-diagnostic-session", None, LANE_INCOMING, 16_000).unwrap();
     assert_eq!(pcm_drop_breakdown(&sync).ingress_rejected_callbacks, 0);
+}
+
+#[test]
+fn delayed_translated_callback_does_not_advance_new_speech_boundary() {
+    use crate::engine::runtime_state::{begin_application_meeting_session, clear_runtime_session_state};
+    use crate::engine::audio::original_voice_pcm;
+    let _serial = crate::engine::runtime_state::runtime_test_guard();
+    let _ = clear_runtime_session_state();
+    let session = begin_application_meeting_session().snapshot.expect("Meeting generation");
+    let generation = session.generation;
+    original_voice_pcm::register_translated(generation).unwrap();
+    reset_finalized_meeting_sequence(&session.session_id);
+    reset_finalized_outbound_utterance_producer(&session.session_id, generation, 16_000);
+    let old_epoch = original_voice_pcm::translated_epoch(generation).unwrap();
+    original_voice_pcm::set_output_muted(generation, true).unwrap();
+    reset_finalized_outbound_speech_boundary(&session.session_id, generation).unwrap();
+    original_voice_pcm::set_output_muted(generation, false).unwrap();
+    let new_epoch = original_voice_pcm::translated_epoch(generation).unwrap();
+    assert_ne!(old_epoch, new_epoch);
+
+    observe_finalized_outbound_mono_f32_samples(&[0.1; 6_400], 16_000, generation, old_epoch);
+    {
+        let guard = outbound_sync().state.lock().unwrap();
+        let state = guard.as_ref().unwrap();
+        assert_eq!(state.input_sample_cursor, 0);
+        assert!(!state.in_utterance);
+        assert!(state.pending.is_empty());
+    }
+    observe_finalized_outbound_mono_f32_samples(&[0.1; 6_400], 16_000, generation, new_epoch);
+    assert_eq!(outbound_sync().state.lock().unwrap().as_ref().unwrap().input_sample_cursor, 6_400);
+
+    original_voice_pcm::stop(generation);
+    clear_finalized_outbound_utterance_producer();
+    clear_finalized_meeting_sequence();
+    let _ = clear_runtime_session_state();
 }
 
 #[test]

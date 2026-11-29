@@ -333,11 +333,12 @@ fn publish_runtime_mono(
     samples_mono: &[f32],
     sample_rate_hz: u32,
     source_channels: u16,
-    finalized_outbound_enabled: bool,
+    generation: u64,
+    translated_epoch: Option<u64>,
 ) {
     append_live_mono_f32_samples(samples_mono, sample_rate_hz, source_channels);
-    if finalized_outbound_enabled {
-        observe_finalized_outbound_mono_f32_samples(samples_mono, sample_rate_hz);
+    if let Some(epoch) = translated_epoch {
+        observe_finalized_outbound_mono_f32_samples(samples_mono, sample_rate_hz, generation, epoch);
     }
 }
 
@@ -364,6 +365,10 @@ fn build_stream_for_format(
                 .build_input_stream(
                     *config,
                     move |data: &[f32], _| {
+                        // Capture source authority before conversion or other callback work.
+                        let translated_epoch = if finalized_outbound_enabled {
+                            original_voice_pcm::translated_epoch(generation)
+                        } else { None };
                         record_frames(data.len(), channels, &frames);
                         if channels <= 1 {
                             original_voice_pcm::try_push_mono(data, sample_rate_hz);
@@ -372,9 +377,7 @@ fn build_stream_for_format(
                                 data,
                                 sample_rate_hz,
                                 1,
-                                finalized_outbound_enabled
-                                && !original_voice_pcm::is_original_active(generation)
-                                && !original_voice_pcm::is_output_muted(generation),
+                                generation, translated_epoch,
                             );
                         } else {
                             downmix_f32_into(data, channels, &mut mono_scratch);
@@ -383,9 +386,7 @@ fn build_stream_for_format(
                                 &mono_scratch,
                                 sample_rate_hz,
                                 channels,
-                                finalized_outbound_enabled
-                                && !original_voice_pcm::is_original_active(generation)
-                                && !original_voice_pcm::is_output_muted(generation),
+                                generation, translated_epoch,
                             );
                         }
                         // The guided recorder is normally inactive during Meeting;
@@ -410,6 +411,10 @@ fn build_stream_for_format(
                 .build_input_stream(
                     *config,
                     move |data: &[i16], _| {
+                        // Capture source authority before conversion or other callback work.
+                        let translated_epoch = if finalized_outbound_enabled {
+                            original_voice_pcm::translated_epoch(generation)
+                        } else { None };
                         record_frames(data.len(), channels, &frames);
                         // Reuse one callback-owned scratch Vec. Conversion and downmix
                         // happen in one pass instead of allocating a converted Vec and
@@ -420,9 +425,7 @@ fn build_stream_for_format(
                             &mono_scratch,
                             sample_rate_hz,
                             channels,
-                            finalized_outbound_enabled
-                                && !original_voice_pcm::is_original_active(generation)
-                                && !original_voice_pcm::is_output_muted(generation),
+                            generation, translated_epoch,
                         );
                         append_guided_f32(&mono_scratch, sample_rate_hz, 1);
                     },
@@ -443,6 +446,10 @@ fn build_stream_for_format(
                 .build_input_stream(
                     *config,
                     move |data: &[u16], _| {
+                        // Capture source authority before conversion or other callback work.
+                        let translated_epoch = if finalized_outbound_enabled {
+                            original_voice_pcm::translated_epoch(generation)
+                        } else { None };
                         record_frames(data.len(), channels, &frames);
                         convert_and_downmix(data, channels, &mut mono_scratch, pcm_u16);
                         original_voice_pcm::try_push_mono(&mono_scratch, sample_rate_hz);
@@ -450,9 +457,7 @@ fn build_stream_for_format(
                             &mono_scratch,
                             sample_rate_hz,
                             channels,
-                            finalized_outbound_enabled
-                                && !original_voice_pcm::is_original_active(generation)
-                                && !original_voice_pcm::is_output_muted(generation),
+                            generation, translated_epoch,
                         );
                         append_guided_f32(&mono_scratch, sample_rate_hz, 1);
                     },

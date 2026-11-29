@@ -381,6 +381,9 @@ pub fn reset_finalized_outbound_speech_boundary(
         return None;
     }
     let sync = outbound_sync();
+    // Serialize the reset against callback admission, not against native
+    // inference. Callbacks use try_read and never wait for this writer.
+    let _ingress = sync.ingress.write().ok()?;
     let mut guard = sync.state.lock().ok()?;
     let state = guard.as_mut()?;
     if state.session_id != session_id
@@ -683,8 +686,10 @@ pub fn observe_finalized_outbound_f32_samples(
     observe_f32(outbound_sync(), samples, sample_rate_hz, source_channels);
 }
 
-pub fn observe_finalized_outbound_mono_f32_samples(samples: &[f32], sample_rate_hz: u32) {
-    observe_finalized_mono_samples(outbound_sync(), samples, sample_rate_hz);
+pub fn observe_finalized_outbound_mono_f32_samples(
+    samples: &[f32], sample_rate_hz: u32, generation: u64, source_epoch: u64,
+) {
+    observe_finalized_mono_samples(outbound_sync(), samples, sample_rate_hz, Some((generation, source_epoch)));
 }
 
 #[cfg(test)]
@@ -697,7 +702,7 @@ pub fn observe_finalized_incoming_f32_samples(
 }
 
 pub fn observe_finalized_incoming_mono_f32_samples(samples: &[f32], sample_rate_hz: u32) {
-    observe_finalized_mono_samples(incoming_sync(), samples, sample_rate_hz);
+    observe_finalized_mono_samples(incoming_sync(), samples, sample_rate_hz, None);
 }
 
 #[cfg(test)]
@@ -708,17 +713,18 @@ fn observe_f32(
     source_channels: u16,
 ) {
     if source_channels <= 1 {
-        observe_finalized_mono_samples(sync, samples, sample_rate_hz);
+        observe_finalized_mono_samples(sync, samples, sample_rate_hz, None);
         return;
     }
     let mono = downmix_f32(samples, source_channels);
-    observe_finalized_mono_samples(sync, &mono, sample_rate_hz);
+    observe_finalized_mono_samples(sync, &mono, sample_rate_hz, None);
 }
 
 fn observe_finalized_mono_samples(
     sync: &FinalizedProducerSync,
     samples: &[f32],
     sample_rate_hz: u32,
+    translated_scope: Option<(u64, u64)>,
 ) {
     let started = Instant::now();
     let locked = sync.ingress.try_read();
@@ -726,14 +732,21 @@ fn observe_finalized_mono_samples(
     sync.callback_lock_wait_max_ns.fetch_max(started.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64, Ordering::Relaxed);
     match locked {
         Ok(ingress) => {
+            // Validate the captured epoch under the same ingress lock used by
+            // boundary reset. A delayed callback cannot adopt a newer source.
+            if let Some((generation, source_epoch)) = translated_scope {
+                if !crate::engine::runtime_state::runtime_generation_matches_epoch(generation)
+                    || !super::original_voice_pcm::translated_epoch_matches(generation, source_epoch)
+                    || ingress.as_ref().is_some_and(|cpu| cpu.generation != Some(generation))
+                { return; }
+            }
             if let Some(cpu) = ingress.as_ref() { cpu.push(samples, sample_rate_hz); return; }
+            // Explicit source-unit fixtures only; production has no fallback.
+            #[cfg(test)]
+            observe_energy_fixture(sync, samples, sample_rate_hz);
         }
-        Err(_) => { sync.transport_loss.fetch_add(1, Ordering::Release); return; }
+        Err(_) => { sync.transport_loss.fetch_add(1, Ordering::Release); }
     }
-    // Explicit source-unit fixtures exercise finalizer mechanics with classified
-    // energy observations. Production has no energy-detector fallback.
-    #[cfg(test)]
-    observe_energy_fixture(sync, samples, sample_rate_hz);
 }
 
 #[cfg(test)]
