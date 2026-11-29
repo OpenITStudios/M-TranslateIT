@@ -167,7 +167,7 @@ pub(super) fn preserve_actor_version(
 }
 
 /// Save the exact reviewed payload; no selected actor mutation. Only the
-/// native approval owner calls this after explicit listening confirmation.
+/// native approval owner calls this after explicit Save Voice confirmation.
 #[cfg(windows)]
 pub(crate) fn preserve_native_version(storage: &VoiceLabStoragePaths, profile: &[u8], reference: &[u8]) -> Result<String, String> {
     crate::commands::voice_lab_build::native_review::validate_saved_profile(profile, reference)?;
@@ -300,6 +300,9 @@ const MAX_VERSION_ENTRIES: usize = 4096;
 pub(crate) struct ActorVersionItem {
     pub version_id: String,
     pub engine_revision: String,
+    /// Sum of the payload byte counts in the validated immutable receipt.
+    /// Not a storage inventory, runtime verification, or shared model size.
+    pub model_bytes: u64,
     // Listing is receipt-only. Full large-weight verification happens
     // immediately before activation, never pretended by the list UI.
     pub verification_required: bool,
@@ -386,18 +389,20 @@ pub(crate) fn actor_version_page(
                 attention += 1;
                 continue;
             }
-            ids.push((id, data.engine_revision));
+            let model_bytes = data.files.iter().map(|file| file.bytes).sum::<u64>();
+            ids.push((id, data.engine_revision, model_bytes));
         }
     }
     ids.sort();
-    let candidates: Vec<(String, String)> = ids.into_iter()
-        .filter(|(id, _)| id.as_str() > after)
+    let candidates: Vec<(String, String, u64)> = ids.into_iter()
+        .filter(|(id, _, _)| id.as_str() > after)
         .collect();
     let has_more = candidates.len() > PAGE_SIZE;
     let items: Vec<ActorVersionItem> = candidates.iter().take(PAGE_SIZE)
-        .map(|(id, revision)| ActorVersionItem {
+        .map(|(id, revision, model_bytes)| ActorVersionItem {
             version_id: id.clone(),
             engine_revision: revision.clone(),
+            model_bytes: *model_bytes,
             verification_required: true,
         })
         .collect();
@@ -490,6 +495,7 @@ mod tests {
         let page1 = actor_version_page(&paths, None).unwrap();
         assert_eq!(page1.items.len(), PAGE_SIZE);
         assert!(page1.items.iter().all(|entry| entry.verification_required));
+        assert!(page1.items.iter().all(|entry| entry.model_bytes > 0));
         let page2 = actor_version_page(&paths, page1.next_cursor.as_deref()).unwrap();
         assert_eq!(page2.items.len(), 2);
         assert!(page2.next_cursor.is_none());

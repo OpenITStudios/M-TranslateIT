@@ -229,7 +229,7 @@
               disabled={!voice.canChange || voice.pending !== null || voice.status.selected_voice_kind === "personal"}
               onclick={() => void chooseVoice("personal")}>
               <AudioLines size={17} aria-hidden="true"/>
-              <span class="min-w-0 flex-1 truncate text-left">My Voice</span>
+              <span class="min-w-0 flex-1 truncate text-left">{voice.personalLabel}</span>
               {#if voice.status.selected_voice_kind === "personal"}<Check size={16} class="text-[var(--ti-success)]" aria-hidden="true"/>{/if}
             </button>
           {/if}

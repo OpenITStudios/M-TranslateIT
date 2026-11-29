@@ -89,6 +89,7 @@ pub struct VoiceLabBuildStatus {
     pub approved_voice_ready: bool,
     pub selected_voice_kind: String,
     pub selected_builtin_voice_id: Option<String>,
+    pub selected_personal_version_id: Option<String>,
     pub saved_personal_voice_available: bool,
 }
 
@@ -310,6 +311,7 @@ fn current_status() -> VoiceLabBuildStatus {
         approved_voice_ready: approved_ready,
         selected_voice_kind: selected_voice.kind,
         selected_builtin_voice_id: selected_voice.builtin_id,
+        selected_personal_version_id: selected_voice.personal_version_id,
         saved_personal_voice_available: selected_voice.personal_available,
     }
 }

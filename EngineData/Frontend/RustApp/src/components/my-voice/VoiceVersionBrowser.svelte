@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { Check, ChevronDown, History, RotateCcw } from "@lucide/svelte";
+  import { AudioLines, Check, ChevronDown, History, Info, RotateCcw } from "@lucide/svelte";
   import { onMount, tick, untrack } from "svelte";
-  import { myVoiceBuildApi, type ActorVersionPage } from "../../app/bridge/myVoiceBuildApi";
+  import { myVoiceBuildApi, type ActorVersionPage, type ActorVersionItem } from "../../app/bridge/myVoiceBuildApi";
 
   let {
     voiceChangesLocked,
@@ -11,6 +11,7 @@
     openRevision = 0,
     inline = false, visible = true, previewReadOnly = false, previewVersions = null,
     onOperationChange,
+    selectedVersionId = null, selectionIdentityKnown = false,
   }: {
     voiceChangesLocked: boolean;
     onNotice: (message: string) => void;
@@ -22,6 +23,8 @@
     previewReadOnly?: boolean;
     previewVersions?: ActorVersionPage | null;
     onOperationChange?: (blocked: boolean) => void;
+    selectedVersionId?: string | null;
+    selectionIdentityKnown?: boolean;
   } = $props();
 
   let opened = $state(false);
@@ -37,6 +40,32 @@
   let disposed = false;
   let disclosureButton: HTMLButtonElement | undefined;
   let confirmationPanel = $state<HTMLDivElement>();
+  let detailsDialog = $state<HTMLDialogElement>();
+  let detailsId = $state<string | null>(null);
+  const details = $derived(versions?.items.find(item => item.version_id === detailsId) ?? null);
+
+  function displayName(item: ActorVersionItem): string {
+    return `My Voice · ${item.version_id.slice(0, 10)}`;
+  }
+
+  function modelSize(bytes: number): string {
+    if (!Number.isSafeInteger(bytes) || bytes <= 0) return "Unavailable";
+    if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(2)} GiB`;
+    if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(1)} MiB`;
+    if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
+    return `${bytes} bytes`;
+  }
+
+  function selectionLabel(id: string): string {
+    if (selectionUnknown || !selectionIdentityKnown) return "Selection unverified";
+    return selectedVersionId === id ? "In use" : "Saved";
+  }
+
+  function openDetails(id: string): void {
+    if (!versions?.items.some(item => item.version_id === id)) return;
+    detailsId = id;
+    detailsDialog?.showModal();
+  }
 
   $effect(() => {
     const blocked = busy || selectionUnknown || pendingId !== null;
@@ -159,7 +188,7 @@
   }
 
   async function selectVersion(versionId: string, confirmed: boolean): Promise<void> {
-    if (busy || error || selectionUnknown || voiceChangesLocked || !opened || previewReadOnly) return;
+    if (busy || error || selectionUnknown || voiceChangesLocked || !opened || previewReadOnly || (selectionIdentityKnown && selectedVersionId === versionId)) return;
     if (!versions?.items.some((entry) => entry.version_id === versionId)) return;
     busy = true;
     try {
@@ -253,26 +282,28 @@
         {#if versions.items.length === 0}
           <p class="text-sm text-[var(--ti-text-muted)]">No saved personal voice versions found yet.</p>
         {:else}
+          {#if !selectionIdentityKnown || selectionUnknown}<p class="m-0 mb-3 text-[13px] text-[var(--ti-text-muted)]">The exact selected version is not verified.</p>{/if}
           <div class="divide-y divide-[var(--ti-border)] rounded-[var(--ti-radius-md)] border border-[var(--ti-border)]">
             {#each versions.items as voice (voice.version_id)}
               <div class="flex min-w-0 flex-wrap items-center gap-3 p-4">
-                <span class="grid size-10 shrink-0 place-items-center rounded-[var(--ti-radius-md)] bg-[var(--ti-surface-soft)]"><History size={18} aria-hidden="true"/></span>
+                <span class="grid size-10 shrink-0 place-items-center rounded-[var(--ti-radius-md)] bg-[var(--ti-surface-soft)]"><AudioLines size={18} aria-hidden="true"/></span>
                 <div class="min-w-0 flex-1">
-                  <p class="m-0 break-words text-[14px] font-semibold">Saved version · {voice.version_id.slice(0, 10)}</p>
-                  <p class="mb-0 mt-1 text-[13px] leading-5 text-[var(--ti-text-muted)]">
-                    {voice.engine_revision === "zonos3-mini-reference-v1" ? "Native reference voice · requires matching native runtime." : "Full model integrity will be verified before use."}
-                  </p>
-                  <details class="mt-2 text-xs text-[var(--ti-text-muted)]">
-                    <summary class="min-h-9 cursor-pointer py-2 text-[13px] font-medium hover:text-[var(--ti-text)]">View version ID</summary>
-                    <code class="mt-1 block break-all text-[13px] leading-5" title={voice.version_id}>{voice.version_id}</code>
-                  </details>
+                  <p class="m-0 break-words text-[14px] font-semibold">{displayName(voice)}</p>
+                  <p class="m-0 mt-1 text-[13px] text-[var(--ti-text-muted)]">{voice.engine_revision === "zonos3-mini-reference-v1" ? "Reference Voice" : "Personal voice model"}</p>
                 </div>
-                <button type="button" class="ti-button ti-button-secondary w-full sm:w-auto"
-                  aria-label={`Review saved voice version ${voice.version_id.slice(0, 10)} for Meeting`}
-                  disabled={busy || error || voiceChangesLocked || selectionUnknown}
-                  onclick={() => void selectVersion(voice.version_id, false)}>
-                  <RotateCcw size={14} /> Use Voice
-                </button>
+                {#if selectionIdentityKnown && !selectionUnknown && selectedVersionId === voice.version_id}
+                  <span class="flex items-center gap-1.5 text-[13px] font-semibold text-[var(--ti-success)]"><Check size={16} aria-hidden="true"/> In use</span>
+                {:else}
+                  <button type="button" class="ti-button ti-button-secondary"
+                    aria-label={`Review saved voice version ${voice.version_id.slice(0, 10)} for Meeting`}
+                    disabled={busy || error || voiceChangesLocked || selectionUnknown || previewReadOnly}
+                    onclick={() => void selectVersion(voice.version_id, false)}>
+                    <RotateCcw size={16} aria-hidden="true"/> Use Voice
+                  </button>
+                {/if}
+                <button type="button" class="ti-button ti-button-secondary"
+                  aria-label={`View details for ${displayName(voice)}`} title="View details"
+                  onclick={() => openDetails(voice.version_id)}><Info size={16} aria-hidden="true"/><span>Details</span></button>
               </div>
             {/each}
           </div>
@@ -291,7 +322,7 @@
           <strong class="text-sm font-semibold">Use this saved voice for meetings?</strong>
           <p class="mb-0 mt-1 break-words text-[13px] leading-5 text-[var(--ti-text-muted)]">Version: <code>{pendingId?.slice(0, 10)}</code></p>
           <p class="mb-0 mt-1 text-sm leading-5 text-[var(--ti-text-muted)]">
-            The current Meeting voice will change only after this version passes integrity checks. Your saved versions will remain available.
+            Full model integrity will be verified before use. Your saved versions will remain available.
           </p>
           <div class="mt-3 flex flex-wrap gap-2">
             <button type="button" class="ti-button ti-button-secondary" disabled={busy}
@@ -307,3 +338,35 @@
     </div>
   {/if}
 </section>
+
+<dialog bind:this={detailsDialog} aria-labelledby="voice-details-heading"
+  class="ti-panel fixed inset-0 m-auto w-[calc(100%_-_32px)] max-w-[520px] p-0 text-[var(--ti-text)] backdrop:bg-[var(--ti-overlay)]"
+  onclose={() => { detailsId = null; }}>
+  <header class="ti-settings-panel-head">
+    <h3 id="voice-details-heading" class="ti-settings-panel-title">Voice Details</h3>
+    <button type="button" class="ti-button ti-button-secondary" aria-label="Close Voice Details" onclick={() => detailsDialog?.close()}>×</button>
+  </header>
+  {#if details}
+    <div class="ti-settings-panel-body">
+      <div class="flex items-center gap-3">
+        <span class="grid size-11 shrink-0 place-items-center rounded-[var(--ti-radius-md)] bg-[var(--ti-surface-soft)]"><AudioLines size={20} aria-hidden="true"/></span>
+        <div class="min-w-0 flex-1">
+          <strong class="block break-words text-[16px]">{displayName(details)}</strong>
+          <span class="text-[13px] text-[var(--ti-text-muted)]">Personal voice model</span>
+        </div>
+        <span class={selectionLabel(details.version_id) === "In use" ? "text-[13px] text-[var(--ti-success)]" : "text-[13px] text-[var(--ti-text-muted)]"}>{selectionLabel(details.version_id)}</span>
+      </div>
+      <dl class="m-0 divide-y divide-[var(--ti-border)] border-y border-[var(--ti-border)] text-[13px]">
+        <div class="flex justify-between gap-4 py-3"><dt class="text-[var(--ti-text-muted)]">Voice type</dt><dd class="m-0 text-right">{details.engine_revision === "zonos3-mini-reference-v1" ? "Reference Voice" : "Personal Voice"}</dd></div>
+        <div class="flex justify-between gap-4 py-3"><dt class="text-[var(--ti-text-muted)]">Model size</dt><dd class="m-0 text-right tabular-nums" title="Payload size recorded in the saved version receipt">{modelSize(details.model_bytes)}</dd></div>
+        <div class="flex justify-between gap-4 py-3"><dt class="shrink-0 text-[var(--ti-text-muted)]">Voice engine</dt><dd class="m-0 min-w-0 break-all text-right">{details.engine_revision}</dd></div>
+        <div class="flex justify-between gap-4 py-3"><dt class="shrink-0 text-[var(--ti-text-muted)]">Version ID</dt><dd class="m-0 min-w-0 break-all text-right"><code>{details.version_id}</code></dd></div>
+      </dl>
+    </div>
+  {:else}
+    <p class="m-0 p-4 text-sm" role="status">Version details are unavailable. Refresh Voice Library.</p>
+  {/if}
+  <footer class="flex justify-end border-t border-[var(--ti-border)] p-4">
+    <button type="button" class="ti-button ti-button-secondary" onclick={() => detailsDialog?.close()}>Close</button>
+  </footer>
+</dialog>

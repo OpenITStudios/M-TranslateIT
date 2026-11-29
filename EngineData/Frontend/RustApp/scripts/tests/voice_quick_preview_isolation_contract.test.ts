@@ -225,8 +225,8 @@ test("My Voice keeps the accessible three-stage workspace separate from the libr
   assert.ok(create >= 0 && create < library && library < history && history < backup);
   assert.doesNotMatch(page, /<BuiltinVoicePicker/);
   assert.match(page, /onVoiceActivated=\{async \(versionId, message\)/);
-  assert.match(versions, /<details class="mt-2 text-xs/);
-  assert.match(versions, /\{voice\.version_id\}<\/code>/);
+  assert.match(versions, /<dialog bind:this=\{detailsDialog\}/);
+  assert.match(versions, /\{details\.version_id\}<\/code>/);
   assert.doesNotMatch(versions, /created_at|createdAt|last_used_at/,
     "do not invent dates or provenance which the version API cannot supply");
 

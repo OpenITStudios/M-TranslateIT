@@ -16,6 +16,7 @@
   import { probeProductAudioDevice } from "../app/bridge/productAudioFacade";
   import MyVoiceBuild from "../components/my-voice/MyVoiceBuild.svelte";
   import VoiceVersionBrowser from "../components/my-voice/VoiceVersionBrowser.svelte";
+  import type { MeetingVoiceSelection } from "../components/layout/meetingVoiceSelection.svelte.ts";
   import VoiceBackupRestore from "../components/my-voice/VoiceBackupRestore.svelte";
 
   type VoiceWorkspace = "create" | "library";
@@ -31,6 +32,7 @@
     onNotice,
     onRecordingChange,
     onMeetingVoiceChanged,
+    meetingVoice,
     voiceChangesLocked = false,
     previewReadOnly = false,
     previewFixture = null,
@@ -38,6 +40,7 @@
     onNotice: (message: string) => void;
     onRecordingChange: (recording: boolean) => void;
     onMeetingVoiceChanged: (message?: string) => void | Promise<void>;
+    meetingVoice?: MeetingVoiceSelection;
     voiceChangesLocked?: boolean;
     previewReadOnly?: boolean;
     previewFixture?: MyVoicePreviewFixture | null;
@@ -1473,6 +1476,8 @@
   <VoiceVersionBrowser
     inline={true} visible={currentWorkspace === "library"} {previewReadOnly}
     previewVersions={initialPreview?.savedVersions ?? null} openRevision={versionsRefreshRevision}
+    selectedVersionId={previewReadOnly ? initialPreview?.build.selected_personal_version_id ?? null : meetingVoice?.status?.selected_personal_version_id ?? null}
+    selectionIdentityKnown={previewReadOnly ? Boolean(initialPreview && initialPreview.build.selected_voice_kind !== "unknown" && (initialPreview.build.selected_voice_kind !== "personal" || initialPreview.build.selected_personal_version_id)) : Boolean(meetingVoice?.verified && !meetingVoice.loading && (meetingVoice.status?.selected_voice_kind !== "personal" || meetingVoice.status?.selected_personal_version_id))}
     onOperationChange={(blocked) => { versionActionBusy = blocked; }}
     voiceChangesLocked={voiceChangesLocked || busy || backupActionBusy || !selectedVoiceVerified || buildStatusUnavailable ||
       buildSnapshot?.active === true || buildSnapshot?.preview_active === true ||

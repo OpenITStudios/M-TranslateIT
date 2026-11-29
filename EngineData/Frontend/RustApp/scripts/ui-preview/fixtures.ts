@@ -338,6 +338,6 @@ export function makeMyVoicePreviewFixture(scenario: MyVoicePreviewScenario): MyV
   return {
     workspace: scenario === "my-voice-choose" || scenario === "my-voice-library" ? "library" : "create",
     recording, build, savedRecordings,
-    savedVersions: { items: scenario === "my-voice-library" ? [{ version_id: "a".repeat(64), engine_revision: "zonos3-mini-reference-v1", verification_required: true }] : [], next_cursor: null, attention_entries: 0 },
+    savedVersions: { items: scenario === "my-voice-library" ? [{ version_id: "a".repeat(64), engine_revision: "zonos3-mini-reference-v1", model_bytes: 640 * 1024, verification_required: true }] : [], next_cursor: null, attention_entries: 0 },
   };
 }

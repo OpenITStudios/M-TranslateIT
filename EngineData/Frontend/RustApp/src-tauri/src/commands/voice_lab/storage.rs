@@ -122,6 +122,9 @@ enum ActorKind {
 pub(crate) struct SelectedVoiceInfo {
     pub kind: String,
     pub builtin_id: Option<String>,
+    // Native selection marker identity only; full payload verification remains on admission.
+    // Legacy selected weights have no cheap exact ID, so report None.
+    pub personal_version_id: Option<String>,
     pub personal_available: bool,
 }
 
@@ -469,16 +472,16 @@ pub(crate) fn selected_voice_info(paths: &VoiceLabStoragePaths) -> SelectedVoice
     }
         else { matches!(active, ActorKind::Personal) || matches!(stored, ActorKind::Personal)
             || matches!(pending, ActorKind::Personal) };
-    let (kind, builtin_id) = match active {
-        ActorKind::Builtin(id) => ("built_in".to_string(), id),
-        ActorKind::Personal => ("personal".to_string(), None),
+    let (kind, builtin_id, personal_version_id) = match active {
+        ActorKind::Builtin(id) => ("built_in".to_string(), id, None),
+        ActorKind::Personal => ("personal".to_string(), None, None),
         ActorKind::Native(id) if actor_history::version_is_native(paths, &id).unwrap_or(false) =>
-            ("personal".to_string(), None),
-        ActorKind::Native(_) => ("unknown".to_string(), None),
-        ActorKind::Missing => ("none".to_string(), None),
-        ActorKind::Unverified => ("unknown".to_string(), None),
+            ("personal".to_string(), None, Some(id)),
+        ActorKind::Native(_) => ("unknown".to_string(), None, None),
+        ActorKind::Missing => ("none".to_string(), None, None),
+        ActorKind::Unverified => ("unknown".to_string(), None, None),
     };
-    SelectedVoiceInfo { kind, builtin_id, personal_available }
+    SelectedVoiceInfo { kind, builtin_id, personal_version_id, personal_available }
 }
 
 fn copy_actor_files(source: &Path, target: &Path) -> Result<(), String> {

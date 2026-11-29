@@ -75,7 +75,8 @@ test("uncertain saved-version restore keeps selection locked and rechecks native
   assert.match(browser, /if \(busy\) return;\s*opened = !opened/);
   assert.match(browser, /aria-expanded=\{opened\} disabled=\{busy\}/);
   assert.match(browser, /if \(busy \|\| error \|\| selectionUnknown/);
-  assert.equal((browser.match(/disabled=\{busy \|\| error \|\| voiceChangesLocked \|\| selectionUnknown\}/g) ?? []).length, 2);
+  assert.match(browser, /disabled=\{busy \|\| error \|\| voiceChangesLocked \|\| selectionUnknown \|\| previewReadOnly\}/);
+  assert.match(browser, /disabled=\{busy \|\| error \|\| voiceChangesLocked \|\| selectionUnknown\}/);
   const select = browser.slice(browser.indexOf("async function selectVersion("),
     browser.indexOf("\n  }", browser.indexOf("async function selectVersion(")));
   assert.match(select, /await reconcileUncertainSelection\(/);
@@ -189,4 +190,23 @@ test("candidate promotion verifies exact immutable weight identity before and af
   assert.match(owner, /fn invalid_rebuild_candidate_never_replaces_current_actor/);
   assert.match(owner, /selected_personal_actor_matches_version\(&storage, &selected_version\)/);
   assert.match(owner, /failed approval did not alter the selected model/);
+});
+
+test("version details derive package size from receipt and native selection identity without hashing all models", () => {
+  const archive = rust("voice_lab/storage/actor_history.rs");
+  const storage = rust("voice_lab/storage.rs");
+  const owner = rust("voice_lab_build.rs");
+  const browser = frontend("components/my-voice/VoiceVersionBrowser.svelte");
+  const bridge = frontend("app/bridge/myVoiceBuildApi.ts");
+  assert.match(archive, /data\.files\.iter\(\)\.map\(\|file\| file\.bytes\)\.sum::<u64>\(\)/);
+  assert.match(archive, /model_bytes: \*model_bytes/);
+  assert.match(storage, /\("personal"\.to_string\(\), None, Some\(id\)\)/);
+  assert.match(storage, /ActorKind::Personal => \("personal"\.to_string\(\), None, None\)/);
+  assert.match(owner, /selected_personal_version_id: selected_voice\.personal_version_id/);
+  assert.match(bridge, /model_bytes: number/);
+  assert.match(browser, /<dialog bind:this=\{detailsDialog\}/);
+  assert.match(browser, /modelSize\(details\.model_bytes\)/);
+  assert.match(browser, /\{details\.version_id\}<\/code>/);
+  assert.match(browser, /Selection unverified/);
+  assert.doesNotMatch(browser, /View version ID|Technical details|File verification/);
 });

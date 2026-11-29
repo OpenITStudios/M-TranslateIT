@@ -53,8 +53,14 @@ export class MeetingVoiceSelection {
   }
 
   get label(): string {
-    return !this.verified ? "Voice unverified" : this.value === "personal" ? "My Voice"
+    return !this.verified ? "Voice unverified" : this.value === "personal" ? this.personalLabel
       : meetingBuiltins.find(item => item.id === this.value)?.label ?? "Choose a voice";
+  }
+
+  get personalLabel(): string {
+    const id = this.status?.selected_personal_version_id;
+    return this.verified && this.value === "personal" && id && /^[0-9a-f]{64}$/.test(id)
+      ? `My Voice · ${id.slice(0, 10)}` : "My Voice";
   }
 
   get blocked(): boolean {

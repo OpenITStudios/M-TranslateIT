@@ -35,12 +35,14 @@ export type MyVoiceBuildStatus = {
   approved_voice_ready: boolean;
   selected_voice_kind: "built_in" | "personal" | "none" | "unknown";
   selected_builtin_voice_id: "MaleVoice" | "FemaleVoice" | null;
+  selected_personal_version_id?: string | null;
   saved_personal_voice_available: boolean;
 };
 
 export type ActorVersionItem = {
   version_id: string;
   engine_revision: string;
+  model_bytes: number;
   verification_required: boolean;
 };
 
@@ -82,6 +84,7 @@ function unavailableStatus(): MyVoiceBuildStatus {
     approved_voice_ready: false,
     selected_voice_kind: "unknown",
     selected_builtin_voice_id: null,
+    selected_personal_version_id: null,
     saved_personal_voice_available: false,
   };
 }

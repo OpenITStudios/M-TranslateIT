@@ -41,7 +41,7 @@
             <option value={item.id}>{item.label}</option>
           {/each}
           {#if voice.status?.saved_personal_voice_available || voice.value === "personal"}
-            <option value="personal">My Voice</option>
+            <option value="personal">{voice.personalLabel}</option>
           {/if}
         </select>
         <ChevronDown size={16} strokeWidth={1.8} class="ti-settings-select-chevron" aria-hidden="true"/>

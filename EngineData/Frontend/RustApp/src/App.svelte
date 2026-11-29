@@ -787,6 +787,7 @@ import { discardLegacyOverlayCaption } from "./app/runtime/translationOverlaySta
           />
         {:else if route === "my-voice"}
           <MyVoice
+            meetingVoice={voice}
             voiceChangesLocked={snapshot.resources.audio_locked || snapshot.voiceBuildActive}
             onNotice={setNotice}
             onMeetingVoiceChanged={syncMeetingVoice}
