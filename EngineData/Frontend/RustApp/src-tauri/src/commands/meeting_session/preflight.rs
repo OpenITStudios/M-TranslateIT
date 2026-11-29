@@ -189,21 +189,48 @@ fn build_preflight_from_observations(
     }, route)
 }
 
+// A cached Start receipt proves historical prerequisites, not permission
+// to start again during incomplete cleanup or unverified ownership.
+fn constrain_recovery_preflight(
+    preflight: &mut MeetingSessionPreflightStatus,
+    lifecycle: &str,
+) {
+    let (blocker, summary) = match lifecycle {
+        "cleanup_incomplete" => (
+            "meeting_session:cleanup_incomplete",
+            "Meeting cleanup is incomplete. Retry Stop before starting again.",
+        ),
+        "ownership_unknown" => (
+            "runtime_session:state_lock_failed",
+            "Meeting ownership could not be verified. Check status before taking another action.",
+        ),
+        _ => return,
+    };
+    preflight.ready_for_start = false;
+    preflight.start_eligible = false;
+    if !preflight.blockers.iter().any(|existing| existing == blocker) {
+        preflight.blockers.insert(0, blocker.to_string());
+    }
+    preflight.summary = summary.to_string();
+}
+
 pub(super) fn status_from_report(
     report: RuntimeSessionStateReport,
-    preflight: MeetingSessionPreflightStatus,
+    mut preflight: MeetingSessionPreflightStatus,
 ) -> MeetingSessionStatus {
     let snapshot = report.snapshot.as_ref();
+    let lifecycle = snapshot.map(|value| value.phase.clone()).unwrap_or_else(|| {
+        if report.has_active_session || report.blocker == "runtime_session:state_lock_failed" {
+            "ownership_unknown".to_string()
+        } else if transient_stop_cleanup_pending() {
+            "cleanup_incomplete".to_string()
+        } else {
+            "idle".to_string()
+        }
+    });
+    constrain_recovery_preflight(&mut preflight, &lifecycle);
     MeetingSessionStatus {
-        lifecycle: snapshot
-            .map(|value| value.phase.clone())
-            .unwrap_or_else(|| {
-                if transient_stop_cleanup_pending() {
-                    "cleanup_incomplete".to_string()
-                } else {
-                    "idle".to_string()
-                }
-            }),
+        lifecycle,
         has_session: report.has_active_session,
         authority_active: snapshot
             .map(|value| value.authority_active)
@@ -285,6 +312,42 @@ pub(super) fn blocked_result(state: &str, message: String) -> MeetingSessionActi
 #[cfg(test)]
 mod recovery_eligibility_tests {
     use super::{helper_start_recoverable, microphone_conflicts_with_virtual_recording};
+
+    #[test]
+    fn recovery_overrides_cached_ready_without_erasing_historical_capabilities() {
+        use super::{constrain_recovery_preflight, MeetingSessionPreflightStatus};
+        let ready = MeetingSessionPreflightStatus {
+            ready_for_start: true,
+            start_eligible: true,
+            functional_outbound_ready: true,
+            functional_outbound_verified_unix_ms: Some(123),
+            microphone_ready: true,
+            models_ready: true,
+            helper_ready: true,
+            provider_ready: true,
+            meeting_route_ready: true,
+            blockers: vec![],
+            summary: "Ready".into(),
+            runtime_claim: "fixture".into(),
+        };
+        for (phase, blocker) in [
+            ("cleanup_incomplete", "meeting_session:cleanup_incomplete"),
+            ("ownership_unknown", "runtime_session:state_lock_failed"),
+        ] {
+            let mut status = ready.clone();
+            constrain_recovery_preflight(&mut status, phase);
+            constrain_recovery_preflight(&mut status, phase);
+            assert!(!status.ready_for_start);
+            assert!(!status.start_eligible);
+            assert_eq!(status.blockers, vec![blocker.to_string()]);
+            assert_ne!(status.summary, "Ready");
+            assert!(status.functional_outbound_ready);
+            assert_eq!(status.functional_outbound_verified_unix_ms, Some(123));
+        }
+        let mut unchanged = ready;
+        constrain_recovery_preflight(&mut unchanged, "live");
+        assert!(unchanged.ready_for_start && unchanged.start_eligible);
+    }
 
     #[test]
     fn outbound_source_cannot_equal_virtual_recording_endpoint() {

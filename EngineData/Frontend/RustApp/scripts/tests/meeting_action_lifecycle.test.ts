@@ -99,6 +99,16 @@ test("Rust preserves no-session cleanup until Stop succeeds and blocks Start mea
   assert.match(rustPreflight, /"cleanup_incomplete"\.to_string\(\)/);
 });
 
+test("native recovery status cannot publish cached Start readiness", () => {
+  const projection = rustPreflight.slice(rustPreflight.indexOf("fn constrain_recovery_preflight("), rustPreflight.indexOf("fn preflight_for_report("));
+  assert.match(projection, /"cleanup_incomplete" => \([\s\S]*?"meeting_session:cleanup_incomplete"/);
+  assert.match(projection, /"ownership_unknown" => \([\s\S]*?"runtime_session:state_lock_failed"/);
+  assert.match(projection, /preflight\.ready_for_start = false;\s*preflight\.start_eligible = false;/);
+  assert.match(projection, /report\.has_active_session \|\| report\.blocker == "runtime_session:state_lock_failed"[\s\S]*?"ownership_unknown"\.to_string\(\)/);
+  assert.match(projection, /constrain_recovery_preflight\(&mut preflight, &lifecycle\);\s*MeetingSessionStatus \{/);
+  assert.doesNotMatch(projection, /functional_outbound_ready = false/);
+});
+
 test("source changes are disabled during cleanup and unknown Meeting ownership", () => {
   assert.ok(page.includes('const sourceChangeAllowed = $derived(meeting.live || (!meeting.hasSession && meeting.lifecycle === "idle"))'));
   assert.ok(page.includes('currentSource === source || !sourceChangeAllowed) return'));
