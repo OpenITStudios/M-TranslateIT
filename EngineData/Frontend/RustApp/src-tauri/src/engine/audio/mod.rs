@@ -17,6 +17,7 @@ pub mod original_voice_pcm;
 pub mod meeting_sound_capture;
 // Bounded callback-to-CPU transport; capture and finalizer retain their owners.
 mod pcm_handoff;
+mod pcm;
 mod resample;
 pub(crate) mod silero;
 #[cfg(test)]

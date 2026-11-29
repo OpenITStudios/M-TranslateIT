@@ -3,6 +3,7 @@ use std::collections::VecDeque;
 use std::sync::{atomic::{AtomicBool, Ordering}, Mutex, OnceLock};
 
 use super::evidence::AudioEvidenceReport;
+use super::pcm::{downmix_f32, safe_sample};
 use super::vad::{evaluate_vad_gate, runtime_vad_profile, VadGateResult};
 use super::{duration_ms, TARGET_CHANNELS, TARGET_SAMPLE_RATE_HZ};
 
@@ -255,28 +256,9 @@ fn build_status(window: Option<&mut LiveAudioWindow>) -> LiveAudioBufferStatusRe
     }
 }
 
-fn downmix_f32(samples: &[f32], source_channels: u16) -> Vec<f32> {
-    let channel_count = usize::from(source_channels.max(1));
-    samples
-        .chunks(channel_count)
-        .map(|frame| {
-            let sum = frame.iter().map(|sample| safe_sample(*sample)).sum::<f32>();
-            sum / frame.len().max(1) as f32
-        })
-        .collect()
-}
-
 fn max_buffer_samples(sample_rate_hz: u32) -> usize {
     let safe_rate = sample_rate_hz.max(1);
     ((safe_rate as u64 * MAX_BUFFER_MS as u64) / 1_000) as usize
-}
-
-fn safe_sample(value: f32) -> f32 {
-    if value.is_finite() {
-        value.clamp(-1.0, 1.0)
-    } else {
-        0.0
-    }
 }
 
 fn inactive_status(blocker: &str, note: &str) -> LiveAudioBufferStatusReport {

@@ -2,7 +2,7 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::PathBuf;
 
-use super::evidence::safe_sample;
+use super::pcm::safe_sample;
 #[cfg(test)]
 use super::TARGET_SAMPLE_RATE_HZ;
 use crate::engine::paths::ProjectPaths;

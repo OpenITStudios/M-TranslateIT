@@ -5,6 +5,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::evidence::{finalized_speech_rejected, AudioEvidenceReport};
 use super::resample::MonoFft;
+use super::pcm::{convert_and_downmix, downmix_f32, pcm_i16, safe_sample};
 use super::vad::{runtime_vad_profile, RuntimeVadProfile, VadGateResult};
 #[cfg(test)]
 use super::vad::evaluate_vad_gate;
@@ -699,9 +700,7 @@ pub fn observe_finalized_incoming_i16_samples(
     source_channels: u16,
     scratch: &mut Vec<f32>,
 ) {
-    convert_and_downmix(samples, source_channels, scratch, |sample| {
-        (sample as f32 / i16::MAX as f32).clamp(-1.0, 1.0)
-    });
+    convert_and_downmix(samples, source_channels, scratch, pcm_i16);
     observe_finalized_mono_samples(incoming_sync(), scratch, sample_rate_hz);
 }
 
@@ -1198,46 +1197,6 @@ fn reset_current_utterance(state: &mut FinalizedProducerState) {
     state.pre_roll.clear();
 }
 
-fn convert_and_downmix<T: Copy>(
-    samples: &[T],
-    source_channels: u16,
-    output: &mut Vec<f32>,
-    convert: impl Fn(T) -> f32,
-) {
-    output.clear();
-    let channel_count = usize::from(source_channels.max(1));
-    output.reserve(samples.len().div_ceil(channel_count));
-    if channel_count == 1 {
-        output.extend(samples.iter().copied().map(convert).map(safe_sample));
-        return;
-    }
-
-    output.extend(samples.chunks(channel_count).map(|frame| {
-        let sum = frame
-            .iter()
-            .copied()
-            .map(&convert)
-            .map(safe_sample)
-            .sum::<f32>();
-        sum / frame.len().max(1) as f32
-    }));
-}
-
-fn downmix_f32(samples: &[f32], source_channels: u16) -> Vec<f32> {
-    let channel_count = usize::from(source_channels.max(1));
-    if channel_count == 1 {
-        return samples.iter().map(|sample| safe_sample(*sample)).collect();
-    }
-
-    samples
-        .chunks(channel_count)
-        .map(|frame| {
-            let sum = frame.iter().map(|sample| safe_sample(*sample)).sum::<f32>();
-            sum / frame.len().max(1) as f32
-        })
-        .collect()
-}
-
 fn finalized_resampler(rate: u32) -> Result<Option<MonoFft>, String> {
     if rate == TARGET_SAMPLE_RATE_HZ {
         return Ok(None);
@@ -1249,14 +1208,6 @@ fn finalized_resampler(rate: u32) -> Result<Option<MonoFft>, String> {
 
 fn samples_for_duration(sample_rate_hz: u32, duration_ms: u32) -> usize {
     ((sample_rate_hz.max(1) as u64 * duration_ms as u64) / 1_000) as usize
-}
-
-fn safe_sample(value: f32) -> f32 {
-    if value.is_finite() {
-        value.clamp(-1.0, 1.0)
-    } else {
-        0.0
-    }
 }
 
 #[cfg(test)]

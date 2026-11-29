@@ -56,3 +56,19 @@ test("guided recording status avoids the PCM lock and interrupted capture cannot
   assert.match(append, /GUIDED_CAPTURE_LOST\.store\(true, Ordering::Release\)/);
   assert.match(guided, /GUIDED_CAPTURE_LOST\.load\(Ordering::Acquire\)[\s\S]*?voice_lab:recording_capture_interrupted/);
 });
+
+
+test("microphone and loopback share PCM math while guided takes keep complete frames", () => {
+  const audio = (file: string) => readFileSync(new URL("../../src-tauri/src/engine/audio/" + file, import.meta.url), "utf8");
+  const pcm = audio("pcm.rs");
+  assert.match(pcm, /pub\(super\) fn convert_and_downmix<T: Copy>/);
+  assert.match(pcm, /output\.reserve\(samples\.len\(\)\.div_ceil\(count\)\)/);
+  assert.match(pcm, /samples\.chunks\(count\)/);
+  for (const file of ["live_capture.rs", "meeting_sound_capture.rs", "finalized_utterance.rs", "live_audio_buffer.rs", "guided_take.rs", "pcm_handoff.rs", "evidence.rs"]) {
+    const source = audio(file);
+    assert.match(source, /use super::pcm::/);
+    assert.doesNotMatch(source, /fn (safe_sample|safe_pcm|convert_and_downmix|downmix_f32_into|downmix_f32)\(/);
+  }
+  assert.match(audio("guided_take.rs"), /data\.chunks_exact\(usize::from\(channels\.max\(1\)\)\)\.map\(\|frame\| mono_frame/);
+  assert.match(audio("live_capture.rs"), /if channels <= 1 \{[\s\S]*?publish_runtime_native_f32_mono/);
+});

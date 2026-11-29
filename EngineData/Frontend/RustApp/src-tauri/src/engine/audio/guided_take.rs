@@ -4,6 +4,7 @@ use std::sync::{Mutex, OnceLock};
 
 use super::evidence::AudioEvidenceReport;
 use super::resample::MonoFft;
+use super::pcm::{mono_frame, safe_sample};
 
 pub const GUIDED_TAKE_SAMPLE_RATE_HZ: u32 = 32_000;
 pub const GUIDED_TAKE_CHANNELS: u16 = 1;
@@ -132,9 +133,7 @@ pub fn append_guided_f32(data: &[f32], rate: u32, channels: u16) {
     append_mono(
         rate,
         channels,
-        data.chunks_exact(usize::from(channels.max(1))).map(|frame| {
-            frame.iter().copied().map(safe_sample).sum::<f32>() / frame.len().max(1) as f32
-        }),
+        data.chunks_exact(usize::from(channels.max(1))).map(|frame| mono_frame(frame, |sample| sample)),
     );
 }
 
@@ -418,14 +417,6 @@ pub(crate) fn resample_mono_fft(samples: &[f32], source_rate: u32, target_rate: 
     MonoFft::new(source_rate, target_rate)
         .and_then(|mut resampler| resampler.process(samples))
         .map_err(|error| format!("voice_lab:{error}"))
-}
-
-fn safe_sample(value: f32) -> f32 {
-    if value.is_finite() {
-        value.clamp(-1.0, 1.0)
-    } else {
-        0.0
-    }
 }
 
 #[cfg(test)]

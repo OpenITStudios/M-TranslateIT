@@ -158,7 +158,7 @@ test("source switching reuses only a matching running consumer or playback owner
 
 test("microphone Stop retains failed join and verifies producer before owner release", () => {
   const capture = read("src-tauri/src/engine/audio/live_capture.rs");
-  const stop = capture.slice(capture.indexOf("pub fn stop_live_capture_runtime("), capture.indexOf("fn ensure_scratch_capacity"));
+  const stop = capture.slice(capture.indexOf("pub fn stop_live_capture_runtime("), capture.indexOf("fn publish_runtime_mono"));
   const join = stop.indexOf("active.capture_thread.take()");
   const producer = stop.indexOf("if !clear_finalized_outbound_utterance_producer()", join);
   const release = stop.indexOf("guard.take()", producer);

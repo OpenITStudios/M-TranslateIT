@@ -5,6 +5,7 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, TryLockError};
+use super::pcm::safe_sample;
 
 /// Meeting capture direction. Stored once when the queue is constructed; never
 /// read by the audio callback or inferred from a shared generation number.
@@ -73,12 +74,12 @@ impl PcmRing {
         for (output, sample) in self.data[tail..tail + first]
             .iter_mut().zip(samples[..first].iter())
         {
-            *output = safe_pcm(*sample);
+            *output = safe_sample(*sample);
         }
         for (output, sample) in self.data[..samples.len() - first]
             .iter_mut().zip(samples[first..].iter())
         {
-            *output = safe_pcm(*sample);
+            *output = safe_sample(*sample);
         }
         self.len += samples.len();
     }
@@ -103,14 +104,6 @@ impl PcmRing {
     fn erase(&mut self) {
         self.data.fill(0.0);
         self.clear();
-    }
-}
-
-fn safe_pcm(sample: f32) -> f32 {
-    if sample.is_finite() {
-        sample.clamp(-1.0, 1.0)
-    } else {
-        0.0
     }
 }
 

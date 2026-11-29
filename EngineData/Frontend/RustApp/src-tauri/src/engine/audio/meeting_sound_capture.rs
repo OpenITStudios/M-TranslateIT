@@ -8,6 +8,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::{audio_thread_finished_within, AUDIO_THREAD_STOP_WAIT_BUDGET};
 use super::device_selection::resolve_unique_named_device;
+use super::pcm::downmix_f32_into;
 use super::finalized_utterance::{
     bind_finalized_incoming_capture_errors, clear_finalized_incoming_utterance_producer,
     clear_finalized_incoming_utterance_producer_for_session,
@@ -536,19 +537,6 @@ fn run_capture_thread(
         return Err("silero:cleanup_pending".to_string());
     }
     Ok(())
-}
-
-// Callback-owned scratch buffer: no repeated stereo conversion allocation.
-fn downmix_f32_into(samples: &[f32], channels: u16, scratch: &mut Vec<f32>) {
-    scratch.clear();
-    let channels = usize::from(channels.max(1));
-    scratch.reserve(samples.len().div_ceil(channels));
-    for frame in samples.chunks(channels) {
-        let sum = frame.iter().map(|sample| {
-            if sample.is_finite() { sample.clamp(-1.0, 1.0) } else { 0.0 }
-        }).sum::<f32>();
-        scratch.push(sum / frame.len().max(1) as f32);
-    }
 }
 
 fn build_loopback_stream(

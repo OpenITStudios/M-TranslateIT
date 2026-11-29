@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use super::pcm::safe_sample;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AudioEvidenceReport {
@@ -237,14 +238,6 @@ pub(crate) fn condition_asr_pcm(samples: &mut [f32], noise_suppression_enabled: 
     };
     for sample in samples {
         *sample = condition_asr_sample(*sample, threshold);
-    }
-}
-
-pub(super) fn safe_sample(value: f32) -> f32 {
-    if value.is_finite() {
-        value.clamp(-1.0, 1.0)
-    } else {
-        0.0
     }
 }
 

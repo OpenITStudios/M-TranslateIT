@@ -9,6 +9,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use super::{audio_thread_finished_within, AUDIO_THREAD_STOP_WAIT_BUDGET};
 use super::device_selection::resolve_unique_named_device;
 use super::original_voice_pcm;
+use super::pcm::{convert_and_downmix, downmix_f32_into, pcm_i16, pcm_u16};
 use super::finalized_utterance::{
     bind_finalized_outbound_capture_errors, clear_finalized_outbound_utterance_producer,
     observe_finalized_outbound_f32_samples,
@@ -294,50 +295,6 @@ pub fn stop_live_capture_runtime() -> LiveCaptureStopReport {
     }
 }
 
-fn ensure_scratch_capacity<T>(samples: &[T], source_channels: u16, output: &mut Vec<f32>) {
-    let channel_count = usize::from(source_channels.max(1));
-    let required = samples.len().div_ceil(channel_count);
-    if output.capacity() < required {
-        output.reserve(required);
-    }
-}
-
-fn downmix_f32_into(samples: &[f32], source_channels: u16, output: &mut Vec<f32>) {
-    output.clear();
-    ensure_scratch_capacity(samples, source_channels, output);
-    let channel_count = usize::from(source_channels.max(1));
-    for frame in samples.chunks(channel_count) {
-        let sum = frame.iter().map(|sample| safe_sample(*sample)).sum::<f32>();
-        output.push(sum / frame.len().max(1) as f32);
-    }
-}
-
-fn mono_f32_from_i16_into(samples: &[i16], source_channels: u16, output: &mut Vec<f32>) {
-    output.clear();
-    ensure_scratch_capacity(samples, source_channels, output);
-    let channel_count = usize::from(source_channels.max(1));
-    for frame in samples.chunks(channel_count) {
-        let sum = frame
-            .iter()
-            .map(|sample| (*sample as f32 / i16::MAX as f32).clamp(-1.0, 1.0))
-            .sum::<f32>();
-        output.push(sum / frame.len().max(1) as f32);
-    }
-}
-
-fn mono_f32_from_u16_into(samples: &[u16], source_channels: u16, output: &mut Vec<f32>) {
-    output.clear();
-    ensure_scratch_capacity(samples, source_channels, output);
-    let channel_count = usize::from(source_channels.max(1));
-    for frame in samples.chunks(channel_count) {
-        let sum = frame
-            .iter()
-            .map(|sample| ((*sample as f32 / u16::MAX as f32) * 2.0 - 1.0).clamp(-1.0, 1.0))
-            .sum::<f32>();
-        output.push(sum / frame.len().max(1) as f32);
-    }
-}
-
 fn publish_runtime_mono(
     samples_mono: &[f32],
     sample_rate_hz: u32,
@@ -437,7 +394,7 @@ fn build_stream_for_format(
                         // Reuse one callback-owned scratch Vec. Conversion and downmix
                         // happen in one pass instead of allocating a converted Vec and
                         // then allocating another mono Vec for every callback.
-                        mono_f32_from_i16_into(data, channels, &mut mono_scratch);
+                        convert_and_downmix(data, channels, &mut mono_scratch, pcm_i16);
                         original_voice_pcm::try_push_mono(&mono_scratch, sample_rate_hz);
                         publish_runtime_mono(
                             &mono_scratch,
@@ -467,7 +424,7 @@ fn build_stream_for_format(
                     *config,
                     move |data: &[u16], _| {
                         record_frames(data.len(), channels, &frames);
-                        mono_f32_from_u16_into(data, channels, &mut mono_scratch);
+                        convert_and_downmix(data, channels, &mut mono_scratch, pcm_u16);
                         original_voice_pcm::try_push_mono(&mono_scratch, sample_rate_hz);
                         publish_runtime_mono(
                             &mono_scratch,
@@ -736,14 +693,6 @@ fn current_unix_ms() -> u128 {
         .unwrap_or(0)
 }
 
-fn safe_sample(value: f32) -> f32 {
-    if value.is_finite() {
-        value.clamp(-1.0, 1.0)
-    } else {
-        0.0
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -826,17 +775,17 @@ mod tests {
     fn callback_conversion_reuses_scratch_and_downmixes_in_one_pass() {
         let mut scratch = Vec::new();
         let stereo_i16 = [i16::MAX, 0, i16::MIN, 0];
-        mono_f32_from_i16_into(&stereo_i16, 2, &mut scratch);
+        convert_and_downmix(&stereo_i16, 2, &mut scratch, pcm_i16);
         assert_eq!(scratch.len(), 2);
         assert!(scratch[0] > 0.49 && scratch[0] <= 0.5);
         assert!(scratch[1] >= -0.51 && scratch[1] < -0.49);
         let first_capacity = scratch.capacity();
 
-        mono_f32_from_i16_into(&[0, 0], 2, &mut scratch);
+        convert_and_downmix(&[0, 0], 2, &mut scratch, pcm_i16);
         assert_eq!(scratch, vec![0.0]);
         assert!(scratch.capacity() >= first_capacity);
 
-        mono_f32_from_u16_into(&[0, u16::MAX], 2, &mut scratch);
+        convert_and_downmix(&[0, u16::MAX], 2, &mut scratch, pcm_u16);
         assert_eq!(scratch.len(), 1);
         assert!(scratch[0].abs() <= 1e-6);
 

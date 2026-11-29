@@ -2,7 +2,7 @@
 use rubato::audioadapter_buffers::direct::SequentialSlice;
 use rubato::{Fft, FixedSync, Resampler, WindowFunction};
 
-use super::evidence::safe_sample;
+use super::pcm::safe_sample;
 
 const RESAMPLE_CHUNK_FRAMES: usize = 1024;
 
