@@ -436,21 +436,23 @@ fn generation_is_starting(generation: u64) -> bool {
 }
 
 fn incoming_session_is_eligible(session_id: &str) -> bool {
-    // This predicate is also called while the deferred incoming queue is
-    // locked: do not acquire Settings IO here. Engine admission happens
-    // immediately before each local incoming ASR/MT worker request.
-    if !incoming_lane_enabled(session_id) {
-        return false;
-    }
+    incoming_session_generation(session_id).is_some()
+}
 
+// Shared with helper admission: disabled incoming cannot borrow the still
+// Live Meeting's GPU authority. No Settings IO or new state owner.
+pub(super) fn incoming_session_generation(session_id: &str) -> Option<u64> {
+    if !incoming_lane_enabled(session_id) {
+        return None;
+    }
     observe_runtime_session(|snapshot| {
-        snapshot.is_some_and(|snapshot| {
+        snapshot.filter(|snapshot| {
             snapshot.owner_id == APPLICATION_MEETING_OWNER_ID
                 && snapshot.session_id == session_id
                 && snapshot.authority_active
                 && snapshot.phase == "live"
-        })
-    }).unwrap_or(false)
+        }).map(|snapshot| snapshot.generation)
+    }).flatten()
 }
 
 fn process_authoritative_finalized_outbound_pcm(

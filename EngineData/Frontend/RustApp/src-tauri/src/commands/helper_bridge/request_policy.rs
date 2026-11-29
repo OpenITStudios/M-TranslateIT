@@ -143,14 +143,7 @@ pub(super) fn incoming_session_is_eligible(session_id: &str) -> bool {
 }
 
 pub(super) fn incoming_session_generation(session_id: &str) -> Option<u64> {
-    observe_runtime_session(|snapshot| {
-        snapshot.filter(|snapshot| {
-            snapshot.owner_id == APPLICATION_MEETING_OWNER_ID
-                && snapshot.session_id == session_id
-                && snapshot.authority_active
-                && snapshot.phase == "live"
-        }).map(|snapshot| snapshot.generation)
-    }).flatten()
+    super::super::meeting_session::incoming_session_generation(session_id)
 }
 
 // Scheduling metadata is parsed once per request. It is not a live

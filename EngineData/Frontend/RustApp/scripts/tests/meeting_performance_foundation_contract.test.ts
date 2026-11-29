@@ -128,7 +128,7 @@ test("finalized Meeting PCM enters the existing scheduler and only native infere
   assert.doesNotMatch(native, /acquire_helper_task_permit\(|\.samples\.clone\(|write_finalized_.*_wav/);
   assert.match(native, /pcm\.utterance\.borrow_mut\(\)\.take\(\)/);
   assert.match(native, /condition_asr_pcm\(&mut samples, pcm\.noise_suppression_enabled\)/);
-  assert.match(native, /drop\(host\);[\s\S]*?let result = if source_epoch\.is_some\(\) \{[\s\S]*?pending\.wait_output_with_cancel\(&source_revoked\)[\s\S]*?else \{\s*pending\.wait_output\(\)/);
+  assert.match(native, /drop\(host\);[\s\S]*?let result = if source_epoch\.is_some\(\) \{[\s\S]*?pending\.wait_output_with_cancel\(&source_revoked\)[\s\S]*?pending\.wait_output_with_cancel\(&incoming_revoked\)[\s\S]*?else \{\s*pending\.wait_output\(\)/);
   assert.match(native, /host\.generation_token != bridge_generation/);
   assert.match(outbound, /asr_wall_ms\.saturating_sub\(timing\.metrics\.audio_prepare_ms\)/);
 });
@@ -197,6 +197,18 @@ test("prepared playback shares one absolute admission age until delivery begins"
   assert.ok(process.lastIndexOf("expire_prepared_playback(&mut job)") < process.indexOf("let delivery_started_at"));
   assert.match(playback, /fn expire_prepared_playback[\s\S]*?"output_failed"[\s\S]*?"meeting_playback:prepared_audio_expired"/);
   assert.match(playback, /fn prepared_queue_budget_is_absolute_and_does_not_renew_after_enqueue/);
+});
+
+test("disabled incoming shares Meeting admission and cancels only revoked native work", () => {
+  const facade = source("src-tauri/src/commands/meeting_session.rs");
+  const policy = source("src-tauri/src/commands/helper_bridge/request_policy.rs");
+  const native = source("src-tauri/src/commands/helper_bridge/transport/native.rs");
+  assert.match(facade, /fn incoming_session_generation\(session_id: &str\) -> Option<u64> \{\s*if !incoming_lane_enabled\(session_id\)/);
+  assert.match(policy, /fn incoming_session_generation\(session_id: &str\) -> Option<u64> \{\s*super::super::meeting_session::incoming_session_generation\(session_id\)/);
+  assert.match(native, /let incoming_revoked = \|\| priority == HelperTaskPriority::MeetingIncoming[\s\S]*?incoming_session_generation\(session_id\) == wait_generation/);
+  assert.match(native, /if incoming_revoked\(\) \{\s*return StaleMeetingScope::Session.response/);
+  assert.match(native, /pending.wait_output_with_cancel\(&incoming_revoked\)/);
+  assert.match(native, /if stale_source_receipt\(incoming_revoked\(\), &result\) \{[\s\S]*?StaleMeetingScope::Session.response/);
 });
 
 test("incoming suppression closes admission before boundary reset and uses canonical capture teardown", () => {

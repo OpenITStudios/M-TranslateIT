@@ -340,6 +340,12 @@ pub(super) fn dispatch(
         return stale.response(task, request_id, priority);
     }
     let source_revoked = || outbound_source_revoked(wait_generation, source_epoch);
+    let incoming_revoked = || priority == HelperTaskPriority::MeetingIncoming
+        && !request_scope.session_id.as_deref().is_some_and(|session_id|
+            incoming_session_generation(session_id) == wait_generation && wait_generation.is_some());
+    if incoming_revoked() {
+        return StaleMeetingScope::Session.response(task, request_id, priority);
+    }
     if source_revoked() {
         return StaleMeetingScope::Generation.response(task, request_id, priority);
     }
@@ -597,6 +603,9 @@ pub(super) fn dispatch(
     if source_revoked() {
         return StaleMeetingScope::Generation.response(task, request_id, priority);
     }
+    if incoming_revoked() {
+        return StaleMeetingScope::Session.response(task, request_id, priority);
+    }
     // Conditioning may have spent the remaining first-stage admission
     // budget. Reject before native begin; do not restart the age clock or
     // change the admitted request's independent execution deadline.
@@ -650,6 +659,10 @@ pub(super) fn dispatch(
         // Reuse the native cooperative cancellation wait. It retains the
         // permit and request slot until the worker actually returns a receipt.
         pending.wait_output_with_cancel(&source_revoked)
+    } else if priority == HelperTaskPriority::MeetingIncoming {
+        // Only cancel when the lane itself is revoked, not merely when
+        // another valid outbound turn arrives. Retain the native receipt.
+        pending.wait_output_with_cancel(&incoming_revoked)
     } else {
         pending.wait_output()
     };
@@ -669,6 +682,12 @@ pub(super) fn dispatch(
         response.runtime_claim = "native_cuda_result_discarded".into();
         return response;
     }
+    if stale_source_receipt(incoming_revoked(), &result) {
+        clear_active_request(&mut host, request_id);
+        let mut response = StaleMeetingScope::Session.response(task, request_id, priority);
+        response.runtime_claim = "native_cuda_result_discarded".into();
+        return response;
+    }
     if stale_source_receipt(source_revoked(), &result) {
         clear_active_request(&mut host, request_id);
         // The outer transport recognizes stale_generation and preserves
@@ -681,7 +700,8 @@ pub(super) fn dispatch(
     // deadline. Preserve the ordinary timeout receipt for a still-current
     // outbound source; do not convert genuine backend errors.
     let result = if Instant::now() >= deadline
-        && (result.is_ok() || (source_epoch.is_some() && matches!(&result, Err(Error::Cancelled))))
+        && (result.is_ok() || ((source_epoch.is_some() || priority == HelperTaskPriority::MeetingIncoming)
+            && matches!(&result, Err(Error::Cancelled))))
     {
         Err(Error::DeadlineExceeded)
     } else { result };
