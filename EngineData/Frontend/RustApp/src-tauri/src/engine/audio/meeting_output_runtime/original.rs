@@ -9,19 +9,42 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use crate::engine::audio::original_voice_pcm;
+use crate::engine::audio::{audio_thread_finished_within, original_voice_pcm};
 use crate::engine::audio::pcm::{output_i16, output_u16};
 use crate::engine::runtime_state::runtime_generation_is_authoritative;
 
 use super::{prepared_output_device, MAX_OUTPUT_CHANNELS, MAX_OUTPUT_SAMPLE_RATE_HZ, MIN_OUTPUT_SAMPLE_RATE_HZ};
 
 const START_TIMEOUT: Duration = Duration::from_secs(3);
+const STOP_TIMEOUT: Duration = Duration::from_secs(2);
 
 struct OriginalOutput {
     generation: u64,
     stop_tx: SyncSender<()>,
-    thread: JoinHandle<()>,
+    thread: Option<JoinHandle<()>>,
+    join_failed: bool,
     callback_failed: Arc<AtomicBool>,
+}
+
+impl OriginalOutput {
+    fn healthy(&self) -> bool {
+        !self.join_failed && !self.callback_failed.load(Ordering::Acquire)
+            && self.thread.as_ref().is_some_and(|thread| !thread.is_finished())
+    }
+
+    // Only join a confirmed finished thread. A panic consumes the handle,
+    // not the original ownership or evidence of failed cleanup.
+    fn join_within(&mut self, budget: Duration) -> bool {
+        if self.join_failed { return false; }
+        if self.thread.as_ref().is_some_and(|thread| !audio_thread_finished_within(thread, budget)) {
+            return false;
+        }
+        if !self.thread.take().is_some_and(|thread| thread.join().is_ok()) {
+            self.join_failed = true;
+            return false;
+        }
+        true
+    }
 }
 
 static OUTPUT: OnceLock<Mutex<Option<OriginalOutput>>> = OnceLock::new();
@@ -181,22 +204,26 @@ pub fn start_original_voice_output(device_name: &str, generation: u64, source_ep
         }
     };
     let result = ready_rx.recv_timeout(START_TIMEOUT);
-    if !matches!(&result, Ok(Ok(()))) || !runtime_generation_is_authoritative(generation) {
+    let mut owner = OriginalOutput {
+        generation, stop_tx, thread: Some(thread), join_failed: false, callback_failed,
+    };
+    if !matches!(&result, Ok(Ok(()))) || !runtime_generation_is_authoritative(generation)
+        || !owner.healthy()
+    {
         original_voice_pcm::stop(generation);
-        let _ = stop_tx.try_send(());
-        // A driver may stall in its native stream start. Do not join a thread
-        // that failed our deadline; retain its owner for bounded Stop retry.
-        if !thread.is_finished() {
-            *guard = Some(OriginalOutput { generation, stop_tx, thread, callback_failed: Arc::clone(&callback_failed) });
+        let _ = owner.stop_tx.try_send(());
+        // Do not extend the start deadline. Retain a still-running or
+        // failed-join owner for the exact generation's canonical Stop.
+        if !owner.join_within(Duration::ZERO) {
+            *guard = Some(owner);
             return Err("original_voice:output_start_unconfirmed_cleanup_required".into());
         }
-        let _ = thread.join();
         return match result {
             Ok(Err(error)) => Err(error),
             _ => Err("original_voice:output_start_unavailable".into()),
         };
     }
-    *guard = Some(OriginalOutput { generation, stop_tx, thread, callback_failed: Arc::clone(&callback_failed) });
+    *guard = Some(owner);
     Ok(())
 }
 
@@ -206,8 +233,7 @@ pub fn start_original_voice_output(device_name: &str, generation: u64, source_ep
 pub fn original_voice_output_healthy(generation: u64) -> Option<bool> {
     let guard = output().try_lock().ok()?;
     guard.as_ref().filter(|owner| owner.generation == generation)
-        .map(|owner| !owner.callback_failed.load(Ordering::Acquire)
-            && !owner.thread.is_finished())
+        .map(OriginalOutput::healthy)
 }
 
 /// Stop is idempotent and does not affect an output belonging to another session.
@@ -217,15 +243,47 @@ pub fn stop_original_voice_output(generation: u64) -> bool {
         return false;
     }
     original_voice_pcm::stop(generation);
-    let Some(runtime) = guard.as_ref() else { return true };
+    let Some(runtime) = guard.as_mut() else { return true };
     let _ = runtime.stop_tx.try_send(());
-    for _ in 0..100 {
-        if runtime.thread.is_finished() { break; }
-        thread::sleep(Duration::from_millis(20));
-    }
-    if !runtime.thread.is_finished() {
-        // Keep ownership and refuse to claim cleanup. Stop may be retried.
+    if !runtime.join_within(STOP_TIMEOUT) {
         return false;
     }
-    guard.take().is_some_and(|runtime| runtime.thread.join().is_ok())
+    guard.take();
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn owner(thread: JoinHandle<()>, stop_tx: SyncSender<()>) -> OriginalOutput {
+        OriginalOutput {
+            generation: 41, stop_tx, thread: Some(thread), join_failed: false,
+            callback_failed: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    #[test]
+    fn original_output_timeout_retains_handle_until_confirmed_join() {
+        let (tx, rx) = mpsc::sync_channel(1);
+        let thread = thread::spawn(move || { let _ = rx.recv(); });
+        let mut output = owner(thread, tx);
+        assert!(!output.join_within(Duration::ZERO));
+        assert!(output.thread.is_some() && !output.join_failed);
+        output.stop_tx.send(()).unwrap();
+        assert!(output.join_within(Duration::from_secs(2)));
+        assert!(output.thread.is_none());
+    }
+
+    #[test]
+    fn original_output_panicked_join_remains_unverified_across_retry_stop() {
+        let (tx, _rx) = mpsc::sync_channel(1);
+        let thread = thread::spawn(|| panic!("fixture output thread failure"));
+        let mut output = owner(thread, tx);
+        assert!(audio_thread_finished_within(output.thread.as_ref().unwrap(), Duration::from_secs(2)));
+        assert!(!output.join_within(Duration::ZERO));
+        assert!(output.join_failed && output.thread.is_none());
+        assert!(!output.healthy());
+        assert!(!output.join_within(Duration::ZERO));
+    }
 }

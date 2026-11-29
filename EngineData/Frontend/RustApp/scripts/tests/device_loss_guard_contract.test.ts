@@ -34,3 +34,16 @@ test("Original virtual output native failures enter existing device-loss diagnos
   assert.match(guard, /device_loss:original_output_unverified/);
   assert.doesNotMatch(guard, /start_original_voice_output|start_helper_bridge/);
 });
+
+
+test("Original output retains failed join ownership through startup rollback and Retry Stop", () => {
+  const original = readFileSync(new URL("../../src-tauri/src/engine/audio/meeting_output_runtime/original.rs", import.meta.url), "utf8");
+  assert.match(original, /join_failed: bool/);
+  assert.match(original, /if self\.join_failed \{ return false; \}/);
+  assert.match(original, /audio_thread_finished_within\(thread, budget\)/);
+  assert.match(original, /self\.thread\.take\(\)\.is_some_and\(\|thread\| thread\.join\(\)\.is_ok\(\)\)/);
+  assert.match(original, /self\.join_failed = true/);
+  assert.match(original, /if !owner\.join_within\(Duration::ZERO\) \{\s*\*guard = Some\(owner\)/);
+  assert.match(original, /if !runtime\.join_within\(STOP_TIMEOUT\) \{\s*return false;\s*\}\s*guard\.take\(\)/);
+  assert.match(original, /fn original_output_panicked_join_remains_unverified_across_retry_stop/);
+});
