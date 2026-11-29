@@ -475,16 +475,20 @@ pub(super) fn get_meeting_session_status_from_observations(
 ) -> MeetingSessionStatus {
     preflight::current_status_from_observations(input, admission, helper)
 }
+// Bind asynchronous live controls before dispatch; a delayed worker must
+// not acquire a replacement Meeting's authority.
+fn current_live_control_generation() -> Option<u64> {
+    observe_runtime_session(|snapshot| snapshot
+        .filter(|session| session.owner_id == APPLICATION_MEETING_OWNER_ID
+            && session.authority_active && session.phase == "live")
+        .map(|session| session.generation)).flatten()
+}
+
 #[tauri::command]
 pub async fn set_meeting_audio_source(
     app: tauri::AppHandle, source: String,
 ) -> Result<audio_source::MeetingAudioSourceActionResult, String> {
-    // Bind the request before entering the blocking executor, not after a
-    // delayed worker wakes in a replacement Meeting generation.
-    let expected_generation = observe_runtime_session(|snapshot| snapshot
-        .filter(|session| session.owner_id == APPLICATION_MEETING_OWNER_ID
-            && session.authority_active && session.phase == "live")
-        .map(|session| session.generation)).flatten();
+    let expected_generation = current_live_control_generation();
     tauri::async_runtime::spawn_blocking(move || {
         let result = audio_source::set_source(&source, expected_generation);
         if result.ok {
@@ -508,15 +512,18 @@ pub fn set_meeting_preferred_audio_source(
 }
 
 #[tauri::command]
-pub fn set_meeting_output_muted(
+pub async fn set_meeting_output_muted(
     app: tauri::AppHandle, muted: bool,
-) -> audio_source::MeetingMuteActionResult {
-    let result = audio_source::set_muted(muted);
-    if result.ok {
-        crate::commands::application_runtime::notify_meeting_control_change(
-            &app, "meeting_output_mute_changed");
-    }
-    result
+) -> Result<audio_source::MeetingMuteActionResult, String> {
+    let expected_generation = current_live_control_generation();
+    tauri::async_runtime::spawn_blocking(move || {
+        let result = audio_source::set_muted(muted, expected_generation);
+        if result.ok {
+            crate::commands::application_runtime::notify_meeting_control_change(
+                &app, "meeting_output_mute_changed");
+        }
+        result
+    }).await.map_err(|_| "Microphone control was interrupted. Refresh before retrying.".to_string())
 }
 
 pub(crate) fn deferred_incoming_health_counts() -> (usize, u64, u64) {

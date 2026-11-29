@@ -120,7 +120,7 @@ fn require_stop(generation: u64, reason: &str) -> MeetingAudioSourceActionResult
 
 /// Mute is an output gate, never a third microphone source. The same atomic
 /// source gate covers Original and translated playback, independent of AI.
-pub(super) fn set_muted(muted: bool) -> MeetingMuteActionResult {
+pub(super) fn set_muted(muted: bool, expected_generation: Option<u64>) -> MeetingMuteActionResult {
     let reply = |ok: bool, generation: Option<u64>, message: &str| MeetingMuteActionResult {
         ok,
         muted: generation.is_some_and(original_voice_pcm::is_output_muted),
@@ -139,6 +139,9 @@ pub(super) fn set_muted(muted: bool) -> MeetingMuteActionResult {
         return reply(false, None, "Start the Meeting before using Mute.");
     };
     let generation = session.generation;
+    if Some(generation) != expected_generation {
+        return reply(false, Some(generation), "Meeting changed before microphone control.");
+    }
     let original = original_voice_pcm::is_original_active(generation);
     if !original_voice_pcm::live_source_matches(generation, original) {
         return reply(false, Some(generation), "Meeting audio source is unavailable.");

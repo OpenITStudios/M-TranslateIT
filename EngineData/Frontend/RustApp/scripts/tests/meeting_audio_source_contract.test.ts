@@ -123,7 +123,21 @@ test("AI preparation does not hold the Mute and lifecycle cutover gate", () => {
   const cutover = switching.indexOf("let Ok(_cutover) = super::lifecycle::try_settings_mutation_guard()");
   assert.ok(reserve >= 0 && expected > reserve && probe > expected && cutover > probe);
   assert.match(switching, /SOURCE_CHANGE_LOCK\.get_or_init[\s\S]*?\.try_lock\(\)/);
-  assert.match(facade, /pub async fn set_meeting_audio_source\([\s\S]*?let expected_generation = observe_runtime_session[\s\S]*?spawn_blocking\(move \|\|[\s\S]*?set_source\(&source, expected_generation\)/);
+  assert.match(facade, /fn current_live_control_generation\(\)[\s\S]*?observe_runtime_session[\s\S]*?session\.authority_active && session\.phase == "live"/);
+  assert.match(facade, /pub async fn set_meeting_audio_source\([\s\S]*?let expected_generation = current_live_control_generation\(\)[\s\S]*?spawn_blocking\(move \|\|[\s\S]*?set_source\(&source, expected_generation\)/);
+  assert.match(facade, /pub async fn set_meeting_output_muted\([\s\S]*?let expected_generation = current_live_control_generation\(\)[\s\S]*?spawn_blocking\(move \|\|[\s\S]*?set_muted\(muted, expected_generation\)/);
+  assert.ok(mute.indexOf("Some(generation) != expected_generation") >= 0
+    && mute.indexOf("Some(generation) != expected_generation") < mute.indexOf("set_output_muted(generation, true)"));
+});
+
+test("Original callback reports errors without allocating an owned blocker", () => {
+  const original = read("src-tauri/src/engine/audio/meeting_output_runtime/original.rs");
+  assert.match(original, /sync_channel::<Result<\(\), &'static str>>\(1\)/);
+  const callback = original.slice(original.indexOf("let error_cb ="), original.indexOf("let stream = match format"));
+  assert.match(callback, /failure_state\.store\(true, Ordering::Release\)/);
+  assert.match(callback, /failure_tx\.try_send\(Err\("original_voice:stream_callback_failed"\)\)/);
+  assert.doesNotMatch(callback, /\.to_string\(\)|\.to_owned\(\)|format!\(/);
+  assert.match(original, /Ok\(Err\(blocker\)\) => Err\(blocker\.to_string\(\)\)/);
 });
 
 test("Both source cutovers retain Mute until verified destination and reset", () => {

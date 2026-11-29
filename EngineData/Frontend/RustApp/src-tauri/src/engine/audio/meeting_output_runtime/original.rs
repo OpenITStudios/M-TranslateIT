@@ -75,12 +75,14 @@ fn run(
 
         let channels = config.channels;
         let rate = config.sample_rate;
-        let (callback_tx, callback_rx) = mpsc::sync_channel::<Result<(), String>>(1);
+        // Callback receipts need no owned error text. The stream owner maps
+        // the static blocker into the existing String result off callback.
+        let (callback_tx, callback_rx) = mpsc::sync_channel::<Result<(), &'static str>>(1);
         let failure_tx = callback_tx.clone();
         let failure_state = Arc::clone(&callback_failed);
         let error_cb = move |_error: cpal::Error| {
             failure_state.store(true, Ordering::Release);
-            let _ = failure_tx.try_send(Err("original_voice:stream_callback_failed".to_string()));
+            let _ = failure_tx.try_send(Err("original_voice:stream_callback_failed"));
         };
         let stream = match format {
             cpal::SampleFormat::F32 => {
@@ -161,7 +163,7 @@ fn run(
         stream.play().map_err(|_| "original_voice:stream_start_failed".to_string())?;
         match callback_rx.recv_timeout(Duration::from_secs(2)) {
             Ok(Ok(())) => Ok(stream),
-            Ok(Err(blocker)) => Err(blocker),
+            Ok(Err(blocker)) => Err(blocker.to_string()),
             Err(_) => Err("original_voice:stream_callback_timeout".to_string()),
         }
     })();
