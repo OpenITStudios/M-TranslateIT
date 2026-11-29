@@ -8,14 +8,11 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::{audio_thread_finished_within, AUDIO_THREAD_STOP_WAIT_BUDGET};
 use super::device_selection::resolve_unique_named_device;
-use super::pcm::downmix_f32_into;
+use super::pcm::{convert_and_downmix, downmix_f32_into, pcm_i16, pcm_i32, pcm_i64, pcm_u8};
 use super::finalized_utterance::{
     bind_finalized_incoming_capture_errors, clear_finalized_incoming_utterance_producer,
     clear_finalized_incoming_utterance_producer_for_session,
-    observe_finalized_incoming_f32_samples,
     observe_finalized_incoming_mono_f32_samples,
-    observe_finalized_incoming_i16_samples, observe_finalized_incoming_i32_samples,
-    observe_finalized_incoming_i64_samples, observe_finalized_incoming_u8_samples,
 };
 use crate::engine::runtime_settings::load_settings;
 use crate::engine::runtime_state::{
@@ -553,7 +550,7 @@ fn build_loopback_stream(
     let sample_rate_hz = config.sample_rate;
 
     macro_rules! build_stream {
-        ($sample:ty, $observe:path) => {{
+        ($sample:ty, $convert:path) => {{
             let frames = Arc::clone(&frames_received);
             let suppressed = Arc::clone(&suppressed_frames);
             let suppression_flag = Arc::clone(&suppression);
@@ -573,7 +570,8 @@ fn build_loopback_stream(
                             // Never acquire the VAD mutex for each suppressed frame.
                             return;
                         }
-                        $observe(data, sample_rate_hz, channels, &mut mono_scratch);
+                        convert_and_downmix(data, channels, &mut mono_scratch, $convert);
+                        observe_finalized_incoming_mono_f32_samples(&mono_scratch, sample_rate_hz);
                     },
                     move |error| {
                         error_epoch.fetch_add(1, Ordering::AcqRel);
@@ -604,7 +602,7 @@ fn build_loopback_stream(
                             return;
                         }
                         if channels <= 1 {
-                            observe_finalized_incoming_f32_samples(data, sample_rate_hz, 1);
+                            observe_finalized_incoming_mono_f32_samples(data, sample_rate_hz);
                         } else {
                             downmix_f32_into(data, channels, &mut mono_scratch);
                             observe_finalized_incoming_mono_f32_samples(&mono_scratch, sample_rate_hz);
@@ -618,10 +616,10 @@ fn build_loopback_stream(
                 )
                 .map_err(|error| error.to_string())
         }
-        cpal::SampleFormat::I16 => build_stream!(i16, observe_finalized_incoming_i16_samples),
-        cpal::SampleFormat::I32 => build_stream!(i32, observe_finalized_incoming_i32_samples),
-        cpal::SampleFormat::I64 => build_stream!(i64, observe_finalized_incoming_i64_samples),
-        cpal::SampleFormat::U8 => build_stream!(u8, observe_finalized_incoming_u8_samples),
+        cpal::SampleFormat::I16 => build_stream!(i16, pcm_i16),
+        cpal::SampleFormat::I32 => build_stream!(i32, pcm_i32),
+        cpal::SampleFormat::I64 => build_stream!(i64, pcm_i64),
+        cpal::SampleFormat::U8 => build_stream!(u8, pcm_u8),
         other => Err(format!(
             "Selected Meeting Sound output mix format is not supported by the current loopback conversion boundary: {other:?}"
         )),

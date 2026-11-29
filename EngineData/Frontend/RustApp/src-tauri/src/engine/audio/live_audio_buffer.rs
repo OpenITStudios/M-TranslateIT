@@ -3,7 +3,9 @@ use std::collections::VecDeque;
 use std::sync::{atomic::{AtomicBool, Ordering}, Mutex, OnceLock};
 
 use super::evidence::AudioEvidenceReport;
-use super::pcm::{downmix_f32, safe_sample};
+use super::pcm::safe_sample;
+#[cfg(test)]
+use super::pcm::downmix_f32;
 use super::vad::{evaluate_vad_gate, runtime_vad_profile, VadGateResult};
 use super::{duration_ms, TARGET_CHANNELS, TARGET_SAMPLE_RATE_HZ};
 
@@ -35,7 +37,7 @@ pub struct LiveAudioBufferStatusReport {
 }
 
 #[derive(Debug, Clone)]
-struct LiveAudioWindow {
+struct DiagnosticPcmWindow {
     sample_rate_hz: u32,
     source_channels: u16,
     max_buffer_samples: usize,
@@ -43,7 +45,7 @@ struct LiveAudioWindow {
     frames_received: u64,
 }
 
-static LIVE_AUDIO_WINDOW: OnceLock<Mutex<Option<LiveAudioWindow>>> = OnceLock::new();
+static DIAGNOSTIC_PCM_WINDOW: OnceLock<Mutex<Option<DiagnosticPcmWindow>>> = OnceLock::new();
 // Diagnostic loss is not a production PCM/VAD discontinuity. The next
 // admitted diagnostic callback starts a fresh contiguous window.
 static DIAGNOSTIC_GAP: AtomicBool = AtomicBool::new(false);
@@ -54,7 +56,7 @@ pub fn reset_live_audio_buffer(
     source_channels: u16,
 ) -> LiveAudioBufferStatusReport {
     let max_buffer_samples = max_buffer_samples(sample_rate_hz);
-    let window = LiveAudioWindow {
+    let window = DiagnosticPcmWindow {
         sample_rate_hz,
         source_channels,
         max_buffer_samples,
@@ -65,7 +67,7 @@ pub fn reset_live_audio_buffer(
         frames_received: 0,
     };
 
-    let store = LIVE_AUDIO_WINDOW.get_or_init(|| Mutex::new(None));
+    let store = DIAGNOSTIC_PCM_WINDOW.get_or_init(|| Mutex::new(None));
     if let Ok(mut guard) = store.lock() {
         *guard = Some(window);
         DIAGNOSTIC_GAP.store(false, Ordering::Release);
@@ -75,7 +77,7 @@ pub fn reset_live_audio_buffer(
 }
 
 pub fn clear_live_audio_buffer() -> LiveAudioBufferStatusReport {
-    let store = LIVE_AUDIO_WINDOW.get_or_init(|| Mutex::new(None));
+    let store = DIAGNOSTIC_PCM_WINDOW.get_or_init(|| Mutex::new(None));
     if let Ok(mut guard) = store.lock() {
         *guard = None;
         DIAGNOSTIC_GAP.store(false, Ordering::Release);
@@ -86,6 +88,7 @@ pub fn clear_live_audio_buffer() -> LiveAudioBufferStatusReport {
     )
 }
 
+#[cfg(test)]
 pub fn append_live_f32_samples(samples: &[f32], sample_rate_hz: u32, source_channels: u16) {
     if source_channels <= 1 {
         append_live_mono_f32_samples(samples, sample_rate_hz, source_channels.max(1));
@@ -104,7 +107,7 @@ pub fn append_live_mono_f32_samples(
 }
 
 pub fn live_audio_buffer_status() -> LiveAudioBufferStatusReport {
-    let store = LIVE_AUDIO_WINDOW.get_or_init(|| Mutex::new(None));
+    let store = DIAGNOSTIC_PCM_WINDOW.get_or_init(|| Mutex::new(None));
     // Only the bounded PCM snapshot is copied under the lock. All evidence
     // scans, formatting and quality classification run on owned data.
     let mut snapshot = match store.lock() {
@@ -130,7 +133,7 @@ fn append_mono_samples(samples_mono: &[f32], sample_rate_hz: u32, source_channel
         return;
     }
 
-    let store = LIVE_AUDIO_WINDOW.get_or_init(|| Mutex::new(None));
+    let store = DIAGNOSTIC_PCM_WINDOW.get_or_init(|| Mutex::new(None));
     // Capture must never wait for a diagnostic reader. Do not stitch
     // samples on either side of a skipped diagnostic callback.
     let Ok(mut guard) = store.try_lock() else {
@@ -140,7 +143,7 @@ fn append_mono_samples(samples_mono: &[f32], sample_rate_hz: u32, source_channel
 
     if guard.is_none() {
         let max_buffer_samples = max_buffer_samples(sample_rate_hz);
-        *guard = Some(LiveAudioWindow {
+        *guard = Some(DiagnosticPcmWindow {
             sample_rate_hz,
             source_channels,
             max_buffer_samples,
@@ -180,7 +183,7 @@ fn append_mono_samples(samples_mono: &[f32], sample_rate_hz: u32, source_channel
     window.samples_mono.extend(retained_input.iter().map(|sample| safe_sample(*sample)));
 }
 
-fn build_status(window: Option<&mut LiveAudioWindow>) -> LiveAudioBufferStatusReport {
+fn build_status(window: Option<&mut DiagnosticPcmWindow>) -> LiveAudioBufferStatusReport {
     let Some(window) = window else {
         return inactive_status(
             "live_audio_buffer:not_active",
@@ -301,7 +304,7 @@ mod tests {
         let _serial = crate::engine::runtime_state::runtime_test_guard();
         clear_live_audio_buffer();
         reset_live_audio_buffer(10, 1);
-        let store = LIVE_AUDIO_WINDOW.get_or_init(|| Mutex::new(None));
+        let store = DIAGNOSTIC_PCM_WINDOW.get_or_init(|| Mutex::new(None));
         let initial_capacity = store.lock().unwrap().as_ref().unwrap().samples_mono.capacity();
         let mut reference = Vec::new();
         let mut received = 0u64;
@@ -332,7 +335,7 @@ mod tests {
         clear_live_audio_buffer();
         reset_live_audio_buffer(10, 1);
         append_live_mono_f32_samples(&[0.1; 10], 10, 1);
-        let store = LIVE_AUDIO_WINDOW.get().unwrap();
+        let store = DIAGNOSTIC_PCM_WINDOW.get().unwrap();
         let guard = store.lock().unwrap();
         // Same-thread contention fixture: append must not wait on this lock.
         append_live_mono_f32_samples(&[0.2; 4], 10, 1);
@@ -360,7 +363,7 @@ mod tests {
         let source = (0..30).map(|value| value as f32 / 30.0).collect::<Vec<_>>();
         append_live_mono_f32_samples(&source, 10, 1);
 
-        let store = LIVE_AUDIO_WINDOW.get_or_init(|| Mutex::new(None));
+        let store = DIAGNOSTIC_PCM_WINDOW.get_or_init(|| Mutex::new(None));
         let guard = store.lock().expect("live buffer test lock");
         let window = guard.as_ref().expect("live buffer active");
         let retained = window.samples_mono.iter().copied().collect::<Vec<_>>();

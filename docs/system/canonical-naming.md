@@ -42,6 +42,12 @@ Use **Inference Runtime**, **Inference Scheduler**, **Native CUDA** and **select
 
 `EngineData/Backend/NativeCuda/` is source; `EngineData/Backend/RuntimeAssets/NativeCuda/` is the controlled DLL asset location. No installed path or crate/DLL identifier changes from source relocation.
 
+## Audio naming and boundaries
+
+Use **Microphone Capture**, **Meeting Sound Capture**, **PCM**, **Speech Ingress**, **Finalized Utterance**, **Audio Diagnostics**, and **Meeting Output** for their distinct owners. Device-format conversion belongs at the capture boundary; production speech and diagnostic consumers receive mono PCM. Test-only conversion adapters must not be called just to keep unused production functions alive.
+
+The existing `live_audio_buffer.rs` name identifies the diagnostic rolling window, not a second ASR input. `live_segment_writer.rs` writes explicit WAV recordings/fixtures and cleans historical session artifacts, not live ASR. Retain those file names and external blocker keys while their consumers remain mapped only partially. `native_capture_*` is the held virtual-device candidate, not an alternative admitted route.
+
 ## Document and knowledge terms
 
 `id` is durable document identity; path is navigation. Metadata `class`, `domain`, `role`, `authority`, `lifecycle` classify the document, not the truth of an executed test.

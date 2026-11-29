@@ -1,31 +1,41 @@
+// Device resolution and capture owners.
 pub(crate) mod device_selection;
-pub mod evidence;
-pub mod finalized_utterance;
-pub mod guided_take;
 pub mod input;
-pub mod live_audio_buffer;
 pub mod live_capture;
+pub mod meeting_sound_capture;
+
+// Shared PCM arithmetic and independent speech-lane transport.
+mod pcm;
+mod pcm_handoff;
+mod resample;
+pub(crate) mod silero;
+pub mod finalized_utterance;
+
+// Diagnostic evidence and recording/storage. The rolling diagnostic window
+// is not an ASR source; the WAV writer is not a live inference transport.
+pub mod evidence;
+pub mod vad;
+pub mod live_audio_buffer;
+pub mod guided_take;
 pub mod live_segment_writer;
+
+// Admitted Meeting output owners.
 pub mod meeting_output;
+pub mod original_voice_pcm;
+
+// Held native virtual-device candidate; never a normal Meeting fallback.
 #[cfg(windows)]
 pub(crate) mod native_capture_transport;
 #[cfg(windows)]
 pub(crate) mod native_capture_pipe;
 #[cfg(windows)]
 pub(crate) mod native_capture_pacing;
-pub mod original_voice_pcm;
-pub mod meeting_sound_capture;
-// Bounded callback-to-CPU transport; capture and finalizer retain their owners.
-mod pcm_handoff;
-mod pcm;
-mod resample;
-pub(crate) mod silero;
+
+// Offline fixtures and source contracts.
 #[cfg(test)]
 mod pcm_handoff_replay;
 #[cfg(test)]
 mod audio_fixture_replay_tests;
-pub mod vad;
-
 #[cfg(test)]
 mod audio_contract_tests;
 #[cfg(test)]

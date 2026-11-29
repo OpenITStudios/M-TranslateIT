@@ -12,12 +12,11 @@ use super::original_voice_pcm;
 use super::pcm::{convert_and_downmix, downmix_f32_into, pcm_i16, pcm_u16};
 use super::finalized_utterance::{
     bind_finalized_outbound_capture_errors, clear_finalized_outbound_utterance_producer,
-    observe_finalized_outbound_f32_samples,
     observe_finalized_outbound_mono_f32_samples,
 };
 use super::guided_take::append_guided_f32;
 use super::live_audio_buffer::{
-    append_live_f32_samples, append_live_mono_f32_samples, clear_live_audio_buffer,
+    append_live_mono_f32_samples, clear_live_audio_buffer,
     reset_live_audio_buffer,
 };
 use crate::engine::runtime_settings::load_settings;
@@ -307,21 +306,6 @@ fn publish_runtime_mono(
     }
 }
 
-fn publish_runtime_native_f32_mono(
-    samples_mono: &[f32],
-    sample_rate_hz: u32,
-    finalized_outbound_enabled: bool,
-) {
-    // Keep the generic public wrappers alive on the native mono-F32 path. Their
-    // single-channel branches forward directly to the specialized mono owners, so
-    // this preserves the zero-downmix-allocation fast path while avoiding orphaned
-    // source that the repository's -D dead_code compiler contract must reject.
-    append_live_f32_samples(samples_mono, sample_rate_hz, 1);
-    if finalized_outbound_enabled {
-        observe_finalized_outbound_f32_samples(samples_mono, sample_rate_hz, 1);
-    }
-}
-
 fn build_stream_for_format(
     device: &cpal::Device,
     config: &cpal::StreamConfig,
@@ -349,9 +333,10 @@ fn build_stream_for_format(
                         if channels <= 1 {
                             original_voice_pcm::try_push_mono(data, sample_rate_hz);
                             // The common mono-F32 path needs no conversion buffer.
-                            publish_runtime_native_f32_mono(
+                            publish_runtime_mono(
                                 data,
                                 sample_rate_hz,
+                                1,
                                 finalized_outbound_enabled
                                 && !original_voice_pcm::is_original_active(generation)
                                 && !original_voice_pcm::is_output_muted(generation),

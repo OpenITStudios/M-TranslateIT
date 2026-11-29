@@ -70,5 +70,21 @@ test("microphone and loopback share PCM math while guided takes keep complete fr
     assert.doesNotMatch(source, /fn (safe_sample|safe_pcm|convert_and_downmix|downmix_f32_into|downmix_f32)\(/);
   }
   assert.match(audio("guided_take.rs"), /data\.chunks_exact\(usize::from\(channels\.max\(1\)\)\)\.map\(\|frame\| mono_frame/);
-  assert.match(audio("live_capture.rs"), /if channels <= 1 \{[\s\S]*?publish_runtime_native_f32_mono/);
+  assert.match(audio("live_capture.rs"), /if channels <= 1 \{[\s\S]*?publish_runtime_mono\(\s*data,\s*sample_rate_hz,\s*1,/);
+});
+
+
+test("production capture owns device conversion and the finalizer accepts mono PCM", () => {
+  const audio = (file: string) => readFileSync(new URL("../../src-tauri/src/engine/audio/" + file, import.meta.url), "utf8");
+  const mic = audio("live_capture.rs");
+  const sound = audio("meeting_sound_capture.rs");
+  const finalizer = audio("finalized_utterance.rs");
+  const diagnostic = audio("live_audio_buffer.rs");
+  assert.doesNotMatch(mic, /publish_runtime_native_f32_mono|observe_finalized_outbound_f32_samples|append_live_f32_samples/);
+  assert.match(sound, /convert_and_downmix\(data, channels, &mut mono_scratch, \$convert\);\s*observe_finalized_incoming_mono_f32_samples/);
+  assert.doesNotMatch(finalizer, /fn observe_finalized_incoming_(i16|i32|i64|u8)_samples/);
+  assert.match(finalizer, /#\[cfg\(test\)\]\s*pub fn observe_finalized_outbound_f32_samples/);
+  assert.match(finalizer, /#\[cfg\(test\)\]\s*pub fn observe_finalized_incoming_f32_samples/);
+  assert.match(diagnostic, /#\[cfg\(test\)\]\s*pub fn append_live_f32_samples/);
+  assert.match(diagnostic, /struct DiagnosticPcmWindow/);
 });

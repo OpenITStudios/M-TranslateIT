@@ -105,7 +105,9 @@ Domain algorithms remain in their domain modules; ApplicationRuntime coordinates
 | Committed turns / last-session review | `meeting_session/committed_turns.rs` |
 | Persistent saved Meeting entries / manual deletion | `meeting_session/transcript_archive.rs` (storage adapter; committed_turns remains transcript authority) |
 | Self-contained HTML transcript output / shell file actions | `meeting_session/transcript_export.rs` |
-| Physical capture / VAD | `engine/audio/` |
+| Physical microphone capture | `engine/audio/live_capture.rs`; device format conversion before mono publication |
+| Rolling microphone diagnostics only | `engine/audio/live_audio_buffer.rs`; separate bounded diagnostic PCM, not inference admission |
+| Guided recording and WAV storage | `engine/audio/guided_take.rs` + `live_segment_writer.rs`; latter writes explicit recordings/fixtures and cleans legacy session WAVs, not a live ASR writer |
 | Shared PCM format conversion, sanitization and downmix | `engine/audio/pcm.rs`; capture, diagnostic, VAD and recording callers retain their own buffers and frame policy |
 | Canonical speech presence / callback-to-CPU transport | `engine/audio/silero.rs`, `finalized_utterance.rs` + `speech_ingress.rs`, `pcm_handoff.rs`; `vad.rs` energy diagnostics do not own production speech admission |
 | Optional Meeting Sound capture | `engine/audio/meeting_sound_capture.rs` |

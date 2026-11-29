@@ -7,7 +7,9 @@ use super::evidence::finalized_speech_rejected;
 #[cfg(test)]
 use super::evidence::AudioEvidenceReport;
 use super::resample::MonoFft;
-use super::pcm::{convert_and_downmix, downmix_f32, pcm_i16, safe_sample};
+use super::pcm::safe_sample;
+#[cfg(test)]
+use super::pcm::{convert_and_downmix, downmix_f32};
 use super::vad::{runtime_vad_profile, RuntimeVadProfile};
 #[cfg(test)]
 use super::vad::{evaluate_vad_gate, VadGateResult};
@@ -672,6 +674,7 @@ pub(super) fn verify_silero_fixture_lifecycle(pcm: &[f32]) {
     clear_finalized_meeting_sequence();
 }
 
+#[cfg(test)]
 pub fn observe_finalized_outbound_f32_samples(
     samples: &[f32],
     sample_rate_hz: u32,
@@ -684,6 +687,7 @@ pub fn observe_finalized_outbound_mono_f32_samples(samples: &[f32], sample_rate_
     observe_finalized_mono_samples(outbound_sync(), samples, sample_rate_hz);
 }
 
+#[cfg(test)]
 pub fn observe_finalized_incoming_f32_samples(
     samples: &[f32],
     sample_rate_hz: u32,
@@ -696,52 +700,7 @@ pub fn observe_finalized_incoming_mono_f32_samples(samples: &[f32], sample_rate_
     observe_finalized_mono_samples(incoming_sync(), samples, sample_rate_hz);
 }
 
-pub fn observe_finalized_incoming_i16_samples(
-    samples: &[i16],
-    sample_rate_hz: u32,
-    source_channels: u16,
-    scratch: &mut Vec<f32>,
-) {
-    convert_and_downmix(samples, source_channels, scratch, pcm_i16);
-    observe_finalized_mono_samples(incoming_sync(), scratch, sample_rate_hz);
-}
-
-pub fn observe_finalized_incoming_i32_samples(
-    samples: &[i32],
-    sample_rate_hz: u32,
-    source_channels: u16,
-    scratch: &mut Vec<f32>,
-) {
-    convert_and_downmix(samples, source_channels, scratch, |sample| {
-        (sample as f64 / i32::MAX as f64).clamp(-1.0, 1.0) as f32
-    });
-    observe_finalized_mono_samples(incoming_sync(), scratch, sample_rate_hz);
-}
-
-pub fn observe_finalized_incoming_i64_samples(
-    samples: &[i64],
-    sample_rate_hz: u32,
-    source_channels: u16,
-    scratch: &mut Vec<f32>,
-) {
-    convert_and_downmix(samples, source_channels, scratch, |sample| {
-        (sample as f64 / i64::MAX as f64).clamp(-1.0, 1.0) as f32
-    });
-    observe_finalized_mono_samples(incoming_sync(), scratch, sample_rate_hz);
-}
-
-pub fn observe_finalized_incoming_u8_samples(
-    samples: &[u8],
-    sample_rate_hz: u32,
-    source_channels: u16,
-    scratch: &mut Vec<f32>,
-) {
-    convert_and_downmix(samples, source_channels, scratch, |sample| {
-        ((sample as f32 / u8::MAX as f32) * 2.0 - 1.0).clamp(-1.0, 1.0)
-    });
-    observe_finalized_mono_samples(incoming_sync(), scratch, sample_rate_hz);
-}
-
+#[cfg(test)]
 fn observe_f32(
     sync: &FinalizedProducerSync,
     samples: &[f32],

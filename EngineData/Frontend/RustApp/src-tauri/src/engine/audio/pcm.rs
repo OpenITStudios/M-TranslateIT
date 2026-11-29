@@ -12,6 +12,18 @@ pub(super) fn pcm_u16(sample: u16) -> f32 {
     ((sample as f32 / u16::MAX as f32) * 2.0 - 1.0).clamp(-1.0, 1.0)
 }
 
+pub(super) fn pcm_i32(sample: i32) -> f32 {
+    (sample as f64 / i32::MAX as f64).clamp(-1.0, 1.0) as f32
+}
+
+pub(super) fn pcm_i64(sample: i64) -> f32 {
+    (sample as f64 / i64::MAX as f64).clamp(-1.0, 1.0) as f32
+}
+
+pub(super) fn pcm_u8(sample: u8) -> f32 {
+    ((sample as f32 / u8::MAX as f32) * 2.0 - 1.0).clamp(-1.0, 1.0)
+}
+
 // Device output uses symmetric signed PCM and unsigned midpoint rounding.
 // WAV decoding has a different scale and does not use these functions.
 pub(super) fn output_i16(value: f32) -> i16 {
@@ -46,6 +58,7 @@ pub(super) fn downmix_f32_into(samples: &[f32], channels: u16, output: &mut Vec<
     convert_and_downmix(samples, channels, output, |sample| sample);
 }
 
+#[cfg(test)]
 pub(super) fn downmix_f32(samples: &[f32], channels: u16) -> Vec<f32> {
     let mut output = Vec::new();
     downmix_f32_into(samples, channels, &mut output);
@@ -71,6 +84,17 @@ mod tests {
         downmix_f32_into(&[], 2, &mut scratch);
         assert!(scratch.is_empty());
         assert_eq!(scratch.capacity(), cap);
+    }
+
+    #[test]
+    fn loopback_integer_formats_keep_existing_scale() {
+        assert_eq!(pcm_i32(i32::MIN), -1.0);
+        assert_eq!(pcm_i32(i32::MAX), 1.0);
+        assert_eq!(pcm_i64(i64::MIN), -1.0);
+        assert_eq!(pcm_i64(i64::MAX), 1.0);
+        assert_eq!(pcm_u8(0), -1.0);
+        assert_eq!(pcm_u8(u8::MAX), 1.0);
+        assert_eq!(pcm_u8(128), ((128_f32 / 255.0) * 2.0 - 1.0));
     }
 
     #[test]
