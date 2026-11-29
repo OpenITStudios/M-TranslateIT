@@ -195,6 +195,19 @@ test("Mute blocks new VAD speech in all supported capture formats", () => {
 });
 
 
+test("Original capture retains its revision across conversion without reopening the stream", () => {
+  const capture = read("src-tauri/src/engine/audio/live_capture.rs");
+  const pcm = read("src-tauri/src/engine/audio/original_voice_pcm.rs");
+  assert.equal((capture.match(/let original_revision = if finalized_outbound_enabled/g) ?? []).length, 3);
+  assert.equal((capture.match(/generation, translated_epoch, original_revision,/g) ?? []).length, 4);
+  assert.match(capture, /try_push_mono\(samples_mono, sample_rate_hz, generation, revision\)/);
+  const push = pcm.slice(pcm.indexOf("pub fn try_push_mono("), pcm.indexOf("pub fn try_render_native"));
+  assert.match(push, /queue\.try_lock\(\)[\s\S]*?original_capture_revision\(generation\) == Some\(revision\)[\s\S]*?state\.push/);
+  const mute = pcm.slice(pcm.indexOf("pub fn set_output_muted("), pcm.indexOf("pub fn is_original_active("));
+  assert.match(mute, /buffer\(\)\.lock\(\)[\s\S]*?GENERATION\.load[\s\S]*?MUTED\.swap\(true,[\s\S]*?advance_original_capture_revision\(\)/);
+  assert.match(pcm, /fn original_capture_rejects_old_revision_and_foreign_generation_after_mute/);
+});
+
 test("Unmute keeps the output closed until translated speech reset is confirmed", () => {
   const source = read("src-tauri/src/commands/meeting_session/audio_source.rs");
   const mute = source.slice(source.indexOf("pub(super) fn set_muted("), source.indexOf("pub(super) fn set_source("));

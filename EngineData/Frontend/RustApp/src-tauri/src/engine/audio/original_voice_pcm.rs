@@ -15,6 +15,9 @@ static ACTIVE: AtomicBool = AtomicBool::new(false);
 static MUTED: AtomicBool = AtomicBool::new(false);
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 static SOURCE_EPOCH: AtomicU64 = AtomicU64::new(0);
+// Original stream identity remains fixed on Mute/Unmute. A separate capture
+// revision invalidates callbacks already in flight without reopening CPAL.
+static ORIGINAL_CAPTURE_REVISION: AtomicU64 = AtomicU64::new(0);
 static BUFFER: OnceLock<Mutex<DirectPcm>> = OnceLock::new();
 
 struct DirectPcm {
@@ -116,11 +119,12 @@ fn buffer() -> &'static Mutex<DirectPcm> {
 /// One source epoch per authoritative Meeting generation.
 pub fn register_translated(generation: u64) -> Result<(), &'static str> {
     if generation == 0 { return Err("original_voice:invalid_generation"); }
-    ACTIVE.store(false, Ordering::Release);
     let mut pcm = buffer().lock().map_err(|_| "original_voice:buffer_poisoned")?;
+    ACTIVE.store(false, Ordering::Release);
     pcm.clear();
     GENERATION.store(generation, Ordering::Release);
     SOURCE_EPOCH.store(1, Ordering::Release);
+    ORIGINAL_CAPTURE_REVISION.store(1, Ordering::Release);
     MUTED.store(false, Ordering::Release);
     Ok(())
 }
@@ -134,28 +138,51 @@ pub fn is_output_muted(generation: u64) -> bool {
 
 /// Called only by the authoritative, serialized Meeting command.
 pub fn set_output_muted(generation: u64, muted: bool) -> Result<(), &'static str> {
+    // All control writes use the existing PCM owner lock. Callbacks never
+    // wait for it; a stale control cannot modify a newly registered generation.
+    let mut state = match buffer().lock() {
+        Ok(state) => state,
+        Err(poisoned) => {
+            let _state = poisoned.into_inner();
+            // A poisoned PCM owner cannot confirm Unmute. Still close
+            // output for an exact-generation Mute, including translated TTS.
+            if muted && GENERATION.load(Ordering::Acquire) == generation {
+                MUTED.store(true, Ordering::Release);
+            }
+            return Err("meeting_mute:pcm_lock_failed");
+        }
+    };
     if generation == 0 || GENERATION.load(Ordering::Acquire) != generation
         || SOURCE_EPOCH.load(Ordering::Acquire) == 0
     {
         return Err("meeting_mute:source_generation_unavailable");
     }
-    // Ensure a pending TTS WAV can never be replayed on Unmute. Raw Original
-    // output keeps its own stream epoch so the same CPAL stream can resume.
-    if muted && !MUTED.swap(true, Ordering::AcqRel)
-        && !ACTIVE.load(Ordering::Acquire)
-    {
-        SOURCE_EPOCH.fetch_update(Ordering::AcqRel, Ordering::Acquire, |epoch| epoch.checked_add(1))
-            .map_err(|_| "meeting_mute:source_epoch_exhausted")?;
-    }
     if muted {
-        if let Some(queue) = BUFFER.get() {
-            let mut state = queue.lock().map_err(|_| "meeting_mute:pcm_lock_failed")?;
-            state.clear();
+        if !MUTED.swap(true, Ordering::AcqRel) {
+            if ACTIVE.load(Ordering::Acquire) {
+                if let Err(error) = advance_original_capture_revision() {
+                    SOURCE_EPOCH.store(0, Ordering::Release);
+                    return Err(error);
+                }
+            } else {
+                if SOURCE_EPOCH.fetch_update(Ordering::AcqRel, Ordering::Acquire, |epoch| epoch.checked_add(1)).is_err() {
+                    SOURCE_EPOCH.store(0, Ordering::Release);
+                    return Err("meeting_mute:source_epoch_exhausted");
+                }
+            }
         }
+        state.clear();
     } else {
         MUTED.store(false, Ordering::Release);
     }
     Ok(())
+}
+
+// Called with the existing PCM owner lock held.
+fn advance_original_capture_revision() -> Result<(), &'static str> {
+    ORIGINAL_CAPTURE_REVISION.fetch_update(Ordering::AcqRel, Ordering::Acquire, |revision| revision.checked_add(1))
+        .map(|_| ())
+        .map_err(|_| "original_voice:capture_revision_exhausted")
 }
 
 pub fn is_original_active(generation: u64) -> bool {
@@ -171,11 +198,12 @@ pub fn live_source_matches(generation: u64, requested_original: bool) -> bool {
         && ACTIVE.load(Ordering::Acquire) == requested_original
 }
 pub fn translated_epoch(generation: u64) -> Option<u64> {
-    if GENERATION.load(Ordering::Acquire) != generation
-        || ACTIVE.load(Ordering::Acquire) || MUTED.load(Ordering::Acquire)
-    { return None; }
     let epoch = SOURCE_EPOCH.load(Ordering::Acquire);
-    (epoch > 0).then_some(epoch)
+    if epoch == 0 || GENERATION.load(Ordering::Acquire) != generation
+        || ACTIVE.load(Ordering::Acquire) || MUTED.load(Ordering::Acquire)
+        || SOURCE_EPOCH.load(Ordering::Acquire) != epoch
+    { return None; }
+    Some(epoch)
 }
 pub fn translated_epoch_matches(generation: u64, epoch: u64) -> bool {
     translated_epoch(generation) == Some(epoch)
@@ -195,39 +223,60 @@ pub fn begin(generation: u64, source_epoch: u64) -> Result<(), &'static str> {
     if generation == 0 || source_epoch == 0 {
         return Err("original_voice:invalid_generation_or_epoch");
     }
-    ACTIVE.store(false, Ordering::Release);
     let mut state = buffer().lock().map_err(|_| "original_voice:buffer_poisoned")?;
+    if GENERATION.load(Ordering::Acquire) != generation
+        || source_epoch < SOURCE_EPOCH.load(Ordering::Acquire)
+    {
+        return Err("original_voice:stale_source_generation_or_epoch");
+    }
+    advance_original_capture_revision()?;
     state.clear();
-    GENERATION.store(generation, Ordering::Release);
-    SOURCE_EPOCH.store(source_epoch, Ordering::Release);
+    // Close translated admission before publishing the new stream epoch.
     ACTIVE.store(true, Ordering::Release);
+    SOURCE_EPOCH.store(source_epoch, Ordering::Release);
     Ok(())
 }
 
 /// Called by the native Meeting output owner to invalidate old PCM on switch/Stop.
 pub fn stop(generation: u64) {
+    let Some(queue) = BUFFER.get() else { return };
+    let mut state = match queue.lock() {
+        Ok(state) => state,
+        Err(poisoned) => poisoned.into_inner(),
+    };
     if GENERATION.load(Ordering::Acquire) != generation {
         return;
     }
-    if ACTIVE.swap(false, Ordering::AcqRel) {
-        let _ = SOURCE_EPOCH.fetch_update(Ordering::AcqRel, Ordering::Acquire, |epoch| epoch.checked_add(1));
-    }
-    if let Some(queue) = BUFFER.get() {
-        if let Ok(mut state) = queue.lock() {
-            state.clear();
+    if ACTIVE.load(Ordering::Acquire) {
+        // Retire the stream identity before enabling translated admission.
+        if SOURCE_EPOCH.fetch_update(Ordering::AcqRel, Ordering::Acquire, |epoch| epoch.checked_add(1)).is_err() {
+            SOURCE_EPOCH.store(0, Ordering::Release);
         }
+        ACTIVE.store(false, Ordering::Release);
     }
+    state.clear();
+}
+
+/// Snapshot Original admission at callback entry, before conversion. The
+/// revision changes on every Original activation and first Mute.
+pub(crate) fn original_capture_revision(generation: u64) -> Option<u64> {
+    if !ACTIVE.load(Ordering::Acquire) { return None; }
+    let revision = ORIGINAL_CAPTURE_REVISION.load(Ordering::Acquire);
+    if revision == 0 || MUTED.load(Ordering::Acquire)
+        || GENERATION.load(Ordering::Acquire) != generation
+        || !crate::engine::runtime_state::runtime_generation_matches_epoch(generation)
+        || !ACTIVE.load(Ordering::Acquire)
+        || ORIGINAL_CAPTURE_REVISION.load(Ordering::Acquire) != revision
+    { return None; }
+    Some(revision)
 }
 
 /// The existing physical microphone callback calls this after mono conversion.
-/// In the default translated mode the hot path is one atomic read and returns.
-pub fn try_push_mono(samples: &[f32], sample_rate_hz: u32) {
-    if !ACTIVE.load(Ordering::Acquire) || MUTED.load(Ordering::Acquire) {
-        return;
-    }
+/// A delayed callback must retain the revision from its own entry.
+pub fn try_push_mono(samples: &[f32], sample_rate_hz: u32, generation: u64, revision: u64) {
     let Some(queue) = BUFFER.get() else { return };
     if let Ok(mut state) = queue.try_lock() {
-        if ACTIVE.load(Ordering::Acquire) && !MUTED.load(Ordering::Acquire) {
+        if original_capture_revision(generation) == Some(revision) {
             state.push(samples, sample_rate_hz);
         }
     }
@@ -244,10 +293,11 @@ pub fn try_render_native<T: Copy>(
     silence: T,
     convert: impl Fn(f32) -> T,
 ) {
-    if !ACTIVE.load(Ordering::Acquire) || MUTED.load(Ordering::Acquire)
-        || GENERATION.load(Ordering::Acquire) != generation
-        || SOURCE_EPOCH.load(Ordering::Acquire) != source_epoch
-    {
+    let Some(revision) = original_capture_revision(generation) else {
+        dest.fill(silence);
+        return;
+    };
+    if SOURCE_EPOCH.load(Ordering::Acquire) != source_epoch {
         dest.fill(silence);
         return;
     }
@@ -257,8 +307,7 @@ pub fn try_render_native<T: Copy>(
     };
     match queue.try_lock() {
         Ok(mut state) => {
-            if ACTIVE.load(Ordering::Acquire) && !MUTED.load(Ordering::Acquire)
-                && GENERATION.load(Ordering::Acquire) == generation
+            if original_capture_revision(generation) == Some(revision)
                 && SOURCE_EPOCH.load(Ordering::Acquire) == source_epoch
             {
                 state.render_native(dest, sample_rate_hz, channels, silence, convert);
@@ -271,6 +320,7 @@ pub fn try_render_native<T: Copy>(
     if !ACTIVE.load(Ordering::Acquire) || MUTED.load(Ordering::Acquire)
         || GENERATION.load(Ordering::Acquire) != generation
         || SOURCE_EPOCH.load(Ordering::Acquire) != source_epoch
+        || original_capture_revision(generation) != Some(revision)
     {
         dest.fill(silence);
     }
@@ -379,6 +429,36 @@ mod tests {
         super::set_output_muted(GENERATION, false).expect("translated unmute");
         assert!(super::translated_epoch(GENERATION).unwrap() > resumed);
     }
+    #[test]
+    fn original_capture_rejects_old_revision_and_foreign_generation_after_mute() {
+        use crate::engine::runtime_state::{begin_application_meeting_session, clear_runtime_session_state};
+        let _serial = crate::engine::runtime_state::runtime_test_guard();
+        let _ = clear_runtime_session_state();
+        let session = begin_application_meeting_session().snapshot.expect("Meeting generation");
+        let generation = session.generation;
+        super::register_translated(generation).unwrap();
+        let stream_epoch = super::next_original_epoch(generation).unwrap();
+        super::begin(generation, stream_epoch).unwrap();
+        let before = super::original_capture_revision(generation).unwrap();
+        super::try_push_mono(&[0.5; 4], 48_000, generation, before);
+        super::set_output_muted(generation, true).unwrap();
+        assert!(super::original_capture_revision(generation).is_none());
+        super::set_output_muted(generation, false).unwrap();
+        let after = super::original_capture_revision(generation).unwrap();
+        assert_ne!(before, after);
+        super::try_push_mono(&[0.8; 4], 48_000, generation, before);
+        super::try_push_mono(&[0.9; 4], 48_000, generation + 1, after);
+        let mut output = [1.0; 2];
+        super::try_render_native(&mut output, 48_000, 1, generation, stream_epoch, 0.0, |x| x);
+        assert_eq!(output, [0.0; 2]);
+        super::try_push_mono(&[0.25; 4], 48_000, generation, after);
+        super::try_render_native(&mut output, 48_000, 1, generation, stream_epoch, 0.0, |x| x);
+        assert_eq!(output, [0.25; 2], "same Original stream resumes with fresh PCM");
+        super::stop(generation);
+        assert!(super::original_capture_revision(generation).is_none());
+        let _ = clear_runtime_session_state();
+    }
+
     #[test]
     fn malformed_samples_are_sanitized() {
         let mut pcm = DirectPcm::new();

@@ -335,7 +335,11 @@ fn publish_runtime_mono(
     source_channels: u16,
     generation: u64,
     translated_epoch: Option<u64>,
+    original_revision: Option<u64>,
 ) {
+    if let Some(revision) = original_revision {
+        original_voice_pcm::try_push_mono(samples_mono, sample_rate_hz, generation, revision);
+    }
     append_live_mono_f32_samples(samples_mono, sample_rate_hz, source_channels);
     if let Some(epoch) = translated_epoch {
         observe_finalized_outbound_mono_f32_samples(samples_mono, sample_rate_hz, generation, epoch);
@@ -369,24 +373,25 @@ fn build_stream_for_format(
                         let translated_epoch = if finalized_outbound_enabled {
                             original_voice_pcm::translated_epoch(generation)
                         } else { None };
+                        let original_revision = if finalized_outbound_enabled {
+                            original_voice_pcm::original_capture_revision(generation)
+                        } else { None };
                         record_frames(data.len(), channels, &frames);
                         if channels <= 1 {
-                            original_voice_pcm::try_push_mono(data, sample_rate_hz);
                             // The common mono-F32 path needs no conversion buffer.
                             publish_runtime_mono(
                                 data,
                                 sample_rate_hz,
                                 1,
-                                generation, translated_epoch,
+                                generation, translated_epoch, original_revision,
                             );
                         } else {
                             downmix_f32_into(data, channels, &mut mono_scratch);
-                            original_voice_pcm::try_push_mono(&mono_scratch, sample_rate_hz);
                             publish_runtime_mono(
                                 &mono_scratch,
                                 sample_rate_hz,
                                 channels,
-                                generation, translated_epoch,
+                                generation, translated_epoch, original_revision,
                             );
                         }
                         // The guided recorder is normally inactive during Meeting;
@@ -415,17 +420,19 @@ fn build_stream_for_format(
                         let translated_epoch = if finalized_outbound_enabled {
                             original_voice_pcm::translated_epoch(generation)
                         } else { None };
+                        let original_revision = if finalized_outbound_enabled {
+                            original_voice_pcm::original_capture_revision(generation)
+                        } else { None };
                         record_frames(data.len(), channels, &frames);
                         // Reuse one callback-owned scratch Vec. Conversion and downmix
                         // happen in one pass instead of allocating a converted Vec and
                         // then allocating another mono Vec for every callback.
                         convert_and_downmix(data, channels, &mut mono_scratch, pcm_i16);
-                        original_voice_pcm::try_push_mono(&mono_scratch, sample_rate_hz);
                         publish_runtime_mono(
                             &mono_scratch,
                             sample_rate_hz,
                             channels,
-                            generation, translated_epoch,
+                            generation, translated_epoch, original_revision,
                         );
                         append_guided_f32(&mono_scratch, sample_rate_hz, 1);
                     },
@@ -450,14 +457,16 @@ fn build_stream_for_format(
                         let translated_epoch = if finalized_outbound_enabled {
                             original_voice_pcm::translated_epoch(generation)
                         } else { None };
+                        let original_revision = if finalized_outbound_enabled {
+                            original_voice_pcm::original_capture_revision(generation)
+                        } else { None };
                         record_frames(data.len(), channels, &frames);
                         convert_and_downmix(data, channels, &mut mono_scratch, pcm_u16);
-                        original_voice_pcm::try_push_mono(&mono_scratch, sample_rate_hz);
                         publish_runtime_mono(
                             &mono_scratch,
                             sample_rate_hz,
                             channels,
-                            generation, translated_epoch,
+                            generation, translated_epoch, original_revision,
                         );
                         append_guided_f32(&mono_scratch, sample_rate_hz, 1);
                     },
