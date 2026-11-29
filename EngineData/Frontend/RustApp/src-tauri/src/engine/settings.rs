@@ -11,11 +11,16 @@ const MAX_SETTINGS_FILE_BYTES: usize = 64 * 1024;
 // One Settings IO authority for save/recovery and translated Meeting admission.
 // Share the strict parsed primary across preferences and admission, never file
 // authority. Each use requires a fresh bounded read with exact byte equality.
-type SettingsParseMemo = Option<(Vec<u8>, RuntimeSettings)>;
+#[derive(Default)]
+struct SettingsParseMemo {
+    verified: Option<(Vec<u8>, RuntimeSettings)>,
+    // Reused only under the existing Settings IO gate, never a grant.
+    scratch: Vec<u8>,
+}
 static SETTINGS_IO_GATE: OnceLock<Mutex<SettingsParseMemo>> = OnceLock::new();
 
 fn settings_io_gate() -> &'static Mutex<SettingsParseMemo> {
-    SETTINGS_IO_GATE.get_or_init(|| Mutex::new(None))
+    SETTINGS_IO_GATE.get_or_init(|| Mutex::new(SettingsParseMemo::default()))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -224,16 +229,25 @@ impl RuntimeSettings {
 fn read_primary_settings<'a>(
     path: &Path, memo: &'a mut SettingsParseMemo,
 ) -> Option<&'a RuntimeSettings> {
-    let Some(bytes) = read_settings_bytes(path) else {
-        *memo = None;
+    if read_settings_bytes_into(path, &mut memo.scratch).is_none() {
+        memo.verified = None;
+        memo.scratch.clear();
         return None;
-    };
-    if !memo.as_ref().is_some_and(|(verified, _)| verified == &bytes) {
-        *memo = serde_json::from_slice(&bytes).ok()
-            .and_then(strict_settings_from_value)
-            .map(|settings| (bytes, settings));
     }
-    memo.as_ref().map(|(_, settings)| settings)
+    if !memo.verified.as_ref().is_some_and(|(verified, _)| verified == &memo.scratch) {
+        let parsed = serde_json::from_slice(&memo.scratch).ok()
+            .and_then(strict_settings_from_value);
+        // Keep both bounded allocations reusable on a successful change.
+        // A malformed primary must never retain a previous verified grant.
+        let previous = memo.verified.take();
+        if let Some(settings) = parsed {
+            let bytes = std::mem::replace(&mut memo.scratch,
+                previous.map(|(bytes, _)| bytes).unwrap_or_default());
+            memo.verified = Some((bytes, settings));
+        }
+    }
+    memo.scratch.clear();
+    memo.verified.as_ref().map(|(_, settings)| settings)
 }
 
 fn meeting_engine_admission_locked(path: &Path, memo: &mut SettingsParseMemo) -> MeetingEngineAdmission {
@@ -273,18 +287,24 @@ fn save_settings_locked(settings: &RuntimeSettings, path: &Path) -> io::Result<(
     write_atomic(path, &body)
 }
 
-fn read_settings_bytes(path: &Path) -> Option<Vec<u8>> {
+fn read_settings_bytes_into(path: &Path, bytes: &mut Vec<u8>) -> Option<()> {
+    bytes.clear();
     let file = fs::File::open(path).ok()?;
     if !file.metadata().ok()?.is_file() {
         return None;
     }
     // Cap the opened handle's bytes for both strict reading and recovery.
-    let mut bytes = Vec::new();
     file.take(MAX_SETTINGS_FILE_BYTES as u64 + 1)
-        .read_to_end(&mut bytes).ok()?;
+        .read_to_end(bytes).ok()?;
     if bytes.len() > MAX_SETTINGS_FILE_BYTES {
         return None;
     }
+    Some(())
+}
+
+fn read_settings_bytes(path: &Path) -> Option<Vec<u8>> {
+    let mut bytes = Vec::new();
+    read_settings_bytes_into(path, &mut bytes)?;
     Some(bytes)
 }
 
@@ -581,20 +601,26 @@ mod tests {
         for file in [&path, &backup, &temporary] {
             let _ = fs::remove_file(file);
         }
-        let mut memo = None;
+        let mut memo = super::SettingsParseMemo::default();
         let local = br#"{"schema_version":14,"translation_engine":"local","audio":{"noise_suppression":"off"}}"#;
         let codex = br#"{"schema_version":14,"translation_engine":"codex","audio":{"noise_suppression":"off"}}"#;
         assert_eq!(local.len(), codex.len());
         fs::write(&path, local).unwrap();
         assert_eq!(meeting_engine_admission_locked(&path, &mut memo), MeetingEngineAdmission::Local);
-        assert_eq!(memo.as_ref().unwrap().0.as_slice(), local);
-        assert_eq!(memo.as_ref().unwrap().1.audio.noise_suppression, "off");
+        assert_eq!(memo.verified.as_ref().unwrap().0.as_slice(), local);
+        assert_eq!(memo.verified.as_ref().unwrap().1.audio.noise_suppression, "off");
         assert_eq!(meeting_engine_admission_locked(&path, &mut memo), MeetingEngineAdmission::Local);
+        let scratch = memo.scratch.as_ptr();
+        let verified = memo.verified.as_ref().unwrap().0.as_ptr();
+        assert_eq!(meeting_engine_admission_locked(&path, &mut memo), MeetingEngineAdmission::Local);
+        assert_eq!(memo.scratch.as_ptr(), scratch);
+        assert_eq!(memo.verified.as_ref().unwrap().0.as_ptr(), verified);
+        assert!(memo.scratch.is_empty());
         // Preferences use the same strict parsed primary, including non-engine changes.
         let changed = br#"{"schema_version":14,"translation_engine":"local","audio":{"noise_suppression":"auto"}}"#;
         fs::write(&path, changed).unwrap();
         assert_eq!(super::read_primary_settings(&path, &mut memo).unwrap().audio.noise_suppression, "auto");
-        assert_eq!(memo.as_ref().unwrap().0.as_slice(), changed);
+        assert_eq!(memo.verified.as_ref().unwrap().0.as_slice(), changed);
         assert_eq!(meeting_engine_admission_locked(&path, &mut memo), MeetingEngineAdmission::Local);
         fs::write(&path, local).unwrap();
         assert_eq!(super::read_primary_settings(&path, &mut memo).unwrap().audio.noise_suppression, "off");
@@ -606,25 +632,25 @@ mod tests {
         // Invalid non-engine fields must still fail the full typed contract.
         fs::write(&path, br#"{"schema_version":14,"translation_engine":"local","audio":42}"#).unwrap();
         assert_eq!(meeting_engine_admission_locked(&path, &mut memo), MeetingEngineAdmission::Unverified);
-        assert!(memo.is_none());
+        assert!(memo.verified.is_none());
         fs::write(&backup, codex).unwrap();
         assert_eq!(meeting_engine_admission_locked(&path, &mut memo), MeetingEngineAdmission::Codex);
-        assert!(memo.is_none());
+        assert!(memo.verified.is_none());
         fs::write(&backup, local).unwrap();
         assert_eq!(meeting_engine_admission_locked(&path, &mut memo), MeetingEngineAdmission::Local);
-        assert!(memo.is_none());
+        assert!(memo.verified.is_none());
         fs::remove_file(&backup).unwrap();
         fs::write(&path, local).unwrap();
         assert_eq!(meeting_engine_admission_locked(&path, &mut memo), MeetingEngineAdmission::Local);
         fs::write(&path, vec![b'x'; super::MAX_SETTINGS_FILE_BYTES + 1]).unwrap();
         assert_eq!(meeting_engine_admission_locked(&path, &mut memo), MeetingEngineAdmission::Unverified);
-        assert!(memo.is_none());
+        assert!(memo.verified.is_none());
         fs::remove_file(&path).unwrap();
         fs::write(&temporary, b"unfinished").unwrap();
         assert_eq!(meeting_engine_admission_locked(&path, &mut memo), MeetingEngineAdmission::Unverified);
         fs::remove_file(&temporary).unwrap();
         assert_eq!(meeting_engine_admission_locked(&path, &mut memo), MeetingEngineAdmission::Local);
-        assert!(memo.is_none());
+        assert!(memo.verified.is_none());
     }
 
     #[test]

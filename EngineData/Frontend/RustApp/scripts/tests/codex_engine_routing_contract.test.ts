@@ -511,13 +511,15 @@ test("P18 atomic backup policy refuses a parseable but invalid-engine primary", 
 
 test("preferences and route admission share strict parsing only after a fresh exact primary read", () => {
   const owner = settings.slice(settings.indexOf("fn read_primary_settings"), settings.indexOf("fn meeting_engine_admission_locked("));
-  const fresh = owner.indexOf("read_settings_bytes(path)");
-  const clear = owner.indexOf("*memo = None;");
-  const equal = owner.indexOf("verified == &bytes");
+  const fresh = owner.indexOf("read_settings_bytes_into(path, &mut memo.scratch)");
+  const clear = owner.indexOf("memo.verified = None;");
+  const equal = owner.indexOf("verified == &memo.scratch");
   const parse = owner.indexOf("and_then(strict_settings_from_value)");
-  const borrow = owner.indexOf("memo.as_ref().map");
+  const borrow = owner.indexOf("memo.verified.as_ref().map");
   assert.ok(fresh >= 0 && clear > fresh && equal > clear && parse > equal && borrow > parse);
-  assert.match(owner, /\*memo = serde_json::from_slice\(&bytes\)\.ok\(\)\s*\.and_then\(strict_settings_from_value\)\s*\.map\(\|settings\| \(bytes, settings\)\)/);
+  assert.match(owner, /let previous = memo\.verified\.take\(\);[\s\S]*?if let Some\(settings\) = parsed \{[\s\S]*?memo\.verified = Some\(\(bytes, settings\)\)/);
+  assert.match(settings, /fn read_settings_bytes_into[\s\S]*?file\.take\(MAX_SETTINGS_FILE_BYTES as u64 \+ 1\)[\s\S]*?read_to_end\(bytes\)/);
+  assert.match(owner, /memo\.scratch\.clear\(\)/);
   const admission = settings.slice(settings.indexOf("fn meeting_engine_admission_locked("), settings.indexOf("fn missing_settings_admission("));
   assert.match(admission, /if let Some\(settings\) = read_primary_settings\(path, memo\) \{\s*return persisted_engine\(settings\);\s*\}/);
   assert.ok(admission.indexOf("read_settings_file(&backup)") > admission.indexOf("read_primary_settings(path, memo)"));
@@ -525,4 +527,11 @@ test("preferences and route admission share strict parsing only after a fresh ex
   assert.match(combined, /if let Some\(settings\) = read_primary_settings\(path, &mut guard\)/);
   assert.match(combined, /return \(settings\.clone\(\), persisted_engine\(settings\)\)/);
   assert.match(settings, /fn admission_memo_requires_fresh_exact_bytes_and_never_caches_fallback/);
+});
+
+test("installed settings path is borrowed from the initialized path owner", () => {
+  const paths = readFileSync(new URL("../../src-tauri/src/engine/paths.rs", import.meta.url), "utf8");
+  const runtime = readFileSync(new URL("../../src-tauri/src/engine/runtime_settings.rs", import.meta.url), "utf8");
+  assert.match(paths, /TAURI_PATH_CONTEXT\.get\(\)\.map\(\|context\| context\.settings_path\.as_path\(\)\)/);
+  assert.match(runtime, /if let Some\(path\) = packaged_settings_path\(\) \{\s*return Cow::Borrowed\(path\);\s*\}[\s\S]*?ProjectPaths::discover\(\)/);
 });

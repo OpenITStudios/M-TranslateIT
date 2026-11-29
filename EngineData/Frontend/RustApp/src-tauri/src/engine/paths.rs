@@ -13,6 +13,7 @@ const PATH_MODE_UNVERIFIED_DEVELOPMENT: &str = "unverified_development_fallback"
 struct TauriPathContext {
     runtime_root: PathBuf,
     user_data_root: PathBuf,
+    settings_path: PathBuf,
 }
 
 static TAURI_PATH_CONTEXT: OnceLock<TauriPathContext> = OnceLock::new();
@@ -83,9 +84,12 @@ pub fn initialize_tauri_path_context(
         ));
     }
 
+    let settings_path = PathBuf::from(normalize_path(&user_data_root.join("CacheData")))
+        .join("rust_runtime_settings.json");
     let candidate = TauriPathContext {
         runtime_root,
         user_data_root,
+        settings_path,
     };
 
     if let Some(existing) = TAURI_PATH_CONTEXT.get() {
@@ -108,6 +112,12 @@ pub fn initialize_tauri_path_context(
     })?;
 
     Ok(ProjectPaths::discover())
+}
+
+// The installed context is immutable once admitted. A bootstrap/development
+// fallback is not cached, and may never shadow later installed initialization.
+pub(crate) fn packaged_settings_path() -> Option<&'static Path> {
+    TAURI_PATH_CONTEXT.get().map(|context| context.settings_path.as_path())
 }
 
 fn discover_repository_development_paths() -> ProjectPaths {
