@@ -355,12 +355,19 @@ impl HelperBridgeRuntime {
         if self.native_meeting_session_id().is_some() || self.active_request_id.is_some() {
             return false;
         }
+        if !self.close_native_inference_with_budget() { return false; }
+        self.cuda_ready = false;
+        true
+    }
+
+    // Both authorized cleanup paths use the same bounded native close.
+    // Admission, session attribution and state publication stay with callers.
+    fn close_native_inference_with_budget(&mut self) -> bool {
         let started = Instant::now();
         while !self.try_close_native_inference() {
             if started.elapsed() >= HELPER_CLEANUP_BUDGET { return false; }
             thread::sleep(Duration::from_millis(10));
         }
-        self.cuda_ready = false;
         true
     }
 
@@ -617,17 +624,35 @@ pub fn stop_child(runtime: &mut HelperBridgeRuntime) -> bool {
         runtime.pending_meeting_cleanup_session_id = runtime.active_meeting_session_id.clone()
             .or_else(|| runtime.native_meeting_session_id().map(str::to_owned));
     }
-    let started = Instant::now();
-    while !runtime.try_close_native_inference() {
-        if started.elapsed() >= HELPER_CLEANUP_BUDGET { return false; }
-        thread::sleep(Duration::from_millis(10));
-    }
-    true
+    runtime.close_native_inference_with_budget()
 }
 
 #[cfg(test)]
 mod readiness_contract_tests {
     use super::*;
+
+    #[test]
+    fn shared_close_preserves_idle_admission_and_stop_attribution() {
+        let mut runtime = HelperBridgeRuntime {
+            cuda_ready: true,
+            active_request_id: Some("helper-1".into()),
+            active_meeting_session_id: Some("meeting-a".into()),
+            ..HelperBridgeRuntime::default()
+        };
+        assert!(!runtime.release_idle_native_inference());
+        assert!(runtime.cuda_ready);
+        assert!(runtime.pending_meeting_cleanup_session_id.is_none());
+        // Empty native slot: Stop can confirm the close but must retain
+        // attribution and leave readiness publication with its caller.
+        assert!(stop_child(&mut runtime));
+        assert_eq!(runtime.pending_meeting_cleanup_session_id.as_deref(), Some("meeting-a"));
+        assert!(runtime.cuda_ready);
+        runtime.active_request_id = None;
+        runtime.active_meeting_session_id = None;
+        runtime.pending_meeting_cleanup_session_id = None;
+        assert!(runtime.release_idle_native_inference());
+        assert!(!runtime.cuda_ready);
+    }
 
     #[test]
     fn typed_inference_result_preserves_blocker_and_provider_failure_semantics() {

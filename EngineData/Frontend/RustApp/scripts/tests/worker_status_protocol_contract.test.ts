@@ -144,6 +144,19 @@ test("candidate readiness updates runtime directly and emits JSON only for expli
   assert.match(native, /project_candidate_status\(&mut host, true\)/);
 });
 
+test("idle release and Stop share only the bounded native cleanup procedure", () => {
+  const idle = rust.slice(rust.indexOf("pub(super) fn release_idle_native_inference("),
+    rust.indexOf("fn close_native_inference_with_budget("));
+  const close = rust.slice(rust.indexOf("fn close_native_inference_with_budget("),
+    rust.indexOf("fn try_close_native_inference("));
+  const stop = rust.slice(rust.indexOf("pub fn stop_child("), rust.indexOf("mod readiness_contract_tests"));
+  assert.match(idle, /native_meeting_session_id\(\)\.is_some\(\) \|\| self\.active_request_id\.is_some\(\)/);
+  assert.match(idle, /if !self\.close_native_inference_with_budget\(\) \{ return false; \}/);
+  assert.match(close, /while !self\.try_close_native_inference\(\)[\s\S]*?HELPER_CLEANUP_BUDGET[\s\S]*?Duration::from_millis\(10\)/);
+  assert.match(stop, /pending_meeting_cleanup_session_id = runtime\.active_meeting_session_id\.clone\(\)[\s\S]*?runtime\.close_native_inference_with_budget\(\)/);
+  assert.doesNotMatch(idle + stop, /thread::sleep|HELPER_CLEANUP_BUDGET/);
+});
+
 test("functional preparation refreshes capability inside the bind permit without a separate status task", () => {
   const native = readFileSync(new URL("../../src-tauri/src/commands/helper_bridge/transport/native.rs", import.meta.url), "utf8");
   const probe = readFileSync(new URL("../../src-tauri/src/commands/helper_bridge/functional_probe.rs", import.meta.url), "utf8");
