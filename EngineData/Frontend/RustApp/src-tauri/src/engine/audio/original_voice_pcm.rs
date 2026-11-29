@@ -77,25 +77,30 @@ impl DirectPcm {
         silence: T,
         convert: impl Fn(f32) -> T,
     ) {
-        dest.fill(silence);
         if target_rate_hz == 0 || channels == 0 || self.sample_rate_hz == 0 {
+            dest.fill(silence);
             return;
         }
         let step = f64::from(self.sample_rate_hz) / f64::from(target_rate_hz);
         let channel_count = usize::from(channels);
+        let mut written = 0;
         for frame in dest.chunks_exact_mut(channel_count) {
             let (Some(&left), Some(&right)) = (self.samples.front(), self.samples.get(1)) else {
                 self.clear();
-                return;
+                break;
             };
             let mono = left + (right - left) * self.phase as f32;
             frame.fill(convert(mono));
+            written += channel_count;
             self.phase += step;
             while self.phase >= 1.0 {
                 self.samples.pop_front();
                 self.phase -= 1.0;
             }
         }
+        // Every element is initialized; silence only the unwritten tail,
+        // including incomplete channel frames and underrun.
+        dest[written..].fill(silence);
     }
 
     #[cfg(test)]
@@ -239,14 +244,17 @@ pub fn try_render_native<T: Copy>(
     silence: T,
     convert: impl Fn(f32) -> T,
 ) {
-    dest.fill(silence);
     if !ACTIVE.load(Ordering::Acquire) || MUTED.load(Ordering::Acquire)
         || GENERATION.load(Ordering::Acquire) != generation
         || SOURCE_EPOCH.load(Ordering::Acquire) != source_epoch
     {
+        dest.fill(silence);
         return;
     }
-    let Some(queue) = BUFFER.get() else { return };
+    let Some(queue) = BUFFER.get() else {
+        dest.fill(silence);
+        return;
+    };
     match queue.try_lock() {
         Ok(mut state) => {
             if ACTIVE.load(Ordering::Acquire) && !MUTED.load(Ordering::Acquire)
@@ -254,9 +262,11 @@ pub fn try_render_native<T: Copy>(
                 && SOURCE_EPOCH.load(Ordering::Acquire) == source_epoch
             {
                 state.render_native(dest, sample_rate_hz, channels, silence, convert);
+            } else {
+                dest.fill(silence);
             }
         }
-        Err(TryLockError::WouldBlock | TryLockError::Poisoned(_)) => {}
+        Err(TryLockError::WouldBlock | TryLockError::Poisoned(_)) => dest.fill(silence),
     }
     if !ACTIVE.load(Ordering::Acquire) || MUTED.load(Ordering::Acquire)
         || GENERATION.load(Ordering::Acquire) != generation
@@ -280,6 +290,22 @@ mod tests {
         pcm.render(&mut out, 48_000, 1);
         assert_eq!(out, [0.0; 8]);
     }
+    #[test]
+    fn direct_render_initializes_audio_and_unwritten_unsigned_tail() {
+        use super::super::pcm::output_u16;
+        let mut pcm = DirectPcm::new();
+        pcm.push(&[0.5, -0.5, 0.0], 48_000);
+        let mut out = [9_u16; 5];
+        pcm.render_native(&mut out, 48_000, 2, output_u16(0.0), output_u16);
+        assert_eq!(out, [49_151, 49_151, 16_384, 16_384, 32_768]);
+        let mut underrun = [9_u16; 5];
+        pcm.render_native(&mut underrun, 48_000, 2, output_u16(0.0), output_u16);
+        assert_eq!(underrun, [32_768; 5]);
+        let mut invalid = [9_u16; 3];
+        pcm.render_native(&mut invalid, 0, 2, output_u16(0.0), output_u16);
+        assert_eq!(invalid, [32_768; 3]);
+    }
+
     #[test]
     fn mono_is_copied_to_stereo() {
         let mut pcm = DirectPcm::new();

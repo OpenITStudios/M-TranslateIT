@@ -172,3 +172,22 @@ test("microphone Stop retains failed join and verifies producer before owner rel
   assert.match(rollback, /runtime\.cleanup_pending = true;\s*\*store = Some\(runtime\)/);
   assert.match(capture, /fn failed_capture_join_retains_owner_across_start_rollback_and_retry_stop/);
 });
+
+
+test("Original output writes each normal sample once and preserves fail-closed silence", () => {
+  const pcm = read("src-tauri/src/engine/audio/original_voice_pcm.rs");
+  const render = pcm.slice(pcm.indexOf("fn render_native<T: Copy>("), pcm.indexOf("#[cfg(test)]"));
+  assert.match(render, /frame\.fill\(convert\(mono\)\)/);
+  assert.match(render, /written \+= channel_count/);
+  assert.match(render, /dest\[written\.\.\]\.fill\(silence\)/);
+  const callback = pcm.slice(pcm.indexOf("pub fn try_render_native<T: Copy>("), pcm.lastIndexOf("#[cfg(test)]"));
+  assert.match(callback, /queue\.try_lock\(\)/);
+  assert.match(callback, /Err\(TryLockError::WouldBlock \| TryLockError::Poisoned\(_\)\) => dest\.fill\(silence\)/);
+  assert.match(callback, /state\.render_native\([\s\S]*?if !ACTIVE\.load\(Ordering::Acquire\)[\s\S]*?SOURCE_EPOCH\.load\(Ordering::Acquire\) != source_epoch[\s\S]*?dest\.fill\(silence\)/);
+  assert.doesNotMatch(callback, /\{\s*dest\.fill\(silence\);\s*if !ACTIVE/);
+  const original = read("src-tauri/src/engine/audio/meeting_output_runtime/original.rs");
+  const translated = read("src-tauri/src/engine/audio/meeting_output_runtime.rs");
+  for (const name of ["output_i16", "output_u16"]) {
+    assert.ok(original.includes(name) && translated.includes(name));
+  }
+});

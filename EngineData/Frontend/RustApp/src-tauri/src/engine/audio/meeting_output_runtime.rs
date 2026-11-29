@@ -8,6 +8,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::engine::audio::device_selection::resolve_unique_named_device;
 use crate::engine::audio::original_voice_pcm;
+use crate::engine::audio::pcm::{output_i16, output_u16};
 use crate::engine::runtime_state::{runtime_generation_is_authoritative, runtime_generation_matches_epoch};
 
 #[path = "meeting_output_runtime/audio_format.rs"]
@@ -444,9 +445,7 @@ fn build_output_stream(
                 .build_output_stream(
                     *config,
                     move |data: &mut [i16], info| {
-                        cursor.fill(data, info, |value| {
-                            (value.clamp(-1.0, 1.0) * i16::MAX as f32).round() as i16
-                        })
+                        cursor.fill(data, info, output_i16)
                     },
                     move |_error| {
                         signal_output_callback_failure(&errors, &error_tx);
@@ -463,10 +462,7 @@ fn build_output_stream(
                 .build_output_stream(
                     *config,
                     move |data: &mut [u16], info| {
-                        cursor.fill(data, info, |value| {
-                            (((value.clamp(-1.0, 1.0) + 1.0) * 0.5) * u16::MAX as f32).round()
-                                as u16
-                        })
+                        cursor.fill(data, info, output_u16)
                     },
                     move |_error| {
                         signal_output_callback_failure(&errors, &error_tx);

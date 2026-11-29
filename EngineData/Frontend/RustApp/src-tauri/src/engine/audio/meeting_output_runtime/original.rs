@@ -10,6 +10,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use crate::engine::audio::original_voice_pcm;
+use crate::engine::audio::pcm::{output_i16, output_u16};
 use crate::engine::runtime_state::runtime_generation_is_authoritative;
 
 use super::{prepared_output_device, MAX_OUTPUT_CHANNELS, MAX_OUTPUT_SAMPLE_RATE_HZ, MIN_OUTPUT_SAMPLE_RATE_HZ};
@@ -100,7 +101,7 @@ fn run(
                     }
                     original_voice_pcm::try_render_native(
                         samples, rate, channels, generation, source_epoch,
-                        0_i16, |sample| (sample.clamp(-1.0, 1.0) * i16::MAX as f32).round() as i16,
+                        0_i16, output_i16,
                     );
                 },
                 error_cb,
@@ -125,7 +126,7 @@ fn run(
                     original_voice_pcm::try_render_native(
                         samples, rate, channels, generation, source_epoch,
                         u16::MAX / 2 + 1,
-                        |sample| (((sample.clamp(-1.0, 1.0) + 1.0) * 0.5) * u16::MAX as f32).round() as u16,
+                        output_u16,
                     );
                 },
                 error_cb,

@@ -12,6 +12,16 @@ pub(super) fn pcm_u16(sample: u16) -> f32 {
     ((sample as f32 / u16::MAX as f32) * 2.0 - 1.0).clamp(-1.0, 1.0)
 }
 
+// Device output uses symmetric signed PCM and unsigned midpoint rounding.
+// WAV decoding has a different scale and does not use these functions.
+pub(super) fn output_i16(value: f32) -> i16 {
+    (value.clamp(-1.0, 1.0) * i16::MAX as f32).round() as i16
+}
+
+pub(super) fn output_u16(value: f32) -> u16 {
+    (((value.clamp(-1.0, 1.0) + 1.0) * 0.5) * u16::MAX as f32).round() as u16
+}
+
 pub(super) fn mono_frame<T: Copy>(frame: &[T], convert: impl Fn(T) -> f32) -> f32 {
     frame.iter().copied().map(convert).map(safe_sample).sum::<f32>()
         / frame.len().max(1) as f32
@@ -61,6 +71,19 @@ mod tests {
         downmix_f32_into(&[], 2, &mut scratch);
         assert!(scratch.is_empty());
         assert_eq!(scratch.capacity(), cap);
+    }
+
+    #[test]
+    fn device_output_preserves_format_endpoints_and_silence() {
+        for (sample, signed, unsigned) in [
+            (-2.0, -32_767, 0), (-1.0, -32_767, 0),
+            (-0.5, -16_384, 16_384), (0.0, 0, 32_768),
+            (0.25, 8_192, 40_959), (0.5, 16_384, 49_151),
+            (1.0, 32_767, 65_535), (2.0, 32_767, 65_535),
+        ] {
+            assert_eq!(output_i16(sample), signed);
+            assert_eq!(output_u16(sample), unsigned);
+        }
     }
 
     #[test]
