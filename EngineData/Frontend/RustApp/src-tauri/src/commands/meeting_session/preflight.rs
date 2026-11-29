@@ -2,7 +2,7 @@ use crate::engine::runtime_state::{
     latest_runtime_session_state, RuntimeSessionStateReport,
 };
 
-use super::super::audio::get_input_status;
+use super::super::audio::observe_preflight_audio;
 use crate::engine::audio::original_voice_pcm;
 use crate::engine::audio::input::InputPreparationStatus;
 use crate::engine::runtime_settings::load_settings_with_admission;
@@ -10,7 +10,7 @@ use crate::engine::settings::MeetingEngineAdmission;
 use super::super::helper_bridge_runtime::HelperBridgeStatus;
 use super::super::helper_bridge::get_helper_bridge_status;
 use super::super::virtual_mic_route::{
-    get_virtual_mic_route_selection, VirtualMicRouteContractStatus,
+    get_virtual_mic_route_selection, get_virtual_mic_route_selection_with_devices, VirtualMicRouteContractStatus,
 };
 use super::session_state::{
     current_incoming_status, current_outbound_status, current_start_preflight,
@@ -45,16 +45,17 @@ pub(super) fn build_preflight() -> MeetingSessionPreflightStatus {
 // rather than enumerating the same endpoints again before claiming resources.
 pub(super) fn build_preflight_with_route() -> (MeetingSessionPreflightStatus, VirtualMicRouteContractStatus) {
     let (settings, admission) = load_settings_with_admission();
-    let input = get_input_status(&settings);
-    build_preflight_from_observations(&input, admission, None)
+    let (input, devices) = observe_preflight_audio(&settings);
+    let route = get_virtual_mic_route_selection_with_devices(&devices);
+    build_preflight_from_observations(&input, admission, None, route)
 }
 
 fn build_preflight_from_observations(
     input: &InputPreparationStatus,
     admission: MeetingEngineAdmission,
     observed_helper: Option<&HelperBridgeStatus>,
+    route: VirtualMicRouteContractStatus,
 ) -> (MeetingSessionPreflightStatus, VirtualMicRouteContractStatus) {
-    let route = get_virtual_mic_route_selection();
 
     let source_is_virtual_meeting_mic = microphone_conflicts_with_virtual_recording(
         input.input_device_name.as_deref(),
@@ -267,7 +268,7 @@ pub(super) fn current_status_from_observations(
 ) -> MeetingSessionStatus {
     let report = latest_runtime_session_state();
     let preflight = preflight_for_report(&report, ||
-        build_preflight_from_observations(input, admission, Some(helper)).0);
+        build_preflight_from_observations(input, admission, Some(helper), get_virtual_mic_route_selection()).0);
     status_from_report(report, preflight)
 }
 

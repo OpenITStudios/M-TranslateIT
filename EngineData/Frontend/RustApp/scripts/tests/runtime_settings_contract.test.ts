@@ -171,7 +171,7 @@ test("settings admission and preferences come from the same fresh locked observa
   assert.equal((snapshot.match(/get_helper_bridge_status\(\)/g) ?? []).length, 1);
   assert.equal((snapshot.match(/get_input_status\(&settings\)/g) ?? []).length, 1);
   assert.match(snapshot, /get_meeting_session_status_from_observations\(\s*&native_input, admission, &helper,/);
-  assert.match(preflight, /build_preflight_from_observations\(input, admission, Some\(helper\)\)/);
+  assert.match(preflight, /build_preflight_from_observations\(input, admission, Some\(helper\), get_virtual_mic_route_selection\(\)\)/);
   assert.match(preflight, /Some\(helper\) => helper/);
   assert.match(preflight, /preflight_for_report\(&report, build_preflight\)/);
   assert.match(audio, /get_input_status\(settings: &engine::settings::RuntimeSettings\)/);

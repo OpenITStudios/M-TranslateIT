@@ -202,8 +202,7 @@ fn summarize_named_devices(
     }
 }
 
-fn collect_devices(is_input: bool) -> Result<CollectedAudioDevices, String> {
-    let host = cpal::default_host();
+fn collect_devices(host: &cpal::Host, is_input: bool) -> Result<CollectedAudioDevices, String> {
     let default_name = if is_input {
         host.default_input_device()
             .and_then(|device| device_name(&device))
@@ -211,20 +210,21 @@ fn collect_devices(is_input: bool) -> Result<CollectedAudioDevices, String> {
         host.default_output_device()
             .and_then(|device| device_name(&device))
     };
-    let devices = if is_input {
-        host.input_devices()
-            .map_err(|error| error.to_string())?
-            .collect::<Vec<_>>()
+    // Stream each native iterator into the bounded UI summary. The scan
+    // still runs past the UI cap so duplicate names cannot be hidden.
+    if is_input {
+        Ok(summarize_named_devices(
+            host.input_devices().map_err(|error| error.to_string())?
+                .filter_map(|device| device_name(&device)),
+            default_name.as_deref(),
+        ))
     } else {
-        host.output_devices()
-            .map_err(|error| error.to_string())?
-            .collect::<Vec<_>>()
-    };
-
-    Ok(summarize_named_devices(
-        devices.iter().filter_map(device_name),
-        default_name.as_deref(),
-    ))
+        Ok(summarize_named_devices(
+            host.output_devices().map_err(|error| error.to_string())?
+                .filter_map(|device| device_name(&device)),
+            default_name.as_deref(),
+        ))
+    }
 }
 
 fn find_output_device(
@@ -250,8 +250,34 @@ fn find_output_device(
 
 #[tauri::command]
 pub fn list_audio_devices() -> AudioDeviceListReport {
-    let collected_input = collect_devices(true);
-    let collected_output = collect_devices(false);
+    let host = cpal::default_host();
+    device_list_from_collected(collect_devices(&host, true), collect_devices(&host, false))
+}
+
+// Use one native input enumeration for both named microphone readiness and
+// route discovery. Handles are local to this operation; no endpoint cache.
+pub(super) fn observe_preflight_audio(settings: &engine::settings::RuntimeSettings)
+    -> (InputPreparationStatus, AudioDeviceListReport)
+{
+    let host = cpal::default_host();
+    let input_devices = host.input_devices()
+        .map(|devices| devices.collect::<Vec<_>>())
+        .map_err(|error| error.to_string());
+    let input = InputPreparationStatus::inspect_input_device_on_host(
+        &host, settings.audio.input_device_id.as_deref(), Some(&input_devices),
+    );
+    let default_name = host.default_input_device().and_then(|device| device_name(&device));
+    let collected_input = input_devices.map(|devices| summarize_named_devices(
+        devices.iter().filter_map(device_name), default_name.as_deref(),
+    ));
+    let report = device_list_from_collected(collected_input, collect_devices(&host, false));
+    (input, report)
+}
+
+fn device_list_from_collected(
+    collected_input: Result<CollectedAudioDevices, String>,
+    collected_output: Result<CollectedAudioDevices, String>,
+) -> AudioDeviceListReport {
     let enumeration_error = match (&collected_input, &collected_output) {
         (Ok(_), Ok(_)) => String::new(),
         (Err(error), Err(other)) => format!("{error}; {other}"),

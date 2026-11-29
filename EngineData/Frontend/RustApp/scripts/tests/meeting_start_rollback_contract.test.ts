@@ -105,7 +105,16 @@ test("initial Start uses its own validated route and still rechecks after AI and
   assert.ok(bind < probe && probe < afterAI && afterAI < native && native < final);
   assert.doesNotMatch(start, /get_virtual_mic_route_selection\(/);
   assert.match(preflight, /build_preflight_with_route\(\)\.0/);
-  assert.equal((preflight.match(/let route = get_virtual_mic_route_selection\(\)/g) ?? []).length, 1);
+  assert.match(preflight, /let \(input, devices\) = observe_preflight_audio\(&settings\)/);
+  assert.match(preflight, /let route = get_virtual_mic_route_selection_with_devices\(&devices\)/);
+  const audio = readFileSync(new URL("../../src-tauri/src/commands/audio.rs", import.meta.url), "utf8");
+  const input = readFileSync(new URL("../../src-tauri/src/engine/audio/input.rs", import.meta.url), "utf8");
+  const observation = audio.slice(audio.indexOf("pub(super) fn observe_preflight_audio("), audio.indexOf("fn device_list_from_collected("));
+  assert.equal((observation.match(/host\.input_devices\(\)/g) ?? []).length, 1);
+  assert.match(observation, /inspect_input_device_on_host\([\s\S]*?Some\(&input_devices\)/);
+  assert.match(observation, /input_devices\.map\(\|devices\| summarize_named_devices/);
+  assert.match(input, /resolve_unique_named_device\(devices\.iter\(\), name,/);
+  assert.match(input, /_ => resolve_input_device\(host, requested_name\)/);
   assert.match(preflight, /let cleanup_pending = transient_stop_cleanup_pending\(\)/);
   assert.match(preflight, /if cleanup_pending \{\s*start_blockers.push/);
   assert.match(preflight, /summary: if cleanup_pending/);

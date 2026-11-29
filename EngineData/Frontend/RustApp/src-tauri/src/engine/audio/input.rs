@@ -27,12 +27,32 @@ pub struct InputPreparationStatus {
 impl InputPreparationStatus {
     pub fn inspect_input_device(requested_name: Option<&str>) -> Self {
         let host = cpal::default_host();
-        let backend_id = format!("cpal-{}", host.id().name());
-        let requested_name = requested_name
-            .map(str::trim)
-            .filter(|value| !value.is_empty());
+        Self::inspect_input_device_on_host(&host, requested_name, None)
+    }
 
-        let device = match resolve_input_device(&host, requested_name) {
+    // A preflight already enumerates input endpoints for virtual routing.
+    // Reuse that exact observation for explicit microphone resolution; the
+    // Windows-default path still uses the native default endpoint directly.
+    pub(crate) fn inspect_input_device_on_host(
+        host: &cpal::Host,
+        requested_name: Option<&str>,
+        enumerated: Option<&Result<Vec<cpal::Device>, String>>,
+    ) -> Self {
+        let backend_id = format!("cpal-{}", host.id().name());
+        let requested_name = requested_name.map(str::trim).filter(|value| !value.is_empty());
+        let resolved = match (requested_name, enumerated) {
+            (Some(name), Some(Ok(devices))) => {
+                match resolve_unique_named_device(devices.iter(), name, |device| safe_device_name(device)) {
+                    Ok(Some(device)) => Ok((device.clone(), false)),
+                    Ok(None) => Err("The selected microphone is not available. The previous/default microphone was not substituted.".to_string()),
+                    Err(_) => Err("The selected microphone could not be enumerated: Several microphones have the selected name; no microphone was substituted.".to_string()),
+                }
+            }
+            (Some(_), Some(Err(error))) => Err(format!("The selected microphone could not be enumerated: {error}")),
+            _ => resolve_input_device(host, requested_name),
+        };
+
+        let device = match resolved {
             Ok((device, _)) => device,
             Err(error) => {
                 return Self::blocked(
