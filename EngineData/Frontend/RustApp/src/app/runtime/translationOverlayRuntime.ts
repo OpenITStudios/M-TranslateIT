@@ -61,6 +61,20 @@ export async function clearLatestMeetingOverlay(): Promise<void> {
   catch { /* No sensitive payload is logged or persisted. */ }
 }
 
+// A reset or Hide may revoke a caption while native IPC is in flight.
+async function emitCurrentCaption(caption: TranslationOverlayPayload): Promise<boolean> {
+  if (latestPresented !== caption) return false;
+  await emitTo(OVERLAY_WINDOW_LABEL, TRANSLATION_OVERLAY_EVENT, caption);
+  if (latestPresented === caption) return true;
+  // Compensate for a late update without clearing a newer caption revision.
+  if (latestPresented?.revision !== caption.revision) {
+    const payload: TranslationOverlayClearPayload = { onlyRevision: caption.revision };
+    try { await emitTo(OVERLAY_WINDOW_LABEL, TRANSLATION_OVERLAY_CLEAR_EVENT, payload); }
+    catch { /* No sensitive payload is logged or persisted. */ }
+  }
+  return false;
+}
+
 async function overlayWindow(): Promise<Window | null> {
   // Show/Hide must operate on the native window. Hiding only the webview
   // leaves a still-visible, empty always-on-top floating caption window.
@@ -85,7 +99,7 @@ export async function publishTranslationOverlay(payload: TranslationOverlayPaylo
     if (!window) throw new Error("Floating caption window is unavailable.");
     if (explicitlyRestored) await emitPreferences(preferences);
     // Deliver current content before exposing the window: never flash a previous caption.
-    await emitTo(OVERLAY_WINDOW_LABEL, TRANSLATION_OVERLAY_EVENT, normalized);
+    if (!await emitCurrentCaption(normalized)) return "suppressed";
     await requestNativeOverlayVisible(true);
     if (readOverlayPreferences().visibility === "hidden") return "suppressed";
     clearOverlayError();
@@ -114,7 +128,7 @@ export async function subscribeOverlayReady(): Promise<UnlistenFn> {
     if (prefs.visibility === "hidden") return;
     try {
       if (latestPresented && mayPresentOverlayCaption(prefs, latestPresented)) {
-        await emitTo(OVERLAY_WINDOW_LABEL, TRANSLATION_OVERLAY_EVENT, latestPresented);
+        await emitCurrentCaption(latestPresented);
       } else {
         await emitTo(OVERLAY_WINDOW_LABEL, TRANSLATION_OVERLAY_CLEAR_EVENT, {});
       }
@@ -145,7 +159,7 @@ export async function showTranslationOverlay(): Promise<boolean> {
     const window = await overlayWindow();
     if (!window) throw new Error("Floating caption window is unavailable.");
     await emitPreferences(preferences);
-    if (latestPresented) await emitTo(OVERLAY_WINDOW_LABEL, TRANSLATION_OVERLAY_EVENT, latestPresented);
+    if (latestPresented) await emitCurrentCaption(latestPresented);
     else await emitTo(OVERLAY_WINDOW_LABEL, TRANSLATION_OVERLAY_CLEAR_EVENT, {});
     await requestNativeOverlayVisible(true);
     if (readOverlayPreferences().visibility === "hidden") return false;

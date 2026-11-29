@@ -100,13 +100,16 @@
       : "Start Meeting"
   );
   const readyToStart = $derived(primaryLabel === "Start Meeting" && actionEnabled);
+  const readyForSelectedSource = $derived(readyToStart
+    && (currentSource === "original" || snapshot.readiness.meetingReady));
   const statusTitle = $derived(
     meeting.lifecycle === "cleanup_incomplete" ? "Stop Needed"
       : meeting.busy || actionBusy || resumeBusy ? primaryLabel
       : meeting.live ? (meetingStatus?.audio_source === "original" ? "Original Microphone is Live" : "Translation is Live")
       : meeting.hasSession ? "Meeting Needs Attention"
       : meeting.lifecycle === "unavailable" ? "Meeting Status Unavailable"
-      : readyToStart ? (currentSource === "original" ? "Original Microphone Ready" : "Ready to Translate")
+      : readyForSelectedSource ? (currentSource === "original" ? "Original Microphone Ready" : "Ready to Translate")
+      : readyToStart ? "Check on Start"
       : primaryLabel === "Finish Setup" ? "Setup Needed"
       : primaryLabel === "Choose Voice" ? "Voice Needed"
       : primaryLabel === "Check Audio Setup" ? "Audio Setup Needed"
@@ -132,8 +135,10 @@
         ? "No microphone available. Check Voice & Audio in Settings."
       : !snapshot.readiness.meetingRouteReady
         ? "Meeting audio needs setup. Check Voice & Audio in Settings."
-      : readyToStart
+      : readyForSelectedSource
         ? "Select TranslateIT as your microphone in Discord or Zoom, then select Start Meeting."
+        : readyToStart
+          ? "Start Meeting will verify the local runtime and selected voice before going live."
         : "Checking translation readiness. If this persists, open Help in Settings.",
   );
   const primaryTitle = $derived(

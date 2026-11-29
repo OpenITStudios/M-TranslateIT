@@ -54,7 +54,10 @@ test("Meeting and Quick Access present native-derived ready, live, mute and reco
     assert.ok(popup.includes(state), state);
   }
   assert.match(popup, /if \(live\) return \{ label: meeting\.muted \? "Muted" : "Live"/);
-  assert.match(popup, /canStart\) return \{ label: "Ready"/);
+  assert.match(popup, /canStart && \(choice === "original" \|\| meeting\.preflight\.ready_for_start\)\) return \{ label: "Ready"/);
+  assert.match(popup, /if \(canStart\) return \{ label: "Check on Start", tone: "neutral"/);
+  assert.match(popup, /snapshot\.revision > 0 && setupComplete/);
+  assert.match(popup, /choice === "original" \|\| \(selectedVoiceReady && meeting\.preflight\.start_eligible\)/);
   assert.match(popup, /Audio sent to meeting/);
   assert.match(popup, /\{sourceSummary\}/);
   assert.match(meetingPage, /readyForSelectedSource/);

@@ -62,7 +62,8 @@ test("overlay adapts text bounds and reconciles monitor DPI without global short
 test("latest caption is delivered before requesting native Show", () => {
   const publish = overlayRuntime.split("export async function publishTranslationOverlay")[1]?.split("export async function publishLatestMeetingOverlay")[0] ?? "";
   const show = overlayRuntime.split("export async function showTranslationOverlay")[1]?.split("export async function hideTranslationOverlay")[0] ?? "";
-  assert.ok(publish.indexOf("await emitTo(OVERLAY_WINDOW_LABEL, TRANSLATION_OVERLAY_EVENT, normalized)") < publish.indexOf("await requestNativeOverlayVisible(true)"));
+  const delivery = publish.indexOf('if (!await emitCurrentCaption(normalized)) return "suppressed"');
+  assert.ok(delivery >= 0 && delivery < publish.indexOf("await requestNativeOverlayVisible(true)"));
   assert.ok(show.indexOf("TRANSLATION_OVERLAY_CLEAR_EVENT") < show.indexOf("await requestNativeOverlayVisible(true)"));
 });
 
@@ -131,6 +132,17 @@ test("Meeting end and reset revoke the previous caption without clearing a newer
   assert.match(overlayRuntime, /onlyRevision: previous\.revision/);
   assert.match(overlayPage, /onlyRevision && caption\?\.revision !== onlyRevision/);
   assert.match(overlayRuntime, /if \(!caption\) \{\s*await clearLatestMeetingOverlay\(\)/);
+});
+
+test("caption publication rechecks existing ownership before IPC and compensates for revocation during IPC", () => {
+  const helper = overlayRuntime.slice(overlayRuntime.indexOf("async function emitCurrentCaption("), overlayRuntime.indexOf("async function overlayWindow("));
+  const before = helper.indexOf("if (latestPresented !== caption) return false;");
+  const send = helper.indexOf("await emitTo(OVERLAY_WINDOW_LABEL, TRANSLATION_OVERLAY_EVENT, caption)");
+  const after = helper.indexOf("if (latestPresented === caption) return true;");
+  assert.ok(before >= 0 && before < send && send < after);
+  assert.match(helper, /if \(latestPresented\?\.revision !== caption\.revision\) \{\s*const payload: TranslationOverlayClearPayload = \{ onlyRevision: caption\.revision \}/);
+  assert.equal((overlayRuntime.match(/await emitCurrentCaption\(latestPresented\)/g) ?? []).length, 2);
+  assert.equal((overlayRuntime.match(/await emitTo\(OVERLAY_WINDOW_LABEL, TRANSLATION_OVERLAY_EVENT,/g) ?? []).length, 1);
 });
 
 test("out-of-order preferences events reconcile from the current persisted state", () => {

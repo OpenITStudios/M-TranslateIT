@@ -102,9 +102,12 @@ import { discardLegacyOverlayCaption } from "./app/runtime/translationOverlaySta
         ? "Unavailable"
         : snapshot?.readiness.meetingReady
           ? "Ready"
-          : snapshot?.readiness.level === "blocked"
-              ? "Setup Needed"
-              : "Checking",
+          : snapshot?.meeting.canStart && snapshot.readiness.approvedVoiceReady === true
+            && !["new", "deferred"].includes(snapshot.settings.meeting_setup_state)
+              ? snapshot.meeting.label
+              : snapshot?.readiness.level === "blocked"
+                ? "Setup Needed"
+                : "Checking",
   );
 
   const closePrimaryLabel = $derived(closeState.action === "retry" ? "Try Again" : closeState.busy ? "Stopping..." : "Stop & Close");

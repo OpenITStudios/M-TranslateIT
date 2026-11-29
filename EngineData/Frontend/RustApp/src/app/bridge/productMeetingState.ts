@@ -174,8 +174,10 @@ export function mapProductMeetingState(status: MeetingSessionStatus | null): Pro
     label = "Active";
     message = "Meeting translation is still active. Stop it before starting a new session.";
   } else if (canStart) {
-    label = "Ready";
-    message = "Ready to translate. Start when your meeting is open.";
+    label = preflight.readyForStart ? "Ready" : "Check on Start";
+    message = preflight.readyForStart
+      ? "Ready to translate. Start when your meeting is open."
+      : "Start Translation will verify the local runtime and selected voice before going live.";
   }
 
   return {

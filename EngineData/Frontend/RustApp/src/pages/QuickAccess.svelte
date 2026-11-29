@@ -41,11 +41,14 @@
     && (!meeting?.has_session || owned)));
   const canSelectSource = $derived(Boolean(meeting && !stopping && !needsStop
     && !foreignOwner && (live || (!meeting.has_session && meeting.lifecycle === "idle"))));
-  const canStart = $derived(Boolean(snapshot && snapshot.revision > 0
+  const setupComplete = $derived(Boolean(snapshot
+    && !["new", "deferred"].includes(snapshot.settings.meeting_setup_state)));
+  const selectedVoiceReady = $derived(snapshot?.summaries.voice.approved_voice_ready === true);
+  const canStart = $derived(Boolean(snapshot && snapshot.revision > 0 && setupComplete
     && meeting && !meeting.has_session && meeting.lifecycle === "idle"
     && !snapshot.resources.audio_locked
     && meeting.preflight.microphone_ready && meeting.preflight.meeting_route_ready
-    && (choice === "original" || meeting.preflight.start_eligible)));
+    && (choice === "original" || (selectedVoiceReady && meeting.preflight.start_eligible))));
   const canStop = $derived(Boolean(meeting && !stopping && !foreignOwner
     && meeting.lifecycle !== "unavailable"
     && meeting.runtime_claim !== "frontend_bridge_unavailable"
@@ -67,7 +70,8 @@
     if (stopping) return { label: meeting.lifecycle === "starting" ? "Starting" : "Stopping", tone: "neutral" };
     if (foreignOwner) return { label: "In Use", tone: "neutral" };
     if (live) return { label: meeting.muted ? "Muted" : "Live", tone: meeting.muted ? "neutral" : "good" };
-    if (canStart) return { label: "Ready", tone: "good" };
+    if (canStart && (choice === "original" || meeting.preflight.ready_for_start)) return { label: "Ready", tone: "good" };
+    if (canStart) return { label: "Check on Start", tone: "neutral" };
     if (meeting.lifecycle === "idle" && !meeting.has_session) return { label: "Setup Needed", tone: "warning" };
     return { label: "Check Status", tone: "neutral" };
   });
@@ -441,9 +445,13 @@
       {:else if !snapshot || snapshot.revision <= 0}
         <p class="qa-feedback">Meeting status is not confirmed yet. Open TranslateIT → Meeting to check the current state if this continues.</p>
       {:else if !live && !canStart}
-        <p class="qa-feedback">{choice === "original"
-          ? "Connect a physical microphone and the virtual audio route."
-          : "Check the microphone, virtual route, and selected translation voice."}</p>
+        <p class="qa-feedback">{!setupComplete
+          ? "Finish initial setup in TranslateIT."
+          : choice === "original"
+            ? "Connect a physical microphone and the virtual audio route."
+            : "Check the microphone, virtual route, and selected translation voice."}</p>
+      {:else if !live && canStart && choice === "translateit" && !meeting?.preflight.ready_for_start}
+        <p class="qa-feedback">Start will verify the local runtime and selected voice before going live.</p>
       {/if}
     </div>
 

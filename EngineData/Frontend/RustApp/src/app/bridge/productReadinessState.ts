@@ -208,9 +208,11 @@ export function mapProductReadiness(input: {
       ? productMeeting.label
       : meeting.readyForStart
             ? voiceGate.status
-            : level === "checking"
-              ? "Checking"
-              : "Setup Needed",
+            : productMeeting.canStart && approvedVoiceReady === true
+              ? productMeeting.label
+              : level === "checking"
+                ? "Checking"
+                : "Setup Needed",
     runtimeStatus: runtimeUnavailable
       ? "Unavailable"
       : productMeeting.lifecycle !== "idle"

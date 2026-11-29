@@ -337,7 +337,9 @@ test("Ready state uses the same dock as Live and recovery, and a concise call se
   const dock = meeting.indexOf('aria-label="Meeting main action"');
   assert.ok(dock > 0 && meeting.indexOf("onclick={handlePrimary}") > dock);
   assert.match(meeting, /\{#if section === "live" \|\| meeting\.hasSession \|\| meeting\.canStop\}/);
-  assert.match(meeting, /readyToStart \? \(currentSource === "original" \? "Original Microphone Ready" : "Ready to Translate"\)/);
+  assert.match(meeting, /readyForSelectedSource \? \(currentSource === "original" \? "Original Microphone Ready" : "Ready to Translate"\)/);
+  assert.match(meeting, /readyForSelectedSource = \$derived\(readyToStart\s*&& \(currentSource === "original" \|\| snapshot\.readiness\.meetingReady\)\)/);
+  assert.match(meeting, /readyToStart \? "Check on Start"/);
   assert.match(meeting, /Meeting Status Unavailable/);
   assert.match(meeting, /title=\{primaryTitle\}/);
   assert.match(meeting, /Ready to Translate/);

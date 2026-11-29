@@ -125,6 +125,8 @@ test("verified Stop permits an explicit Start without falsely claiming functiona
     },
   });
   assert.equal(m.canStart, true);
+  assert.equal(m.label, "Check on Start");
+  assert.match(m.message, /verify the local runtime/);
   assert.deepEqual(control(m), { action: "start", label: "Start Translation", enabled: true });
   assert.match(rustPreflight, /let recoverable = !cleanup_pending\s*&& helper_start_recoverable\(&helper.state, helper.last_error.as_deref\(\)\)\s*&& verified_idle_for_orphan_cleanup\(\)/);
   assert.match(rustPreflight, /if !models_ready && !recoverable/);
