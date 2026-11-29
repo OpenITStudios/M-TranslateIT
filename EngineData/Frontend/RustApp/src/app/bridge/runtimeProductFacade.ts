@@ -156,7 +156,7 @@ async function mapApplicationSnapshotToProduct(
     inputStatus,
     meetingSession,
     approvedVoiceReady,
-  });
+  }, meeting);
 
   return {
     applicationRevision: application.revision,

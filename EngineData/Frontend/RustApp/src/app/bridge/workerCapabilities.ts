@@ -44,10 +44,28 @@ function deviceMemoryDisplay(gpu: Record<string, unknown>, validStatus: boolean)
   return `${free} / ${total} MiB free / total (snapshot)`;
 }
 
+// One bounded, presentation-only memo of the exact last JSON receipt.
+// Callers still own fresh status/generation admission; this cannot supply
+// a missing receipt or replace a native observation. Return independent
+// flat projections so a consumer cannot mutate the retained parse.
+let lastParsed: { payload: string; capabilities: WorkerCapabilitySnapshot } | null = null;
+
 export function parseWorkerCapabilities(
   workerStatus: HelperBridgeWorkerResponse | null,
 ): WorkerCapabilitySnapshot {
-  if (!workerStatus?.worker_response_json) {
+  const payload = workerStatus?.worker_response_json;
+  if (!payload) {
+    lastParsed = null;
+    return parseCapabilityPayload(null);
+  }
+  if (lastParsed?.payload === payload) return { ...lastParsed.capabilities };
+  const capabilities = parseCapabilityPayload(payload);
+  lastParsed = { payload, capabilities };
+  return { ...capabilities };
+}
+
+function parseCapabilityPayload(raw: string | null): WorkerCapabilitySnapshot {
+  if (!raw) {
     return {
       responseAvailable: false,
       asrReady: false,
@@ -66,7 +84,7 @@ export function parseWorkerCapabilities(
   }
 
   try {
-    const payload = jsonRecord(JSON.parse(workerStatus.worker_response_json) as unknown);
+    const payload = jsonRecord(JSON.parse(raw) as unknown);
     const readiness = jsonRecord(payload["readiness"]);
     const loaded = jsonRecord(payload["loaded"]);
     const gpu = jsonRecord(payload["gpu"]);

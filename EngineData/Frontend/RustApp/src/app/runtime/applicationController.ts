@@ -165,7 +165,7 @@ export function createApplicationController(initialSettings: RuntimeSettings): {
         inputStatus: state.snapshot.inputStatus,
         meetingSession: session,
         approvedVoiceReady: state.snapshot.readiness.approvedVoiceReady,
-      });
+      }, meeting);
       state = {
         ...state,
         snapshot: {

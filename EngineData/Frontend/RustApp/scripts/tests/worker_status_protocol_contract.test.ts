@@ -31,6 +31,14 @@ test("Rust owns all native ASR, MT and voice capability status", () => {
   assert.doesNotMatch(rust, /fn meeting_compute_preflight_admitted\(/);
 });
 
+test("worker projection reuses only an exact current receipt and never supplies missing status", () => {
+  assert.match(frontend, /let lastParsed: \{ payload: string; capabilities: WorkerCapabilitySnapshot \} \| null = null/);
+  assert.match(frontend, /if \(!payload\) \{\s*lastParsed = null;\s*return parseCapabilityPayload\(null\)/);
+  assert.match(frontend, /if \(lastParsed\?\.payload === payload\) return \{ \.\.\.lastParsed\.capabilities \}/);
+  assert.equal((frontend.match(/JSON\.parse\(/g) ?? []).length, 1);
+  assert.match(frontend, /const capabilities = parseCapabilityPayload\(payload\);\s*lastParsed = \{ payload, capabilities \}/);
+});
+
 test("worker preflight stage remains the capability response discriminator", () => {
   assert.match(frontend, /payload\["stage"\] === "local_realtime_worker_preflight"/);
   assert.match(rust, /"stage": "local_realtime_worker_preflight"/);

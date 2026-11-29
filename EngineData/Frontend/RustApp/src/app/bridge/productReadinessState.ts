@@ -15,6 +15,7 @@ import {
 } from "./productMeetingState.ts";
 import type {
   ProductReadiness,
+  ProductMeetingState,
   ProductReadinessLevel,
   WorkerCapabilitySnapshot,
 } from "./runtimeProductTypes";
@@ -57,14 +58,13 @@ export function mapProductReadiness(input: {
   inputStatus: ApplicationInputStatus | null;
   meetingSession?: MeetingSessionStatus | null;
   approvedVoiceReady?: boolean | null;
-}): ProductReadiness {
+}, productMeeting: ProductMeetingState = mapProductMeetingState(input.meetingSession ?? null)): ProductReadiness {
   const helper = input.helper;
   const inputStatus = input.inputStatus;
   const worker = parseWorkerCapabilities(input.workerStatus ?? null);
   const meeting = meetingPreflight(input.meetingSession ?? null);
   const codexVoiceBlocked = meeting.blockers.includes("meeting_session:codex_voice_not_admitted");
   const settingsUnverified = meeting.blockers.includes("meeting_session:settings_unverified");
-  const productMeeting = mapProductMeetingState(input.meetingSession ?? null);
   // An explicitly selected raw microphone is not a translation session.
   const originalLive = productMeeting.live && input.meetingSession?.audio_source === "original";
 
