@@ -399,17 +399,22 @@ fn worker_number(response: &HelperBridgeWorkerResponse, key: &str) -> Option<f64
     response.worker_response_json.get(key).and_then(Value::as_f64)
 }
 
-fn worker_scheduler_wait_ms(response: &HelperBridgeWorkerResponse) -> Option<u64> {
+// Read the existing timing receipt once. The typed attempt is also the
+// source of its total wait; malformed historical detail may still expose
+// an independently valid total, but never fall back to the last retry wait.
+fn worker_attempt_observation(response: &HelperBridgeWorkerResponse)
+    -> (Option<u64>, Option<MeetingWorkerAttemptTiming>)
+{
     let value = &response.worker_response_json;
-    if let Some(timing) = value.get("worker_attempt_timing") {
-        // An incomplete retry trace must not fall back to only the last wait.
-        return timing.get("scheduler_wait_total_ms").and_then(Value::as_u64);
-    }
-    value.get("scheduler_wait_ms").and_then(Value::as_u64)
-}
-
-fn worker_attempt_timing(response: &HelperBridgeWorkerResponse) -> Option<MeetingWorkerAttemptTiming> {
-    serde::Deserialize::deserialize(response.worker_response_json.get("worker_attempt_timing")?).ok()
+    let Some(timing) = value.get("worker_attempt_timing") else {
+        return (value.get("scheduler_wait_ms").and_then(Value::as_u64), None);
+    };
+    let attempt: Option<MeetingWorkerAttemptTiming> = serde::Deserialize::deserialize(timing).ok();
+    let wait = match attempt.as_ref() {
+        Some(attempt) => attempt.scheduler_wait_total_ms,
+        None => timing.get("scheduler_wait_total_ms").and_then(Value::as_u64),
+    };
+    (wait, attempt)
 }
 
 // The epoch is the cheap cancellation fence; observe generation, authority
@@ -1008,7 +1013,7 @@ mod translation_delivery_contract_tests {
 
 #[cfg(test)]
 mod worker_attempt_timing_tests {
-    use super::{worker_attempt_timing, worker_scheduler_wait_ms, MeetingOutboundTiming};
+    use super::{worker_attempt_observation, MeetingOutboundTiming};
     use crate::commands::helper_bridge::HelperBridgeWorkerResponse;
     use serde_json::json;
 
@@ -1032,8 +1037,9 @@ mod worker_attempt_timing_tests {
                 "retry_scheduler_wait_ms": 7, "scheduler_wait_total_ms": 25
             }
         }));
-        assert_eq!(worker_scheduler_wait_ms(&r), Some(25));
-        assert_eq!(worker_attempt_timing(&r).unwrap().recovery_ms, Some(420));
+        let (wait, attempt) = worker_attempt_observation(&r);
+        assert_eq!(wait, Some(25));
+        assert_eq!(attempt.unwrap().recovery_ms, Some(420));
     }
 
     #[test]
@@ -1045,10 +1051,38 @@ mod worker_attempt_timing_tests {
                 "retry_scheduler_wait_ms": 7, "scheduler_wait_total_ms": null
             }
         }));
-        assert_eq!(worker_scheduler_wait_ms(&r), None);
+        let (wait, attempt) = worker_attempt_observation(&r);
+        assert_eq!(wait, None);
+        assert!(attempt.is_some());
         let legacy = response(json!({"scheduler_wait_ms": 7}));
-        assert_eq!(worker_scheduler_wait_ms(&legacy), Some(7));
-        assert!(worker_attempt_timing(&legacy).is_none());
+        let (wait, attempt) = worker_attempt_observation(&legacy);
+        assert_eq!(wait, Some(7));
+        assert!(attempt.is_none());
+    }
+
+    #[test]
+    fn malformed_attempt_keeps_only_independently_valid_total() {
+        let malformed = response(json!({
+            "scheduler_wait_ms": 7,
+            "worker_attempt_timing": {"initial_attempt_ms": "invalid", "scheduler_wait_total_ms": 25}
+        }));
+        let (wait, attempt) = worker_attempt_observation(&malformed);
+        assert_eq!(wait, Some(25));
+        assert!(attempt.is_none());
+        let invalid_total = response(json!({
+            "scheduler_wait_ms": 7,
+            "worker_attempt_timing": {"initial_attempt_ms": 10, "scheduler_wait_total_ms": "invalid"}
+        }));
+        let (wait, attempt) = worker_attempt_observation(&invalid_total);
+        assert_eq!(wait, None);
+        assert!(attempt.is_none());
+        let zero = response(json!({
+            "scheduler_wait_ms": 7,
+            "worker_attempt_timing": {"initial_attempt_ms": 10, "scheduler_wait_total_ms": 0}
+        }));
+        let (wait, attempt) = worker_attempt_observation(&zero);
+        assert_eq!(wait, Some(0));
+        assert!(attempt.is_some());
     }
 
     #[test]

@@ -63,9 +63,12 @@ test("Meeting worker attempt attribution keeps recovery distinct and old archive
   assert.match(meeting, /pub struct MeetingWorkerAttemptTiming/);
   assert.match(meeting, /#\[serde\(default\)\]\s+pub asr_worker_attempt_timing/);
   assert.match(meeting, /get\("scheduler_wait_total_ms"\)/);
-  assert.match(outbound, /timing\.metrics\.asr_worker_attempt_timing = super::worker_attempt_timing\(&asr\)/);
-  assert.match(outbound, /timing\.metrics\.translation_worker_attempt_timing = super::worker_attempt_timing\(&translation\)/);
-  assert.match(outbound, /timing\.metrics\.tts_worker_attempt_timing = super::worker_attempt_timing\(&tts\)/);
+  const observation = meeting.slice(meeting.indexOf("fn worker_attempt_observation("), meeting.indexOf("fn generation_in_phase("));
+  assert.equal([...observation.matchAll(/get\("worker_attempt_timing"\)/g)].length, 1);
+  assert.match(observation, /Some\(attempt\) => attempt\.scheduler_wait_total_ms/);
+  assert.match(outbound, /\(timing\.metrics\.asr_scheduler_wait_ms, timing\.metrics\.asr_worker_attempt_timing\)\s*=\s*super::worker_attempt_observation\(&asr\)/);
+  assert.match(outbound, /\(timing\.metrics\.translation_scheduler_wait_ms, timing\.metrics\.translation_worker_attempt_timing\)\s*=\s*super::worker_attempt_observation\(&translation\)/);
+  assert.match(outbound, /\(timing\.metrics\.tts_scheduler_wait_ms, timing\.metrics\.tts_worker_attempt_timing\)\s*=\s*super::worker_attempt_observation\(&tts\)/);
   assert.match(dto, /export type MeetingWorkerAttemptTiming/);
   for (const field of ["asr_worker_attempt", "translation_worker_attempt", "tts_worker_attempt"]) {
     assert.match(diagnostics, new RegExp(`"${field}": timing\\.`));
