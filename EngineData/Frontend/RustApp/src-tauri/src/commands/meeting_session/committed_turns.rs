@@ -481,6 +481,17 @@ fn terminal_delivery_state(state: Option<&str>) -> bool {
     )
 }
 
+// Projection only: an ended or interrupted archive must never describe
+// unfinished work as active or fabricate successful playback.
+pub(super) fn normalize_ended_turn(turn: &mut MeetingCommittedTurn) {
+    if turn.translation_state == "pending" {
+        turn.translation_state = "failed".to_string();
+    }
+    if turn.lane == "you" && !terminal_delivery_state(turn.delivery_state.as_deref()) {
+        turn.delivery_state = Some("interrupted".to_string());
+    }
+}
+
 // Finalized worker results must be admitted while the committed-turn mutex
 // is held. A pre-lock Live check can become stale after Stop revoked authority
 // and finalized already-pending turns, otherwise letting old work arrive late.
@@ -578,12 +589,7 @@ pub(super) fn retain_committed_turns_for_review(session_id: &str) -> bool {
     // Ending a session also ends all uncompleted incoming/outgoing work. The
     // last-session review must never display "Translating..." forever.
     for turn in &mut snapshot.turns {
-        if turn.translation_state == "pending" {
-            turn.translation_state = "failed".to_string();
-            if turn.lane == "you" {
-                turn.delivery_state = Some("interrupted".to_string());
-            }
-        }
+        normalize_ended_turn(turn);
     }
     drop(guard);
     let Ok(mut ended) = ended_transcript_store().lock() else {
@@ -1405,6 +1411,34 @@ mod tests {
         assert_eq!(accepted.translated_text, oversized_translation);
         assert!(store.turns.is_empty(), "Live memory remains bounded");
         assert_eq!(store.dropped_turn_count, 1);
+    }
+
+    #[test]
+    fn ended_projection_preserves_translated_text_and_terminal_delivery() {
+        let mut store = MeetingCommittedTurnStore::new("session-a");
+        let mut turn = store.commit_at(
+            "session-a", 1, Some(7), 11, "you", "id", "en",
+            "Halo", "Hello", Some("queued"), Some(timing(100)), 100,
+        ).unwrap();
+        for state in ["translating", "preparing_voice", "queued", "speaking"] {
+            turn.delivery_state = Some(state.into());
+            normalize_ended_turn(&mut turn);
+            assert_eq!(turn.delivery_state.as_deref(), Some("interrupted"));
+            assert_eq!(turn.translation_state, "translated");
+            assert_eq!(turn.translated_text, "Hello");
+        }
+        for state in ["output_complete", "output_failed", "interrupted"] {
+            turn.delivery_state = Some(state.into());
+            normalize_ended_turn(&mut turn);
+            assert_eq!(turn.delivery_state.as_deref(), Some(state));
+        }
+        let mut incoming = store.commit_at(
+            "session-a", 2, None, 12, "incoming", "en", "id",
+            "Hello", "", None, None, 101,
+        ).unwrap();
+        normalize_ended_turn(&mut incoming);
+        assert_eq!(incoming.translation_state, "failed");
+        assert!(incoming.delivery_state.is_none());
     }
 
     #[test]

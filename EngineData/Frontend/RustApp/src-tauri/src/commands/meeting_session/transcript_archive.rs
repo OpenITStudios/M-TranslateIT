@@ -101,7 +101,12 @@ fn session_dir(id: &str) -> Result<PathBuf, String> {
     if !valid_id(id) {
         return Err("Invalid Meeting session identity.".to_string());
     }
-    Ok(archive_root().join(id))
+    let paths = ProjectPaths::discover();
+    let dir = PathBuf::from(&paths.user_saved_dir).join("Transcripts").join("Sessions").join(id);
+    // A missing directory is valid for a new session; linked or otherwise
+    // unverified ancestors are not valid for any read or creation.
+    owned_directory(Path::new(&paths.user_data_root), &dir)?;
+    Ok(dir)
 }
 
 fn turn_name(sequence: u64) -> String {
@@ -129,7 +134,8 @@ fn scan_stored_turns(dir: &Path, collect_paths: bool) -> io::Result<StoredTurnSc
             && name[5..name.len()-5].len() == 20
             && name[5..name.len()-5].bytes().all(|b| b.is_ascii_digit())
         {
-            if entry.file_type()?.is_file() {
+            let meta = fs::symlink_metadata(entry.path())?;
+            if meta.is_file() && !linked(&meta) {
                 scan.count += 1;
                 if collect_paths {
                     scan.paths.push(entry.path());
@@ -205,7 +211,14 @@ fn write_finished_receipt(dir: &Path) -> io::Result<()> {
 }
 
 fn finished_receipt_count(dir: &Path) -> io::Result<Option<usize>> {
-    let body = match fs::read_to_string(dir.join("finished")) {
+    let receipt = dir.join("finished");
+    match fs::symlink_metadata(&receipt) {
+        Ok(meta) if meta.is_file() && !linked(&meta) && meta.len() <= 256 => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+        _ => return Err(io::Error::new(io::ErrorKind::InvalidData, "Unverified archive receipt")),
+    }
+    let body = match fs::read_to_string(receipt) {
         Ok(value) => value,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),
@@ -276,6 +289,10 @@ pub(super) fn start_session(session_id: &str) -> Result<(), String> {
     let root = archive_root();
     fs::create_dir_all(&root)
         .map_err(|_| "Could not create the local transcript archive root.".to_string())?;
+    let paths = ProjectPaths::discover();
+    if !owned_directory(Path::new(&paths.user_data_root), &root)? {
+        return Err("Transcript archive root is unavailable.".into());
+    }
     fs::create_dir(&dir)
         .map_err(|error| if error.kind() == io::ErrorKind::AlreadyExists {
             "Meeting transcript archive identity already exists.".to_string()
@@ -512,6 +529,12 @@ pub fn list_saved_sessions() -> SavedMeetingSessions {
     // A missing archive root means no sessions have been saved yet. Do not
     // mistake a permission/IO failure for a genuinely empty saved history:
     // Path::exists() can silently fold filesystem errors into false.
+    let paths = ProjectPaths::discover();
+    match owned_directory(Path::new(&paths.user_data_root), &root) {
+        Ok(true) => {}
+        Ok(false) => return result,
+        Err(message) => return SavedMeetingSessions { ok: false, message: message.into(), ..result },
+    }
     let dir_entries = match fs::read_dir(&root) {
         Ok(entries) => entries,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return result,
@@ -525,8 +548,11 @@ pub fn list_saved_sessions() -> SavedMeetingSessions {
         let Ok(entry) = entry else { result.ok = false; continue };
         let Some(id) = entry.file_name().to_str().map(str::to_owned) else { continue };
         if !valid_id(&id) { continue }
-        if !entry.file_type().is_ok_and(|f| f.is_dir()) { result.ok = false; continue }
         let dir = entry.path();
+        if !matches!(owned_directory(Path::new(&paths.user_data_root), &dir), Ok(true)) {
+            result.ok = false;
+            continue;
+        }
         match scan_stored_turns(&dir, false) {
             // Retain empty archives in History as well. They can result from
             // sessions with no recognized speech or from interrupted storage.
@@ -586,6 +612,9 @@ pub(super) fn saved_export_inventory(id: &str) -> Result<SavedExportInventory, S
 fn read_validated_turn(path: &Path, session_id: &str) -> Result<MeetingCommittedTurn, String> {
     // Reuse one strict reader for both Preview and Export. Streaming JSON
     // decoding avoids an additional allocation for the entire encoded file.
+    if !fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file() && !linked(&meta)) {
+        return Err("Saved transcript entry ownership is unverified.".into());
+    }
     let file = File::open(path)
         .map_err(|_| "A saved transcript entry could not be read.".to_string())?;
     let turn: MeetingCommittedTurn = serde_json::from_reader(BufReader::new(file))
@@ -624,10 +653,7 @@ pub(super) fn stream_saved_turns(
     let count = paths.len();
     for path in paths {
         let mut turn = read_validated_turn(&path, id)?;
-        if turn.translation_state == "pending" {
-            turn.translation_state = "failed".to_string();
-            if turn.lane == "you" { turn.delivery_state = Some("interrupted".to_string()); }
-        }
+        super::committed_turns::normalize_ended_turn(&mut turn);
         accept(&turn)?;
     }
     Ok(count)
@@ -660,6 +686,7 @@ pub(super) fn read_saved_turns(
     // Resolve it once rather than taking the runtime state lock per entry.
     let active = latest_runtime_session_state().snapshot.as_ref().is_some_and(
         |session| session.owner_id == APPLICATION_MEETING_OWNER_ID && session.session_id == id
+            && session.authority_active && session.phase == "live"
     );
     let mut turns = Vec::with_capacity(paths.len());
     let mut encoded_bytes = 0_u64;
@@ -669,9 +696,8 @@ pub(super) fn read_saved_turns(
         encoded_bytes = admitted_preview_bytes(encoded_bytes, file_bytes, max_encoded_bytes)
             .ok_or_else(|| "Saved transcript preview is too large to display safely. Use Export HTML after Stop to include the available full transcript.".to_string())?;
         let mut turn = read_validated_turn(&path, id)?;
-        if !active && turn.translation_state == "pending" {
-            turn.translation_state = "failed".to_string();
-            if turn.lane == "you" { turn.delivery_state = Some("interrupted".to_string()); }
+        if !active {
+            super::committed_turns::normalize_ended_turn(&mut turn);
         }
         turns.push(turn);
     }

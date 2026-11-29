@@ -401,7 +401,10 @@ test("Live HTML sample distinguishes ongoing translation from failure or interru
   assert.match(html, /Meeting in progress\./);
   assert.match(html, /New recognized entries and pending translations may still change/);
   assert.match(archive, /Resolve it once rather than taking the runtime state lock per entry/);
-  assert.match(archive, /if !active && turn\.translation_state == "pending"/);
+  assert.match(archive, /if !active \{\s*super::committed_turns::normalize_ended_turn\(&mut turn\)/);
+  assert.match(memory, /fn normalize_ended_turn\(turn: &mut MeetingCommittedTurn\)/);
+  assert.match(memory, /turn\.lane == "you" && !terminal_delivery_state\(turn\.delivery_state\.as_deref\(\)\)/);
+  assert.equal((archive.match(/super::committed_turns::normalize_ended_turn\(&mut turn\)/g) ?? []).length, 2);
 });
 
 test("committed delivery, playback timing and Stop interruption reach the same disk writer", () => {
@@ -562,4 +565,13 @@ test("final archive write failures survive writer release and Last Meeting revie
   assert.match(memory, /record_finished_archive_errors\(session_id, errors\)/);
   assert.match(memory, /snapshot\.archive_write_errors = snapshot\.archive_write_errors\.max\(errors\)/);
   assert.match(review, /\{#if snapshot\.archive_write_errors > 0\}[\s\S]*?role="alert"/);
+});
+
+test("saved archive and HTML paths reuse existing ownership validation", () => {
+  assert.match(archive, /owned_directory\(Path::new\(&paths.user_data_root\), &dir\)\?/);
+  assert.match(archive, /fs\.symlink_metadata\(path\)\.is_ok_and\(\|meta\| meta\.is_file\(\) && !linked\(&meta\)\)/);
+  assert.match(archive, /meta\.is_file\(\) && !linked\(&meta\) && meta\.len\(\) <= 256/);
+  assert.match(html, /owned_directory\(base, &root\)/);
+  assert.match(html, /!is_owned_final_html\(&file_name\)/);
+  assert.match(html, /fs\.symlink_metadata\(&file\)\.is_ok_and\(\|meta\| meta\.is_file\(\) && !linked\(&meta\)\)/);
 });

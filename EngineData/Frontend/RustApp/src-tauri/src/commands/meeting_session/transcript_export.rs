@@ -9,6 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 
 use crate::engine::paths::ProjectPaths;
+use crate::commands::storage_inventory::{linked, owned_directory};
 use crate::engine::runtime_state::{latest_runtime_session_state, APPLICATION_MEETING_OWNER_ID};
 use super::transcript_archive::{
     active_write_errors, ensure_saved_session_writer_finished, read_saved_turns,
@@ -260,6 +261,7 @@ pub fn preview_saved_html(session_id: String) -> HtmlTranscriptPreview {
     // because Stop has not finalized it.
     let active = latest_runtime_session_state().snapshot.as_ref().is_some_and(|session|
         session.owner_id == APPLICATION_MEETING_OWNER_ID && session.session_id == session_id
+            && session.authority_active && session.phase == "live"
     );
     let incomplete = if active {
         active_write_errors(&session_id).map_or(true, |errors| errors > 0)
@@ -321,7 +323,7 @@ fn clean_abandoned_html_partials(root: &Path) -> Result<usize, String> {
         let entry = entry.map_err(|_| "Could not inspect unfinished HTML exports.".to_string())?;
         let Some(name) = entry.file_name().to_str().map(str::to_owned) else { continue };
         if !is_owned_partial_html(&name) { continue; }
-        if !entry.file_type().is_ok_and(|kind| kind.is_file()) {
+        if !fs::symlink_metadata(entry.path()).is_ok_and(|meta| meta.is_file() && !linked(&meta)) {
             return Err("An unfinished HTML export is not a regular file. No file was removed.".to_string());
         }
         fs::remove_file(entry.path())
@@ -360,10 +362,15 @@ pub fn export_saved_html(session_id: String) -> HtmlTranscriptResult {
     if count == 0 {
         return failure("No saved conversation entries are available for this Meeting.");
     }
-    let root = PathBuf::from(ProjectPaths::discover().user_saved_dir)
+    let paths = ProjectPaths::discover();
+    let root = PathBuf::from(&paths.user_saved_dir)
         .join("Transcripts").join("Exports").join(&session_id);
-    if fs::create_dir_all(&root).is_err() {
-        return failure("Cannot create the HTML export folder.");
+    let base = Path::new(&paths.user_data_root);
+    if owned_directory(base, &root).is_err() {
+        return failure("HTML export folder ownership is unverified.");
+    }
+    if fs::create_dir_all(&root).is_err() || !matches!(owned_directory(base, &root), Ok(true)) {
+        return failure("Cannot create or verify the HTML export folder.");
     }
     // A crash can leave confidential but unpublished .html.partial output.
     // Clean only our generated temp files on a subsequent explicit export;
@@ -427,18 +434,20 @@ pub fn export_saved_html(session_id: String) -> HtmlTranscriptResult {
 // A supplied file name cannot escape the session's generated export folder.
 pub fn open_saved_html(session_id: String, file_name: String, show_folder: bool) -> super::transcript_archive::ArchiveActionResult {
     use super::transcript_archive::ArchiveActionResult;
-    if !valid_id(&session_id)
-        || !file_name.starts_with("Transcript_")
-        || !file_name.ends_with(".html")
-        || file_name.len() > 120
-        || !file_name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'.' || c == b'-')
-    {
+    if !valid_id(&session_id) || file_name.len() > 120 || !is_owned_final_html(&file_name) {
         return ArchiveActionResult { ok: false, message: "Invalid saved HTML identity.".to_string() };
     }
-    let root = PathBuf::from(ProjectPaths::discover().user_saved_dir)
+    let _operation = match saved_session_operation_guard() {
+        Ok(guard) => guard,
+        Err(message) => return ArchiveActionResult { ok: false, message },
+    };
+    let paths = ProjectPaths::discover();
+    let root = PathBuf::from(&paths.user_saved_dir)
         .join("Transcripts").join("Exports").join(session_id);
     let file = root.join(file_name);
-    if !file.is_file() {
+    if !matches!(owned_directory(Path::new(&paths.user_data_root), &root), Ok(true))
+        || !fs::symlink_metadata(&file).is_ok_and(|meta| meta.is_file() && !linked(&meta))
+    {
         return ArchiveActionResult { ok: false, message: "The exported HTML file was not found.".to_string() };
     }
     #[cfg(target_os = "windows")]
