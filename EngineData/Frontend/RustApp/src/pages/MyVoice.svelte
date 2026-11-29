@@ -95,6 +95,7 @@
   // Presentation-only copy of the build owner's VERIFIED snapshot. No second polling loop.
   let buildSnapshot = $state<MyVoiceBuildStatus | null>(initialPreview?.build ?? null);
   let buildStatusUnavailable = $state(false);
+  let buildActionBusy = $state(false);
   let selectedPane = $state<"auto" | "record" | "create" | "review">("auto");
   // Presentation-only workspace choice. Native recording/build/voice selection remain the sole owners.
   let selectedWorkspace = $state<VoiceWorkspace>(initialPreview?.workspace ?? "library");
@@ -163,7 +164,7 @@
   const creationNeedsAttention = $derived(Boolean(
     recordingStatusUnknown || isRecording || pendingLineId !== null ||
     recordingState.orphaned_drafts.length > 0 || buildStatusUnavailable ||
-    buildSnapshot?.active || buildSnapshot?.preview_active
+    buildSnapshot?.active || buildSnapshot?.preview_active || buildActionBusy
   ));
   const currentWorkspace = $derived(
     improvementStarting ? "library" : creationNeedsAttention ? "create" : selectedWorkspace
@@ -415,7 +416,7 @@
               ? "Training is running. Your current Meeting voice remains unchanged."
               : "Voice creation is in progress. Your current Meeting voice remains unchanged."
             : buildSnapshot?.evaluation_ready
-              ? "Review your new voice. Listen to every sample before approving it."
+              ? "Preview or save your new voice."
               : buildSnapshot?.can_build
                 ? "Recording requirements met. Check training hardware in step 2."
                 : acceptedCount > 0
@@ -952,6 +953,7 @@
   function openCreationStage(pane: "record" | "create" | "review"): void {
     // The native owner decides whether a stage can be used. Stage switching
     // never starts recording, training, or approves a candidate.
+    if (buildActionBusy) return;
     stopAllMyVoiceAudio();
     selectedPane = pane;
   }
@@ -1079,7 +1081,7 @@
         <h3 id="my-voice-create-title" class="ti-page-title"
           tabindex="-1" bind:this={personalVoiceHeading}>Create Voice</h3>
         <p class="mb-0 mt-1 text-[13px] leading-5 text-[var(--ti-text-muted)]">
-          Record guided samples, create your voice, then listen to the review.
+          Record, create and save your personal voice.
         </p>
       </div>
 
@@ -1092,17 +1094,17 @@
     <nav class="mt-4 flex min-w-0 flex-nowrap items-center gap-2 overflow-x-auto pb-1" aria-label="My Voice creation stages">
       <button type="button" aria-current={activeStage === "record" ? "step" : undefined}
         class={activeStage === "record" ? "inline-flex min-h-10 shrink-0 items-center rounded-[var(--ti-radius-md)] border border-[var(--ti-brand)] bg-[var(--ti-surface-raised)] px-4 text-[13px] font-semibold text-[var(--ti-text)]" : "inline-flex min-h-10 shrink-0 items-center rounded-[var(--ti-radius-md)] border border-transparent px-4 text-[13px] font-medium text-[var(--ti-text-muted)] hover:bg-[var(--ti-surface-soft)] hover:text-[var(--ti-text)]"}
-        disabled={busy || recordingStatusUnknown || isRecording || pendingLineId !== null}
+        disabled={busy || buildActionBusy || recordingStatusUnknown || isRecording || pendingLineId !== null}
         onclick={() => openCreationStage("record")}>1. Record</button>
       <ChevronRight size={14} class="shrink-0 text-[var(--ti-text-soft)]" aria-hidden="true" />
       <button type="button" aria-current={activeStage === "create" ? "step" : undefined}
         class={activeStage === "create" ? "inline-flex min-h-10 shrink-0 items-center rounded-[var(--ti-radius-md)] border border-[var(--ti-brand)] bg-[var(--ti-surface-raised)] px-4 text-[13px] font-semibold text-[var(--ti-text)]" : "inline-flex min-h-10 shrink-0 items-center rounded-[var(--ti-radius-md)] border border-transparent px-4 text-[13px] font-medium text-[var(--ti-text-muted)] hover:bg-[var(--ti-surface-soft)] hover:text-[var(--ti-text)]"}
-        disabled={busy || recordingStatusUnknown || buildStatusUnavailable || isRecording || pendingLineId !== null || buildSnapshot?.active === true || buildSnapshot?.preview_active === true || buildSnapshot?.evaluation_ready === true}
+        disabled={busy || buildActionBusy || recordingStatusUnknown || buildStatusUnavailable || isRecording || pendingLineId !== null || buildSnapshot?.active === true || buildSnapshot?.preview_active === true || buildSnapshot?.evaluation_ready === true}
         onclick={() => openCreationStage("create")}>2. Create</button>
       <ChevronRight size={14} class="shrink-0 text-[var(--ti-text-soft)]" aria-hidden="true" />
       <button type="button" aria-current={activeStage === "review" ? "step" : undefined}
         class={activeStage === "review" ? "inline-flex min-h-10 shrink-0 items-center rounded-[var(--ti-radius-md)] border border-[var(--ti-brand)] bg-[var(--ti-surface-raised)] px-4 text-[13px] font-semibold text-[var(--ti-text)]" : "inline-flex min-h-10 shrink-0 items-center rounded-[var(--ti-radius-md)] border border-transparent px-4 text-[13px] font-medium text-[var(--ti-text-muted)] hover:bg-[var(--ti-surface-soft)] hover:text-[var(--ti-text)]"}
-        disabled={busy || recordingStatusUnknown || buildStatusUnavailable || isRecording || pendingLineId !== null || buildSnapshot?.active === true || !buildSnapshot?.evaluation_ready}
+        disabled={busy || buildActionBusy || recordingStatusUnknown || buildStatusUnavailable || isRecording || pendingLineId !== null || buildSnapshot?.active === true || !buildSnapshot?.evaluation_ready}
         onclick={() => openCreationStage("review")}>3. Review &amp; Save</button>
     </nav>
 
@@ -1421,18 +1423,21 @@
     </div>
 
     <div class="mt-4" hidden={!showBuildPanel}>
-      <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <p class="mb-0 text-xs leading-5 text-[var(--ti-text-muted)]">
-          {activeStage === "review" ? "Review every generated sample before selecting your new voice." : "Your current Meeting voice stays unchanged until you approve a new one."}
-        </p>
-        <button type="button" class="ti-button ti-button-secondary" disabled={recordingStatusUnknown || buildStatusUnavailable || buildSnapshot?.active === true || buildSnapshot?.preview_active === true || busy} onclick={() => openCreationStage("record")}>
-          Record more
-        </button>
-      </div>
       <MyVoiceBuild bind:this={buildPlaybackOwner} {onNotice}
         {previewReadOnly} previewStatus={initialPreview?.build ?? null}
-        playbackEnabled={!showRecordPanel && !voiceChangesLocked && !recordingStatusUnknown}
+        playbackEnabled={currentWorkspace === "create" && !showRecordPanel && !voiceChangesLocked && !recordingStatusUnknown}
         onBeforePlayback={() => stopReplay()}
+        onOperationChange={(active) => { buildActionBusy = active; }}
+        onBackToRecord={() => openCreationStage("record")}
+        onSaved={async (message) => {
+          stopAllMyVoiceAudio();
+          authorized = false;
+          selectedPane = "auto";
+          selectedWorkspace = "library";
+          versionsRefreshRevision += 1;
+          await refreshVoiceSelection();
+          await onMeetingVoiceChanged(message);
+        }}
         voiceChangesLocked={voiceChangesLocked || recordingStatusUnknown || isRecording || pendingLineId !== null}
         onMeetingVoiceChanged={async (message) => {
           await refreshVoiceSelection();

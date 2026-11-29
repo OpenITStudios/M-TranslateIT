@@ -318,10 +318,12 @@ pub(in crate::commands) fn prepare_saved_profile(profile: &[u8], reference: &[u8
 }
 
 pub(super) fn approved_payload(paths: &VoiceLabStoragePaths, review_id: &str,
-    reviewed: &[u32], quality_confirmed: bool) -> Result<(Vec<u8>, Vec<u8>), String> {
-    if !quality_confirmed || reviewed.len() != HELD_OUT_LINES.len()
-        || !HELD_OUT_LINES.iter().all(|(id, _)| reviewed.contains(id)) {
-        return Err("native_review:listening_confirmation_required".into());
+    save_confirmed: bool) -> Result<(Vec<u8>, Vec<u8>), String> {
+    // Explicit permission to save is not a claim that previews were listened to.
+    // The complete eight-line manifest, completion receipt and source/audio
+    // identities are still independently verified below.
+    if !save_confirmed {
+        return Err("native_review:save_confirmation_required".into());
     }
     verify_review(paths, review_id)?;
     let root = &paths.candidate_actor_dir;
@@ -334,8 +336,8 @@ pub(super) fn approved_payload(paths: &VoiceLabStoragePaths, review_id: &str,
 }
 
 /// Before an approval transaction, verify complete review, reference
-/// and frozen/current source integrity. This does not grant listening approval
-/// or permission to change Meeting's voice.
+/// and frozen/current source integrity. This does not grant permission to save
+/// or change Meeting's voice.
 pub(super) fn verify_review(paths: &VoiceLabStoragePaths, review_id: &str) -> Result<(), String> {
     let root = &paths.candidate_actor_dir;
     if !completion_matches(paths, review_id) { return Err("native_review:completion_required".into()); }
@@ -400,8 +402,8 @@ mod tests {
         m.reference_sha256 = hash(&reference);
         m.anchors[0].1 = m.reference_sha256;
         let profile = serde_json::to_vec(&m).unwrap();
-        assert!(approved_payload(&original, "unavailable", &[1001], true).is_err());
-        assert!(approved_payload(&original, "unavailable", &HELD_OUT_LINES.iter().map(|(id, _)| *id).collect::<Vec<_>>(), false).is_err());
+        assert_eq!(approved_payload(&original, "unavailable", false).unwrap_err(), "native_review:save_confirmation_required");
+        assert_eq!(approved_payload(&original, "unavailable", true).unwrap_err(), "native_review:completion_required");
         let id = preserve_native_version(&original, &profile, &reference).unwrap();
         assert_eq!(id, preserve_native_version(&original, &profile, &reference).unwrap());
         assert!(version_is_native(&original, &id).unwrap());

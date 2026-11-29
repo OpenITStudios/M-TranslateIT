@@ -642,8 +642,7 @@ pub fn select_stored_personal_voice() -> VoiceLabBuildActionResult {
 }
 
 pub fn approve_voice_lab_candidate(
-    reviewed_line_ids: Vec<u32>,
-    quality_confirmed: bool,
+    save_confirmed: bool,
     review_id: String,
 ) -> VoiceLabBuildActionResult {
     if meeting_blocks_voice_change() {
@@ -667,15 +666,16 @@ pub fn approve_voice_lab_candidate(
         if voice_backup_active() || super::voice_lab_recording::voice_lab_recording_blocks_app_exit() {
             return result(false, "voice_busy", "Finish recording or backup before saving My Voice.");
         }
-        if !quality_confirmed {
-            return result(false, "evaluation_quality_confirmation_required", "Confirm the voice is clear, natural and resembles the authorized speaker.");
+        if !save_confirmed {
+            return result(false, "save_confirmation_required", "Confirm Save Voice before storing the evaluated voice.");
         }
         let paths = storage();
-        let (profile, reference) = match native_review::approved_payload(&paths, &review_id, &reviewed_line_ids, quality_confirmed) {
+        let (profile, reference) = match native_review::approved_payload(&paths, &review_id, save_confirmed) {
             Ok(payload) => payload,
             Err(error) => return result(false, "evaluation_candidate_mismatch", error),
         };
-        if meeting_blocks_voice_change() || voice_lab_build_blocks_meeting() || voice_backup_active() {
+        if meeting_blocks_voice_change() || voice_lab_build_blocks_meeting() || voice_backup_active()
+            || super::voice_lab_recording::voice_lab_recording_blocks_app_exit() {
             return result(false, "voice_busy", "My Voice resources changed; try again.");
         }
         return match super::voice_lab::preserve_native_version(&paths, &profile, &reference) {

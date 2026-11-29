@@ -252,7 +252,7 @@ async function main() {
       if (input.scenario === "my-voice-training")
         checks.my_voice_training_stop = (await create.textContent())?.includes("Stop Creating") === true;
       if (input.scenario === "my-voice-review")
-        checks.my_voice_held_out_eight = (await create.textContent())?.includes("8 previews") === true;
+        checks.my_voice_optional_review = (await create.textContent())?.includes("Line 1001") === true && (await create.textContent())?.includes("7 samples") === true && (await create.textContent())?.includes("Save Voice") === true;
       if (input.scenario === "my-voice-library")
         checks.my_voice_library_direct = await frame.locator('[aria-label="Recording library"]').count() === 1 &&
           (await library.textContent())?.includes("Improve Voice") === true;

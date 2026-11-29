@@ -42,9 +42,9 @@ test("native review binds actual audio, source and model identity before approva
   assert.match(review, /verify_source\(paths, &manifest\)\?/);
   assert.match(review, /verify_files\(root, &manifest\)/);
   assert.match(review, /manifest\.models != ModelIdentity::current\(\)\?/);
-  assert.match(review, /!quality_confirmed \|\| reviewed\.len\(\) != HELD_OUT_LINES\.len\(\)/);
+  assert.match(review, /if !save_confirmed/);
   assert.match(owner, /preserve_native_version/);
-  assert.match(ui, /myVoiceBuildApi\.approve\(reviewedLineIds, qualityConfirmed, build\.evaluation_review_id\)/);
+  assert.match(ui, /myVoiceBuildApi\.approve\(true, reviewId\)/);
 });
 
 test("voice preparation rechecks cancellation after idle cleanup and before cold model open", () => {

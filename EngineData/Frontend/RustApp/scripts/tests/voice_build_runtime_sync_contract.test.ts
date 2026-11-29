@@ -53,15 +53,14 @@ test("My Voice polling and audio reads cannot resume after view disposal", () =>
   assert.match(page, /function stopAllMyVoiceAudio\(\): void \{\s*stopReplay\(\);\s*buildPlaybackOwner\?\.stopPlayback\(\);/);
 });
 
-test("approved My Voice distinguishes selected actor from separately saved copy and preserves archive warnings", () => {
+test("native save keeps the current Meeting actor unchanged and refreshes the library", () => {
   const ui = readFileSync(new URL("../../src/components/my-voice/MyVoiceBuild.svelte", import.meta.url), "utf8");
-  const warning = build.match(/result\(true, "approved_archive_attention",[\s\S]{0,250}/)?.[0] ?? "";
-  assert.match(warning, /separate saved copy could not be verified/);
-  assert.match(ui, /case "approved_archive_attention":\s*return result\.message/);
-  assert.match(ui, /result\.ok && \["approved", "approved_cleanup_attention", "approved_archive_attention"\]\.includes\(result\.state\)/);
-  assert.match(ui, /\{#if build\.selected_voice_kind === "personal"\}/);
-  assert.match(ui, /Personal voice selected<\/span>/);
-  assert.match(ui, /else if build\.saved_personal_voice_available/);
+  const page = readFileSync(new URL("../../src/pages/MyVoice.svelte", import.meta.url), "utf8");
+  assert.match(build, /result\(true, "native_saved", message\)/);
+  assert.match(ui, /result\.ok && result\.state === "native_saved"/);
+  assert.match(ui, /await onSaved\(productMessage\(result\)\)/);
+  assert.match(ui, /Voice saved\. Refresh Voice Library/);
+  assert.match(page, /onSaved=\{async \(message\) => \{[\s\S]*?selectedWorkspace = "library";[\s\S]*?versionsRefreshRevision \+= 1/);
 });
 
 test("a verified My Voice action clears prior unavailable-bridge warning without erasing unknown state", () => {
@@ -70,27 +69,24 @@ test("a verified My Voice action clears prior unavailable-bridge warning without
   assert.match(ui, /\/\/ A verified native response supersedes a previous bridge failure\.\s*statusCheckUnavailable = false;\s*applyStatus\(result\.build\);/);
 });
 
-test("approved My Voice cannot replace the selected actor during an active Meeting", () => {
+test("saving My Voice requires a verified candidate and native resource guards", () => {
   const start = build.indexOf("pub fn approve_voice_lab_candidate(");
   const end = build.indexOf("pub fn get_voice_lab_evaluation_audio(", start);
   assert.ok(start >= 0 && end > start);
   const approval = build.slice(start, end);
-  const meetingChecks = [...approval.matchAll(/if meeting_blocks_voice_change\(\)/g)];
-  assert.ok(meetingChecks.length >= 2, "Meeting guard must be checked before promotion and after selection lock");
-  assert.ok(approval.indexOf('return result(false, "meeting_active"') >= 0);
-  assert.ok(approval.lastIndexOf("if meeting_blocks_voice_change()")
-    < approval.indexOf("match promote_voice_actor_candidate("));
-  assert.match(approval, /if !evaluation_review_complete\(&evaluation, &reviewed_line_ids\)/);
-  assert.match(approval, /if !quality_confirmed/);
-
+  assert.ok((approval.match(/if meeting_blocks_voice_change\(\)/g) ?? []).length >= 2);
+  assert.ok(approval.indexOf("voice_selection_guard()") < approval.indexOf("native_review::approved_payload"));
+  assert.ok(approval.indexOf("native_review::approved_payload") < approval.indexOf("preserve_native_version"));
+  assert.match(approval, /if !save_confirmed/);
+  assert.match(approval, /voice_lab_recording_blocks_app_exit/);
+  assert.match(approval, /voice_backup_active/);
+  assert.doesNotMatch(approval, /promote_voice_actor_candidate|select_archived_personal_voice_version/);
   const ui = readFileSync(new URL("../../src/components/my-voice/MyVoiceBuild.svelte", import.meta.url), "utf8");
   const parent = readFileSync(new URL("../../src/pages/MyVoice.svelte", import.meta.url), "utf8");
-  const buildProps = parent.slice(parent.indexOf("<MyVoiceBuild "), parent.indexOf("refreshRevision={buildRefreshRevision} />"));
-  assert.match(buildProps, /voiceChangesLocked=\{voiceChangesLocked \|\| recordingStatusUnknown \|\| isRecording \|\| pendingLineId !== null\}/);
-  assert.match(ui, /voiceChangesLocked\?: boolean/);
-  assert.match(ui, /async function approve\(\): Promise<void> \{\s*if \(busy \|\| statusCheckUnavailable \|\| voiceChangesLocked/);
-  assert.match(ui, /disabled=\{busy \|\| statusCheckUnavailable \|\| voiceChangesLocked \|\| !evaluationReviewComplete \|\| !qualityConfirmed\}/);
-  assert.match(ui, /case "meeting_active":\s*return "Stop Meeting translation before selecting My Voice\."/);
+  assert.match(parent, /voiceChangesLocked=\{voiceChangesLocked \|\| recordingStatusUnknown \|\| isRecording \|\| pendingLineId !== null\}/);
+  assert.match(ui, /const saveBlocked = \$derived\(previewReadOnly \|\| busy \|\| statusCheckUnavailable \|\| voiceChangesLocked/);
+  assert.match(ui, /async function approve\(\): Promise<void> \{\s*if \(saveBlocked \|\| !build\.evaluation_review_id\)/);
+  assert.match(ui, /disabled=\{saveBlocked\}/);
 });
 
 test("voice switching attempts validated single-backup recovery before declaring a permanent recovery block", () => {
@@ -140,7 +136,7 @@ test("uncertain Create, Cancel and Approve reconcile before enabling further voi
     assert.match(body, /catch \{\s*await reconcileUncertainBuildAction\(/, name);
   }
   assert.match(getAction("cancelBuild"), /statusCheckUnavailable/);
-  assert.match(ui, /disabled=\{busy \|\| statusCheckUnavailable \|\| build\.phase === "cancelling" \|\| build\.phase === "finalizing"\} onclick=\{\(\) => void cancelBuild\(\)\}/);
+  assert.match(ui, /disabled=\{previewReadOnly \|\| busy \|\| statusCheckUnavailable \|\| build\.phase === "cancelling" \|\| build\.phase === "finalizing"\} onclick=\{\(\) => void cancelBuild\(\)\}/);
   assert.match(ui, /build\.phase === "finalizing" \? "Finalizing\.\.\."/);
   assert.match(ui, /build\.phase === "cancelling" \? "Stopping safely\.\.\."/);
   const approve = getAction("approve");
@@ -182,7 +178,7 @@ test("My Voice ignores stale polling success and failure after a newer status re
   assert.match(ui, /disposed = true;\s*if \(timer\) clearTimeout\(timer\);\s*timer = null;\s*statusReadVersion \+= 1;/);
 });
 
-test("only the current voice playback may mark a held-out sample as listened", () => {
+test("only the current voice playback may stop the active sample", () => {
   const ui = readFileSync(new URL("../../src/components/my-voice/MyVoiceBuild.svelte", import.meta.url), "utf8");
   const body = (name: string): string => {
     const start = ui.indexOf(`function ${name}(`);
@@ -210,7 +206,7 @@ test("only the current voice playback may mark a held-out sample as listened", (
   const evaluation = body("playEvaluation");
   const ended = evaluation.slice(evaluation.indexOf("player.onended ="), evaluation.indexOf("player.onerror ="));
   assert.match(ended, /reviewId !== build\.evaluation_review_id/);
-  assert.ok(ended.indexOf("audio !== player") < ended.indexOf("reviewedLineIds ="),
-    "a stale onended callback must not mark a previous sample as listened");
+  assert.ok(ended.indexOf("audio !== player") < ended.indexOf("stopAudio()"),
+    "a stale onended callback must not stop a newer sample");
   assert.match(ui, /if \(build\.evaluation_review_id !== next\.evaluation_review_id\) \{[\s\S]*?stopAudio\(\)/);
 });

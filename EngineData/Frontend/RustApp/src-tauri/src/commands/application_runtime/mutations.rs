@@ -80,12 +80,11 @@ pub fn cancel_product_voice_build(
 #[tauri::command]
 pub fn approve_product_voice_candidate(
     app: tauri::AppHandle,
-    reviewed_line_ids: Vec<u32>,
-    quality_confirmed: bool,
+    save_confirmed: bool,
     review_id: String,
 ) -> super::super::voice_lab_build::VoiceLabBuildActionResult {
     emit_after(&app, "approve_voice_candidate", || {
-        super::super::voice_lab_build::approve_voice_lab_candidate(reviewed_line_ids, quality_confirmed, review_id)
+        super::super::voice_lab_build::approve_voice_lab_candidate(save_confirmed, review_id)
     })
 }
 

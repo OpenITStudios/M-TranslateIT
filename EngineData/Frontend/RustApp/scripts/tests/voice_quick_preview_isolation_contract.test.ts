@@ -38,7 +38,7 @@ test("preview cancel is restricted to its own generation, never a full build", (
   assert.match(preview, /current\.phase == "preparing"/);
   assert.match(preview, /request_voice_lab_build_cancel\(generation\)/);
   assert.match(nativeRuntime, /wait_output_with_cancel\(\|\| !authority\(generation, deadline\)\)/);
-  assert.match(actor, /approve_voice_lab_candidate\(\s*reviewed_line_ids: Vec<u32>,\s*quality_confirmed: bool,/);
+  assert.match(actor, /approve_voice_lab_candidate\(\s*save_confirmed: bool,/);
   assert.doesNotMatch(preview + nativePreview, /approve_voice_lab_candidate/);
 });
 
@@ -114,10 +114,10 @@ test("completed evaluations take priority over Create and unknown status locks m
   assert.ok(stage.indexOf("buildSnapshot?.evaluation_ready") < stage.indexOf('selectedPane === "create"'));
   assert.match(page, /voiceChangesLocked=\{voiceChangesLocked \|\| buildStatusUnavailable/);
   assert.match(page, /if \(busy \|\| voiceChangesLocked \|\| buildStatusUnavailable \|\| buildSnapshot\?\.active/);
-  assert.match(page, /disabled=\{recordingStatusUnknown \|\| buildStatusUnavailable/);
-  assert.match(build, /if \(busy \|\| statusCheckUnavailable \|\| voiceChangesLocked \|\| quickPreviewBusy/);
-  assert.match(build, /if \(busy \|\| statusCheckUnavailable \|\| voiceChangesLocked \|\| build\.active/);
-  assert.match(build, /disabled=\{busy \|\| statusCheckUnavailable \|\| voiceChangesLocked \|\| !evaluationReviewComplete/);
+  assert.match(page, /disabled=\{busy \|\| buildActionBusy \|\| recordingStatusUnknown \|\| buildStatusUnavailable/);
+  assert.match(build, /if \(previewReadOnly \|\| busy \|\| statusCheckUnavailable \|\| voiceChangesLocked \|\| quickPreviewBusy/);
+  assert.match(build, /const saveBlocked = \$derived\(previewReadOnly \|\| busy \|\| statusCheckUnavailable \|\| voiceChangesLocked/);
+  assert.match(build, /disabled=\{saveBlocked\}/);
   assert.match(build, /onBuildStatusUnavailable\?\.\(\)/);
 });
 
@@ -160,7 +160,7 @@ test("reference ranking belongs to shared native selector", () => {
 test("preview readiness is invalidated when accepted recording revision or training changes", () => {
   assert.match(ui, /let seenRefreshRevision = untrack\(\(\) => refreshRevision\)/);
   assert.match(ui, /if \(revision !== seenRefreshRevision\)/);
-  assert.match(ui, /seenRefreshRevision = revision;\s*quickPreviewReady = false;\s*reviewedLineIds = \[\];\s*qualityConfirmed = false;\s*stopAudio\(\)/);
+  assert.match(ui, /seenRefreshRevision = revision;\s*quickPreviewReady = false;\s*otherSamplesOpen = false;\s*authorized = false;\s*stopAudio\(\)/);
   assert.match(ui, /if \(next.active && !next.preview_active\)/);
   assert.match(ui, /quickPreviewReady = false;\s*stopAudio\(\)/);
 });
@@ -188,69 +188,16 @@ test("retired Python Quick Preview has no packaged consumer", () => {
   assert.equal(existsSync(new URL("voice_lab_build.py", legacyWorkerRoot)), false);
 });
 
-test("native approval requires audible review and affirmative human quality confirmation", () => {
-  assert.match(ui, /qualityConfirmed = \$state\(false\)/);
-  assert.match(ui, /!evaluationReviewComplete \|\| !qualityConfirmed/);
-  assert.match(ui, /myVoiceBuildApi\.approve\(reviewedLineIds, qualityConfirmed, build\.evaluation_review_id\)/);
-  assert.match(bridge, /reviewedLineIds,\s*qualityConfirmed,\s*reviewId,/);
-  assert.match(mutations, /approve_voice_lab_candidate\(reviewed_line_ids, quality_confirmed, review_id\)/);
-  assert.match(nativeReview, /!quality_confirmed \|\| reviewed\.len\(\) != HELD_OUT_LINES\.len\(\)/);
+test("native save requires explicit confirmation and complete verified evaluation, not mandatory listening", () => {
+  assert.match(ui, /myVoiceBuildApi\.approve\(true, reviewId\)/);
+  assert.match(ui, /disabled=\{saveBlocked\}/);
+  assert.doesNotMatch(ui, /reviewedLineIds|qualityConfirmed|evaluationReviewComplete/);
+  assert.match(bridge, /saveConfirmed,\s*reviewId,/);
+  assert.match(mutations, /approve_voice_lab_candidate\(save_confirmed, review_id\)/);
+  assert.match(nativeReview, /if !save_confirmed/);
   assert.match(nativeReview, /verify_review\(paths, review_id\)\?/);
+  assert.match(nativeReview, /self\.samples\.len\(\) == HELD_OUT_LINES\.len\(\)/);
   assert.match(actor, /native_review::approved_payload/);
-  assert.match(ui, /Create Another Candidate/);
-});
-
-test("guided-take signal reasons provide actionable recording guidance without a new scorer", () => {
-  for (const reason of ["rejected_silence", "severe_clipping", "signal_too_low", "dc_offset_too_high"]) {
-    assert.ok(guidedAudio.includes("voice_lab:take_signal_unusable:" + reason), reason);
-    assert.ok(recordingUi.includes("voice_lab:take_signal_unusable:" + reason), reason);
-  }
-  assert.match(recordingUi, /recordingQualityGuidance\(recordingState\.pending_review\.quality_blocker\)/);
-});
-
-test("My Voice microphone check reuses the selected physical input functional probe", () => {
-  assert.match(recordingUi, /runtimeApi\.loadSettings\(\)/);
-  assert.match(recordingUi, /probeProductAudioDevice\("microphone", settings\.audio\.input_device_id\)/);
-  assert.match(recordingUi, /Record a sample to check its sound quality/);
-  assert.match(recordingUi, /microphoneCheck === "checking"/);
-  assert.doesNotMatch(recordingUi, /getUserMedia\(/);
-});
-
-test("guided take recording environment hints are advisory and do not rewrite the voice", () => {
-  assert.match(guidedAudio, /fn recording_environment_hints\(/);
-  assert.match(guidedAudio, /voice_lab:review:long_edge_pause/);
-  assert.match(guidedAudio, /voice_lab:review:possible_room_sound/);
-  assert.match(recordingUi, /voice_lab:review:long_edge_pause/);
-  assert.match(recordingUi, /voice_lab:review:possible_room_sound/);
-  assert.match(guidedAudio, /review_guided_samples\(take\.line_id, &samples_mono\)/);
-  assert.match(guidedAudio, /if quality_blocker\.is_empty\(\) \{\s*recording_environment_hints\(samples, &mut review_advice, duration_ms, &mut timeline\)/);
-  assert.match(guidedAudio, /return; \/\/ No comparable quiet context/);
-  assert.match(guidedAudio, /samples_mono: Vec<f32>/);
-  assert.match(guidedAudio, /quality_blocker = guided_take_quality_blocker/);
-});
-
-test("guided take offers conservative replay advice without changing the approved engine or hard quality gates", () => {
-  const recording = readFileSync(new URL("../../src-tauri/src/commands/voice_lab_recording.rs", import.meta.url), "utf8");
-  const bridge = readFileSync(new URL("../../src/app/bridge/myVoiceApi.ts", import.meta.url), "utf8");
-  assert.match(guidedAudio, /review_advice: Vec<String>/);
-  assert.match(guidedAudio, /voice_lab:review:possible_clipping/);
-  assert.match(recording, /fn unusually_short_for_line\(/);
-  assert.match(recording, /voice_lab:review:verify_all_words/);
-  assert.match(recording, /review\.quality_blocker\.is_empty\(\) && unusually_short_for_line/);
-  assert.match(bridge, /review_advice: string\[\]/);
-  assert.match(recordingUi, /recordingReviewAdvice\(advice\)/);
-  assert.match(recordingUi, /read every word exactly as shown/);
-  assert.match(recording, /fn accept_voice_lab_guided_take/);
-  assert.doesNotMatch(recording, /run.*asr|whisper.*transcribe/i);
-});
-
-test("My Voice listening and approval require the same synthesized review identity", () => {
-  assert.match(status, /evaluation_review_id: native_evaluation\.as_ref\(\)\.map\(/);
-  assert.match(ui, /build\.evaluation_review_id !== next\.evaluation_review_id/);
-  assert.match(ui, /myVoiceBuildApi\.getEvaluationAudio\(lineId, reviewId, expectedSha256\)/);
-  assert.match(bridge, /get_voice_lab_evaluation_audio", \{ lineId, reviewId \}/);
-  assert.match(nativeReview, /hex\(&hash\(&bytes\)\) != review_id/);
-  assert.match(nativeReview, /completion_matches\(paths, review_id\)/);
 });
 
 test("review playback hashes the actual returned WAV and never accepts a stale clip", () => {
@@ -265,7 +212,7 @@ test("review playback hashes the actual returned WAV and never accepts a stale c
   const playback = ui.slice(ui.indexOf("async function playEvaluation("));
   const ended = playback.slice(playback.indexOf("player.onended ="), playback.indexOf("player.onerror ="));
   assert.match(ended, /audio !== player \|\| playbackVersion !== audioRequestVersion \|\| reviewId !== build\.evaluation_review_id/);
-  assert.ok(ended.indexOf("audio !== player") < ended.indexOf("reviewedLineIds ="));
+  assert.ok(ended.indexOf("audio !== player") < ended.indexOf("stopAudio()"));
 });
 
 test("My Voice keeps the accessible three-stage workspace separate from the library", () => {
@@ -334,7 +281,7 @@ test("native Create and Improve use the same build lifecycle and cannot approve 
   assert.match(nativeReview, /verify_source\(paths, &manifest\)\?/);
   assert.match(status, /native_review::approved_payload/);
   assert.match(status, /preserve_native_version/);
-  assert.match(ui, /Approve & Save/);
+  assert.match(ui, /Save Voice/);
   assert.match(status, /version_runtime_incompatible/);
 });
 

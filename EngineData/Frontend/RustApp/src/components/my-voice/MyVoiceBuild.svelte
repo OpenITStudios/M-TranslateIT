@@ -5,6 +5,7 @@
     myVoiceBuildApi,
     type MyVoiceBuildActionResult,
     type MyVoiceBuildStatus,
+    type MyVoiceEvaluationSample,
   } from "../../app/bridge/myVoiceBuildApi";
   import QuickVoicePreview from "./QuickVoicePreview.svelte";
 
@@ -14,6 +15,9 @@
     onBuildStatus,
     onBuildStatusUnavailable,
     onTrainingComputeEligibility,
+    onSaved,
+    onBackToRecord,
+    onOperationChange,
     refreshRevision = 0,
     voiceChangesLocked = false,
     playbackEnabled = true,
@@ -26,6 +30,9 @@
     onBuildStatus?: (status: MyVoiceBuildStatus) => void;
     onBuildStatusUnavailable?: () => void;
     onTrainingComputeEligibility?: (allowed: boolean) => void;
+    onSaved: (message: string) => void | Promise<void>;
+    onBackToRecord: () => void;
+    onOperationChange?: (busy: boolean) => void;
     refreshRevision?: number;
     voiceChangesLocked?: boolean;
     playbackEnabled?: boolean;
@@ -84,31 +91,14 @@
   // Invalidates delayed audio reads and event callbacks on cancellation,
   // review changes, switching playback or component disposal.
   let audioRequestVersion = 0;
-  let reviewedLineIds = $state<number[]>([]);
-  let qualityConfirmed = $state(false);
-
-  const evaluationReviewComplete = $derived(
-    build.evaluation_ready &&
-      build.evaluation_samples.length > 0 &&
-      build.evaluation_samples.every((sample) => reviewedLineIds.includes(sample.line_id)),
-  );
-
-  const speechProgress = $derived(
-    build.minimum_duration_ms > 0
-      ? Math.min(100, Math.round((build.accepted_duration_ms / build.minimum_duration_ms) * 100))
-      : 100,
-  );
-
-  // WER is a word-error fraction, not a perceptual quality score. Similarity
-  // is a cosine from the existing engine's speaker verifier, not identity proof.
-  function formatWordErrorRate(value: number): string {
-    return Number.isFinite(value) && value >= 0 ? `${(value * 100).toFixed(1)}%` : "Unavailable";
-  }
-
-  function formatSpeakerSimilarity(value: number): string {
-    return Number.isFinite(value) && value >= -1.000001 && value <= 1.000001
-      ? value.toFixed(3) : "Unavailable";
-  }
+  let otherSamplesOpen = $state(false);
+  const saveBlocked = $derived(previewReadOnly || busy || statusCheckUnavailable || voiceChangesLocked ||
+    !playbackEnabled || build.active || build.preview_active || quickPreviewBusy || !build.evaluation_ready ||
+    !build.evaluation_review_id || build.evaluation_samples.length === 0);
+  $effect(() => {
+    const active = busy || quickPreviewBusy;
+    untrack(() => onOperationChange?.(active));
+  });
 
   function formatDuration(milliseconds: number): string {
     const seconds = Math.max(0, Math.floor(milliseconds / 1000));
@@ -142,7 +132,17 @@
   $effect(() => {
     // The component remains mounted while its parent hides the Create/Review
     // pane. Neither a hidden pane nor an owned microphone can play old audio.
-    if (!playbackEnabled || voiceChangesLocked) stopAudio();
+    if (!playbackEnabled || voiceChangesLocked) untrack(stopAudio);
+  });
+
+  // Collapsing the optional samples must not leave a hidden player running.
+  $effect(() => {
+    if (!otherSamplesOpen) {
+      const lineId = playingLineId ?? evaluationLoadingLineId;
+      if (lineId !== null && lineId !== build.evaluation_samples[0]?.line_id) {
+        untrack(stopAudio);
+      }
+    }
   });
 
   function schedulePoll(): void {
@@ -161,15 +161,13 @@
   function applyStatus(next: MyVoiceBuildStatus): void {
     if (disposed) return;
     if (build.evaluation_review_id !== next.evaluation_review_id) {
-      reviewedLineIds = [];
-      qualityConfirmed = false;
+      otherSamplesOpen = false;
       stopAudio();
     }
     build = next;
     onBuildStatus?.(next);
     if (!next.evaluation_ready) {
-      reviewedLineIds = [];
-      qualityConfirmed = false;
+      otherSamplesOpen = false;
     }
     // Another training lifecycle supersedes an earlier temporary preview.
     if (next.active && !next.preview_active) {
@@ -210,16 +208,15 @@
       case "build_identity_failed":
         return "Couldn't safely register this training attempt. The existing voice was not replaced.";
       case "meeting_active":
-        return "Stop Meeting translation before selecting My Voice.";
+        return "Stop Meeting translation before saving My Voice.";
       case "cancel_pending":
         return result.message || "Stop requested. Training is waiting for a safe boundary.";
       case "evaluation_required":
-      case "evaluation_listening_required":
-        return "Listen to every voice preview before approving My Voice.";
-      case "evaluation_quality_confirmation_required":
-        return "Confirm that the trained voice sounds clear, natural, and like the authorized speaker before using it.";
+        return "Voice evaluation is not ready. Create Voice again.";
+      case "save_confirmation_required":
+        return "Select Save Voice to confirm saving this model.";
       case "evaluation_candidate_mismatch":
-        return "The review no longer matches the voice candidate. Create My Voice again.";
+        return "The voice review changed or could not be verified. Create Voice again.";
       case "native_saved":
         return result.message;
       case "approved":
@@ -229,7 +226,7 @@
       case "approved_archive_attention":
         return result.message || "My Voice is selected, but its separate saved copy could not be verified. Switching voices remains unavailable until it can be preserved.";
       case "approval_failed":
-        return "My Voice couldn't be approved. Try again.";
+        return result.message || "My Voice couldn't be saved.";
       case "dataset_prepare_failed":
       case "assets_unavailable":
       case "python_unavailable":
@@ -256,7 +253,7 @@
     // Render the actual native phase, not an estimated completion time.
     if (build.active && build.phase !== "cancelling" && build.message.trim()) return build.message.replace(/\bVoiceLab\b/g, "My Voice");
     if (build.phase === "preparing") return "Getting your accepted recordings ready.";
-    if (build.phase === "evaluating") return "Preparing new sentences so you can listen before approving My Voice.";
+    if (build.phase === "evaluating") return "Preparing voice previews.";
     if (build.phase === "cancelling") return build.message.trim()
       ? build.message.replace(/\bVoiceLab\b/g, "My Voice")
       : "Finishing the current stop safely.";
@@ -300,7 +297,7 @@
     // or silently repeat a voice selection request.
     try {
       await onMeetingVoiceChanged(
-        "My Voice approval could not be confirmed. Check the selected Meeting voice.",
+        "Voice saving could not be confirmed. Check Voice Library before retrying.",
       );
     } catch {
       if (!disposed) onNotice("Couldn't verify the selected Meeting voice. Check its status before using it.");
@@ -330,7 +327,7 @@
   }
 
   async function generateQuickPreview(): Promise<void> {
-    if (busy || statusCheckUnavailable || quickPreviewBusy || build.active || !previewAuthorized || build.accepted_take_count === 0) return;
+    if (previewReadOnly || voiceChangesLocked || busy || statusCheckUnavailable || quickPreviewBusy || build.active || build.evaluation_ready || !previewAuthorized || build.accepted_take_count === 0) return;
     invalidatePendingStatusReads();
     stopAudio();
     quickPreviewReady = false;
@@ -348,7 +345,7 @@
   }
 
   async function cancelQuickPreview(): Promise<void> {
-    if (!quickPreviewBusy && !build.preview_active) return;
+    if (previewReadOnly || (!quickPreviewBusy && !build.preview_active)) return;
     invalidatePendingStatusReads();
     try {
       const result = await myVoiceBuildApi.cancelQuickPreview();
@@ -361,7 +358,7 @@
   }
 
   async function playQuickPreview(): Promise<void> {
-    if (!playbackEnabled || voiceChangesLocked || busy || statusCheckUnavailable
+    if (previewReadOnly || !playbackEnabled || voiceChangesLocked || busy || statusCheckUnavailable
       || quickPreviewBusy || quickPreviewLoading || evaluationLoadingLineId !== null
       || !quickPreviewReady || audio !== null) return;
     onBeforePlayback?.(); // Stop the parent player's current or in-flight WAV.
@@ -407,11 +404,11 @@
   }
 
   async function startBuild(): Promise<void> {
-    if (busy || statusCheckUnavailable || voiceChangesLocked || quickPreviewBusy || !build.can_build || !authorized || !computeCanStart) return;
+    if (previewReadOnly || busy || statusCheckUnavailable || voiceChangesLocked || quickPreviewBusy || build.active || build.preview_active || build.evaluation_ready || !build.can_build || !authorized || !computeCanStart) return;
     invalidatePendingStatusReads();
     quickPreviewReady = false;
     stopAudio();
-    reviewedLineIds = [];
+    otherSamplesOpen = false;
     busy = true;
     try {
       await applyResult(await myVoiceBuildApi.start(authorized));
@@ -425,7 +422,7 @@
   }
 
   async function cancelBuild(): Promise<void> {
-    if (busy || statusCheckUnavailable || quickPreviewBusy || !build.active || build.phase === "cancelling" || build.phase === "finalizing") return;
+    if (previewReadOnly || busy || statusCheckUnavailable || quickPreviewBusy || !build.active || build.phase === "cancelling" || build.phase === "finalizing") return;
     invalidatePendingStatusReads();
     busy = true;
     try {
@@ -440,21 +437,28 @@
   }
 
   async function approve(): Promise<void> {
-    if (busy || statusCheckUnavailable || voiceChangesLocked || build.active || !build.evaluation_ready || !build.evaluation_review_id || !evaluationReviewComplete || !qualityConfirmed) return;
+    if (saveBlocked || !build.evaluation_review_id) return;
+    const reviewId = build.evaluation_review_id;
     invalidatePendingStatusReads();
     stopAudio();
     busy = true;
     try {
-      const result = await myVoiceBuildApi.approve(reviewedLineIds, qualityConfirmed, build.evaluation_review_id);
+      // This explicit Save Voice action confirms storage, not a listening or quality claim.
+      const result = await myVoiceBuildApi.approve(true, reviewId);
       await applyResult(result);
-      if (result.ok && ["approved", "approved_cleanup_attention", "approved_archive_attention"].includes(result.state)) {
-        await onMeetingVoiceChanged(productMessage(result));
+      if (!disposed && result.ok && result.state === "native_saved") {
+        authorized = false;
+        try {
+          await onSaved(productMessage(result));
+        } catch {
+          if (!disposed) onNotice("Voice saved. Refresh Voice Library to check the saved version.");
+        }
       } else if (result.build.phase === "unavailable") {
         await refreshMeetingAfterUncertainApproval();
       }
     } catch {
       await reconcileUncertainBuildAction(
-        "Couldn't confirm whether My Voice was approved. Checking status.",
+        "Couldn't confirm whether My Voice was saved. Checking status.",
       );
       await refreshMeetingAfterUncertainApproval();
     } finally {
@@ -463,7 +467,7 @@
   }
 
   async function playEvaluation(lineId: number): Promise<void> {
-    if (!playbackEnabled || voiceChangesLocked || busy || statusCheckUnavailable
+    if (previewReadOnly || !playbackEnabled || voiceChangesLocked || busy || statusCheckUnavailable
       || quickPreviewLoading || evaluationLoadingLineId !== null || audio !== null) return;
     onBeforePlayback?.(); // A verified evaluation preview owns audio focus.
     const reviewId = build.evaluation_review_id;
@@ -482,6 +486,7 @@
       if (!disposed && requestVersion === audioRequestVersion) evaluationLoadingLineId = null;
     }
     if (disposed || reviewId !== build.evaluation_review_id || requestVersion !== audioRequestVersion) return;
+    if (!playbackEnabled || voiceChangesLocked) return;
     if (!bytes) {
       onNotice("This My Voice preview is unavailable or failed its integrity check.");
       return;
@@ -494,7 +499,6 @@
     playingLineId = lineId;
     player.onended = () => {
       if (disposed || audio !== player || playbackVersion !== audioRequestVersion || reviewId !== build.evaluation_review_id) return;
-      if (!reviewedLineIds.includes(lineId)) reviewedLineIds = [...reviewedLineIds, lineId];
       stopAudio();
     };
     player.onerror = () => {
@@ -519,8 +523,8 @@
     if (revision !== seenRefreshRevision) {
       seenRefreshRevision = revision;
       quickPreviewReady = false;
-      reviewedLineIds = [];
-      qualityConfirmed = false;
+      otherSamplesOpen = false;
+      authorized = false;
       stopAudio();
     }
     void refresh();
@@ -534,158 +538,118 @@
       timer = null;
       statusReadVersion += 1;
       stopAudio();
+      onOperationChange?.(false);
     };
   });
 </script>
 
-<section class="ti-panel min-w-0 p-5 sm:p-6" aria-busy={build.active || busy || quickPreviewBusy}>
-  {#if statusCheckUnavailable}
-    <div role="alert" class="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-[var(--ti-radius-md)] border border-[var(--ti-warning-border)] p-3">
-      <span class="text-sm">My Voice status is unavailable. The previous progress may be outdated.</span>
-      <button type="button" class="ti-button ti-button-secondary" disabled={busy || quickPreviewBusy} onclick={() => void refresh()}>Retry status</button>
+{#snippet samplePreview(sample: MyVoiceEvaluationSample)}
+  <div class="min-w-0 rounded-[var(--ti-radius-md)] border border-[var(--ti-border)] bg-[var(--ti-surface-soft)] p-4">
+    <div class="flex items-center justify-between gap-3">
+      <strong class="text-[13px]">Line {sample.line_id}</strong>
+      <span class="text-[12px] text-[var(--ti-text-muted)]">English</span>
     </div>
-  {/if}
-  <div class="flex flex-wrap items-start justify-between gap-4">
-    <div class="min-w-0 flex-1">
-      <h4 class="mb-0 text-lg font-semibold">{build.evaluation_ready ? "Review My Voice" : build.active ? activeTitle() : "Create My Voice"}</h4>
-      <p class="mb-0 mt-2 max-w-[680px] text-sm leading-6 text-[var(--ti-text-muted)]">Create and review a personal English voice from your accepted recordings.</p>
-    </div>
-    {#if build.selected_voice_kind === "personal"}
-      <span class="flex items-center gap-1.5 text-sm font-semibold text-[var(--ti-success)]"><Check size={15} />Personal voice selected</span>
-    {:else if build.saved_personal_voice_available}
-      <span class="flex items-center gap-1.5 text-sm font-semibold text-[var(--ti-success)]"><Check size={15} />Personal voice saved</span>
-    {:else if build.approved_voice_ready}
-      <span class="flex items-center gap-1.5 text-sm font-semibold text-[var(--ti-success)]"><Check size={15} />Meeting voice ready</span>
-    {/if}
-  </div>
-
-  <div class="mt-5 grid min-w-0 grid-cols-1 gap-5 border-y border-[var(--ti-border)] py-4 md:grid-cols-2"
-    aria-label="Voice creation readiness">
-    <section class="min-w-0 md:border-r md:border-[var(--ti-border)] md:pr-5" aria-label="Recording readiness">
-    <div class="flex items-center justify-between gap-4">
-      <strong class="text-[13px] font-semibold">Recording readiness</strong>
-      <span class="text-[13px] font-semibold text-[var(--ti-text-muted)]">{formatDuration(build.accepted_duration_ms)} / {formatDuration(build.minimum_duration_ms)}</span>
-    </div>
-    <p class="mb-0 mt-1 text-[12px] leading-5 text-[var(--ti-text-muted)]">
-        {build.accepted_take_count} accepted recordings · Duration is only one requirement
-      </p>
-      {#if !build.active && !build.evaluation_ready}
-        <p class={build.can_build ? "m-0 mt-2 text-[12px] font-semibold text-[var(--ti-success)]" :
-          "m-0 mt-2 text-[12px] text-[var(--ti-text-muted)]"}>
-          {build.can_build ? "Recording requirements met" : "More valid recordings may be required"}
-        </p>
-      {/if}
-    <div
-      class="mt-3 h-1.5 overflow-hidden rounded-full bg-[var(--ti-border)]"
-      role="progressbar"
-      aria-label="Ready recordings progress"
-      aria-valuemin="0"
-      aria-valuemax="100"
-      aria-valuenow={speechProgress}
-      aria-valuetext={`${formatDuration(build.accepted_duration_ms)} of ${formatDuration(build.minimum_duration_ms)} accepted speech`}
-    >
-      <div class="h-full rounded-full bg-[var(--ti-accent)]" style={`width:${speechProgress}%`}></div>
-    </div>
-    </section>
-    <section class="min-w-0" aria-label="Native voice readiness">
-      <strong class="text-[13px] font-semibold">Native voice readiness</strong>
-      <p class="mb-0 mt-2 text-[12px] leading-5" role="status">{build.native_pins_ready ? "Reviewed model pins are configured. GPU admission is checked when creating the voice." : "Reviewed runtime and verifier pins are required."}</p>
-    </section>
-  </div>
-
-  {#if quickPreviewBusy || build.preview_active}
-    <div class="mt-5" role="status">
-      <strong class="text-sm font-semibold">Creating Quick Preview</strong>
-      <p class="mb-0 mt-1 text-sm text-[var(--ti-text-muted)]">Generating a temporary local listening sample.</p>
-      <button type="button" class="ti-button ti-button-secondary mt-3" onclick={() => void cancelQuickPreview()}>
-        <Square size={14} /><span>Stop Preview</span>
+    <p class="m-0 mt-3 break-words text-[17px] leading-7">{sample.exact_text}</p>
+    <div class="mt-4 flex items-center gap-3">
+      <button type="button" class="ti-button ti-button-secondary"
+        aria-busy={evaluationLoadingLineId === sample.line_id}
+        aria-label={`${playingLineId === sample.line_id || evaluationLoadingLineId === sample.line_id ? "Stop" : "Listen to"} Line ${sample.line_id}`}
+        disabled={previewReadOnly || !playbackEnabled || voiceChangesLocked || busy || statusCheckUnavailable ||
+          (playingLineId !== null && playingLineId !== sample.line_id) ||
+          (evaluationLoadingLineId !== null && evaluationLoadingLineId !== sample.line_id)}
+        onclick={() => playingLineId === sample.line_id || evaluationLoadingLineId === sample.line_id ? stopAudio() : void playEvaluation(sample.line_id)}>
+        {#if playingLineId === sample.line_id || evaluationLoadingLineId === sample.line_id}
+          <Square size={16} aria-hidden="true"/> Stop
+        {:else}
+          <Play size={16} aria-hidden="true"/> Listen
+        {/if}
       </button>
+      {#if evaluationLoadingLineId === sample.line_id}<span role="status" class="text-xs text-[var(--ti-text-muted)]">Loading audio...</span>
+      {:else if playingLineId === sample.line_id}<span role="status" class="text-xs text-[var(--ti-text-muted)]">Playing...</span>{/if}
     </div>
-  {:else if build.active}
-    <div class="mt-5 border-l-2 border-[var(--ti-border-strong)] pl-4" role="status" aria-live="polite" aria-atomic="true">
-      <strong class="text-sm font-semibold">{activeTitle()}</strong>
-      <p class="mb-0 mt-1 text-sm leading-5 text-[var(--ti-text-muted)]">{activeDetail()}</p>
-    </div>
-    <button type="button" class="ti-button ti-button-secondary mt-5 w-full sm:w-auto" disabled={busy || statusCheckUnavailable || build.phase === "cancelling" || build.phase === "finalizing"} onclick={() => void cancelBuild()}>
-      <Square size={14} /><span>{build.phase === "finalizing" ? "Finalizing..." : build.phase === "cancelling" ? "Stopping safely..." : busy ? "Stopping..." : "Stop Creating"}</span>
-    </button>
-  {:else if build.evaluation_ready}
-    <div class="mt-5">
-      <strong class="text-[15px] font-semibold">Listen before using My Voice</strong>
-      <p class="mb-0 mt-1 text-sm leading-5 text-[var(--ti-text-muted)]">Listen to these new sentences. Use My Voice only if it sounds like you.</p>
-      <p class="mb-0 mt-2 text-[13px] leading-5 text-[var(--ti-text-muted)]">Listen to all eight samples. Word error rate and speaker similarity are advisory measurements, not proof of voice identity or naturalness.</p>
-      <div class="mt-4 space-y-2">
-        {#each build.evaluation_samples as sample}
-          <div class="flex min-w-0 flex-wrap items-start gap-3 rounded-[var(--ti-radius-md)] border border-[var(--ti-border)] px-4 py-3">
-            <button type="button" class="ti-button ti-button-secondary shrink-0" aria-busy={evaluationLoadingLineId === sample.line_id}
-              aria-label={evaluationLoadingLineId === sample.line_id ? `Loading voice preview for line ${sample.line_id}` : playingLineId === sample.line_id ? `Playing voice preview for line ${sample.line_id}` : `Preview voice for line ${sample.line_id}`}
-              disabled={statusCheckUnavailable || playingLineId !== null || evaluationLoadingLineId !== null} onclick={() => void playEvaluation(sample.line_id)}>
-              <Play size={14} /><span aria-live="polite">{evaluationLoadingLineId === sample.line_id ? "Loading audio..." : playingLineId === sample.line_id ? "Playing..." : "Preview"}</span>
-            </button>
-            <span class="min-w-0 flex-1 whitespace-pre-wrap break-words text-[14px] leading-6 text-[var(--ti-text)]">{sample.exact_text}</span>
-            {#if reviewedLineIds.includes(sample.line_id)}
-              <span class="flex shrink-0 items-center gap-1 text-[13px] font-semibold text-[var(--ti-success)]"><Check size={13} />Listened</span>
-            {/if}
-            <details class="w-full text-[13px] text-[var(--ti-text-muted)]">
-              <summary class="min-h-9 cursor-pointer py-2 font-medium">Evaluation details</summary>
-              <p class="mb-0 mt-2">Recognizer transcript: {sample.intelligibility_text}</p>
-              <p class="mb-0 mt-1">
-                Word error rate: {formatWordErrorRate(sample.intelligibility_wer)}
-                · Speaker similarity: {formatSpeakerSimilarity(sample.speaker_similarity)}
-              </p>
-              <p class="mb-0 mt-1">
-                {sample.artifact_flags.length
-                  ? `Signal flags: ${sample.artifact_flags.join(", ")}`
-                  : "No recorded clipping or unexpected-silence flags"}
-              </p>
-            </details>
-          </div>
-        {/each}
+  </div>
+{/snippet}
+
+<section class="ti-panel ti-settings-panel" aria-busy={build.active || busy || quickPreviewBusy}>
+  <header class="ti-settings-panel-head">
+    <h4 class="ti-settings-panel-title">{build.evaluation_ready && !build.active ? "Your voice is ready for review" : build.active ? activeTitle() : "Create your voice"}</h4>
+  </header>
+  <div class="ti-settings-panel-body">
+    {#if statusCheckUnavailable}
+      <div role="alert" class="flex flex-wrap items-center justify-between gap-3 rounded-[var(--ti-radius-md)] border border-[var(--ti-warning-border)] p-3">
+        <span class="text-sm">Voice status is unavailable. Check status before continuing.</span>
+        <button type="button" class="ti-button ti-button-secondary" disabled={previewReadOnly || busy || quickPreviewBusy} onclick={() => void refresh()}>Retry status</button>
       </div>
-      <p class="mb-0 mt-3 text-[13px] leading-5 text-[var(--ti-text-muted)]" role="status" aria-live="polite">{reviewedLineIds.length} of {build.evaluation_samples.length} previews listened</p>
-      <p class="mb-0 mt-4 text-sm" role="status">Save this approved voice to Voice versions, then select it for Meeting. Your current voice is unchanged until you select a version.</p>
-      <label class="mt-4 flex items-start gap-3 rounded-[var(--ti-radius-md)] border border-[var(--ti-border)] p-4">
-        <input class="mt-0.5 size-5 shrink-0 accent-[var(--ti-accent)]" type="checkbox" bind:checked={qualityConfirmed} disabled={!evaluationReviewComplete || busy || statusCheckUnavailable} />
-        <span class="text-sm leading-5 text-[var(--ti-text-muted)]">I listened to every preview. The voice is clear, sounds natural, resembles the authorized speaker, and I want to save this version.</span>
-      </label>
-      {#if voiceChangesLocked}
-        <p class="mb-0 mt-3 text-sm text-[var(--ti-text-muted)]" role="status">Finish the current Meeting or recording before selecting a new voice.</p>
-      {/if}
-      <button type="button" class="ti-button mt-4 w-full sm:w-auto" disabled={busy || statusCheckUnavailable || voiceChangesLocked || !evaluationReviewComplete || !qualityConfirmed} onclick={() => void approve()}>
-        <Check size={15} /><span>{busy ? "Saving..." : "Approve & Save"}</span>
-      </button>
-      <p class="mb-0 mt-4 text-[13px] leading-5 text-[var(--ti-text-muted)]">Not satisfied? Keep the current Meeting voice and record more samples before creating another candidate.</p>
-      {#if build.can_build}
-        <label class="mt-3 flex items-start gap-2 text-[13px] text-[var(--ti-text-muted)]">
-          <input class="mt-0.5 size-5 shrink-0 accent-[var(--ti-accent)]" type="checkbox" bind:checked={authorized} disabled={busy} />
-          I own this voice or have permission to create another version.
-        </label>
-        <button type="button" class="ti-button ti-button-secondary mt-3" disabled={busy || statusCheckUnavailable || voiceChangesLocked || !authorized || !computeCanStart} onclick={() => void startBuild()}>Create Another Candidate</button>
-      {/if}
-    </div>
-  {:else if build.approved_voice_ready && build.selected_voice_kind === "personal"}
-    <p class="mb-0 mt-5 text-sm text-[var(--ti-text-muted)]">My Voice is selected for meetings. Your recordings remain available if you want to create another candidate.</p>
-    {#if build.can_build}
-      <label class="mt-4 flex items-start gap-3 rounded-[var(--ti-radius-md)] border border-[var(--ti-border)] p-4">
-        <input class="mt-0.5 size-5 shrink-0 accent-[var(--ti-accent)]" type="checkbox" bind:checked={authorized} />
-        <span class="text-sm leading-5 text-[var(--ti-text-muted)]">I confirm these recordings are my voice, or a voice I have permission to create.</span>
-      </label>
-      <button type="button" class="ti-button ti-button-secondary mt-4" disabled={busy || statusCheckUnavailable || voiceChangesLocked || !authorized || !computeCanStart} onclick={() => void startBuild()}>Create Another Candidate</button>
     {/if}
-  {:else}
-    {#if !build.can_build}
-      <p class="mb-0 mt-5 text-sm leading-5 text-[var(--ti-text-muted)]">{idleGuidance()}</p>
+    {#if quickPreviewBusy || build.preview_active}
+      <div role="status">
+        <strong class="text-sm font-semibold">Creating Quick Preview</strong>
+        <p class="m-0 mt-1 text-sm text-[var(--ti-text-muted)]">Generating a temporary local listening sample.</p>
+        <button type="button" class="ti-button ti-button-secondary mt-3" disabled={previewReadOnly} onclick={() => void cancelQuickPreview()}>
+          <Square size={14} aria-hidden="true"/> Stop Preview
+        </button>
+      </div>
+    {:else if build.active}
+      <div role="status" aria-live="polite" aria-atomic="true">
+        <p class="m-0 text-sm leading-5 text-[var(--ti-text-muted)]">{activeDetail()}</p>
+      </div>
+      <div class="flex justify-end">
+        <button type="button" class="ti-button ti-button-secondary" disabled={previewReadOnly || busy || statusCheckUnavailable || build.phase === "cancelling" || build.phase === "finalizing"} onclick={() => void cancelBuild()}>
+          <Square size={14} aria-hidden="true"/>{build.phase === "finalizing" ? "Finalizing..." : build.phase === "cancelling" ? "Stopping safely..." : busy ? "Stopping..." : "Stop Creating"}
+        </button>
+      </div>
+    {:else if build.evaluation_ready}
+      <h5 class="m-0 text-sm font-semibold">Voice Preview</h5>
+      {#each build.evaluation_samples.slice(0, 1) as sample (sample.line_id)}
+        {@render samplePreview(sample)}
+      {/each}
+      {#if build.evaluation_samples.length > 1}
+        <details bind:open={otherSamplesOpen} class="border-t border-[var(--ti-border)] pt-3">
+          <summary class="cursor-pointer text-sm font-medium">Other voice samples <span class="ml-2 text-xs font-normal text-[var(--ti-text-muted)]">{build.evaluation_samples.length - 1} samples</span></summary>
+          {#if otherSamplesOpen}
+            <div class="mt-3 grid gap-2">
+              {#each build.evaluation_samples.slice(1) as sample (sample.line_id)}
+                {@render samplePreview(sample)}
+              {/each}
+            </div>
+          {/if}
+        </details>
+      {/if}
+      <p class="m-0 text-[13px] text-[var(--ti-text-muted)]">Listening is optional. Save adds this voice to Voice Library. Your current Meeting voice stays unchanged.</p>
+      {#if voiceChangesLocked}<p class="m-0 text-sm text-[var(--ti-warning)]" role="status">Finish the current audio operation before saving.</p>{/if}
+      <div class="ti-settings-group-separator flex flex-wrap items-center justify-between gap-3">
+        <button type="button" class="ti-button ti-button-secondary" disabled={previewReadOnly || busy || statusCheckUnavailable || voiceChangesLocked} onclick={onBackToRecord}>Record More</button>
+        <button type="button" class="ti-button" disabled={saveBlocked} onclick={() => void approve()}><Check size={16} aria-hidden="true"/>{busy ? "Saving..." : "Save Voice"}</button>
+      </div>
     {:else}
-      <label class="mt-5 flex items-start gap-3 rounded-[var(--ti-radius-md)] border border-[var(--ti-border)] p-4">
-        <input class="mt-0.5 size-5 shrink-0 accent-[var(--ti-accent)]" type="checkbox" bind:checked={authorized} />
-        <span class="text-sm leading-5 text-[var(--ti-text-muted)]">I confirm these recordings are my voice, or a voice I have permission to create.</span>
-      </label>
-      <button type="button" class="ti-button mt-4 w-full sm:w-auto" disabled={busy || statusCheckUnavailable || voiceChangesLocked || !authorized || !computeCanStart} onclick={() => void startBuild()}>
-        <span>{busy ? "Starting..." : "Create My Voice"}</span>
-      </button>
+      <p class="m-0 text-sm text-[var(--ti-text-muted)]">Create a personal English voice from your saved recordings.</p>
+      <div class="divide-y divide-[var(--ti-border)] border-y border-[var(--ti-border)]" aria-label="Voice creation readiness">
+        <section class="ti-settings-row" aria-label="Recording readiness">
+          <div class="min-w-0">
+            <strong class="block text-sm">Saved recordings</strong>
+            <span class="text-[13px] text-[var(--ti-text-muted)]">{build.accepted_take_count} recordings · {formatDuration(build.accepted_duration_ms)} / {formatDuration(build.minimum_duration_ms)} minimum</span>
+          </div>
+          <span class={build.can_build ? "text-[13px] text-[var(--ti-success)]" : "text-[13px] text-[var(--ti-text-muted)]"}>{build.can_build ? "Recording requirements met" : "More recordings needed"}</span>
+        </section>
+        <section class="ti-settings-row" aria-label="Native voice readiness">
+          <strong class="text-sm">System readiness</strong>
+          <span class="max-w-[360px] text-right text-[13px] text-[var(--ti-text-muted)]">{!build.native_pins_ready ? "Runtime verification required" : "Runtime configured. Hardware checked on start."}</span>
+        </section>
+      </div>
+      {#if !build.can_build || !build.native_pins_ready}<p class="m-0 text-[13px] text-[var(--ti-text-muted)]" role="status">{idleGuidance()}</p>{/if}
+      {#if build.can_build}
+        <label class="flex items-start gap-3 text-sm">
+          <input class="mt-0.5 size-5 shrink-0 accent-[var(--ti-accent)]" type="checkbox" bind:checked={authorized} disabled={busy || previewReadOnly}/>
+          <span>I confirm these recordings are mine or I have permission to use them.</span>
+        </label>
+      {/if}
+      <p class="m-0 text-[13px] text-[var(--ti-text-muted)]">Your current Meeting voice stays unchanged.</p>
+      <div class="ti-settings-group-separator flex flex-wrap items-center justify-between gap-3">
+        <button type="button" class="ti-button ti-button-secondary" disabled={previewReadOnly || busy || statusCheckUnavailable} onclick={onBackToRecord}>Back to Record</button>
+        <button type="button" class="ti-button" disabled={previewReadOnly || busy || statusCheckUnavailable || voiceChangesLocked || !build.can_build || !authorized || !computeCanStart} onclick={() => void startBuild()}>{busy ? "Starting..." : "Create Voice"}</button>
+      </div>
     {/if}
-  {/if}
-
+    {#if !build.evaluation_ready && !build.active && !quickPreviewBusy && !build.preview_active}
   <details class="mt-5 rounded-[var(--ti-radius-md)] border border-[var(--ti-border)]">
     <summary class="min-h-11 cursor-pointer px-4 py-3 text-sm font-medium hover:bg-[var(--ti-surface-soft)]">Advanced: temporary voice sample</summary>
     <div class="border-t border-[var(--ti-border)] p-4">
@@ -704,5 +668,6 @@
       />
     </div>
   </details>
-  <p class="mb-0 mt-5 text-[13px] leading-5 text-[var(--ti-text-muted)]">Only an evaluated and explicitly approved My Voice can be selected for Meeting. Quick Preview is not an output voice.</p>
+    {/if}
+  </div>
 </section>

@@ -113,8 +113,10 @@ test("Voice creation readiness is grouped once and the build/review owners are u
   assert.match(build, /build\.can_build \? "Recording requirements met"/);
   assert.doesNotMatch(build, /checkCompute\(/);
   assert.match(build, /await myVoiceBuildApi\.start\(authorized\)/);
-  assert.match(build, /myVoiceBuildApi\.approve\(reviewedLineIds, qualityConfirmed, build\.evaluation_review_id\)/);
-  assert.match(build, /!evaluationReviewComplete \|\| !qualityConfirmed/);
+  assert.match(build, /myVoiceBuildApi\.approve\(true, reviewId\)/);
+  assert.match(build, /if \(saveBlocked \|\| !build\.evaluation_review_id\) return/);
+  assert.doesNotMatch(build, /reviewedLineIds|qualityConfirmed|evaluationReviewComplete/);
+  assert.match(build, /Save Voice/);
   assert.match(build, /Advanced: temporary voice sample/);
 });
 

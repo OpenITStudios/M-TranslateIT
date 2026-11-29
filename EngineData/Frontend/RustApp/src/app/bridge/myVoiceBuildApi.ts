@@ -154,10 +154,9 @@ export const myVoiceBuildApi = {
       : unavailableAction("My Voice could not confirm that creation stopped.");
   },
 
-  async approve(reviewedLineIds: number[], qualityConfirmed: boolean, reviewId: string): Promise<MyVoiceBuildActionResult> {
+  async approve(saveConfirmed: boolean, reviewId: string): Promise<MyVoiceBuildActionResult> {
     const action = await runCommand<MyVoiceBuildActionResult>("approve_product_voice_candidate", {
-      reviewedLineIds,
-      qualityConfirmed,
+      saveConfirmed,
       reviewId,
     });
     return action
