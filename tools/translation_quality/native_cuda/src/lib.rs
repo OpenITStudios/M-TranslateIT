@@ -156,12 +156,7 @@ impl Runtime {
         if let Some((model, projector)) = &voice_paths {
             paths.extend([model.as_path(), projector.as_path()]);
         }
-        let mut asset_parents = Vec::new();
-        for (index, path) in paths.iter().enumerate() {
-            if !paths[..index].iter().any(|previous| previous.parent() == path.parent()) {
-                asset_parents.extend(loader::lock_parents(path)?);
-            }
-        }
+        let asset_parents = loader::lock_parents(&paths)?;
         let voice_native = voice_paths.as_ref().map(|(model, projector)| -> Result<_, Error> {
             Ok((native_path(model)?, native_path(projector)?))
         }).transpose()?;

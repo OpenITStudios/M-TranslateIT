@@ -9,6 +9,16 @@ My Voice uses an authorized reference, independent evaluation and explicit appro
 Native packaging and target quality/runtime acceptance remain held. Historical
 migration notes below are not active fallback paths.
 
+**Rust–CUDA integration — model parent handles (Unreleased):** the native
+Rust loader admits all selected model paths together and holds each exactly
+matching ancestor directory once per runtime open. Every distinct parent is
+still checked root-to-leaf for reparse points and opened without delete
+sharing; independent C++ file verification, DLL closure admission and model
+lifetime are unchanged. No cache across opens. The bounded TTS caller buffer
+remains required by ABI v7; no speculative pool or shrink/reallocation.
+Windows filesystem fixture authored, not executed; actual handle/RAM/latency
+measurements and GPU proof remain held.
+
 **Rust–CUDA integration — dispatch ownership (Unreleased):** preparation and
 fatal request failures share one unavailability publication; only fatal request
 paths attempt nonblocking owner retirement and retain the slot for lifecycle

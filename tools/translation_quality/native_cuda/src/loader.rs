@@ -102,30 +102,41 @@ fn controlled_path(path: &Path) -> Result<PathBuf, Error> {
     Ok(path)
 }
 
-// Lock directory names root-to-leaf while resolving and loading the exact
-// private closure. This rejects directory junctions/reparse points before
-// canonicalization can hide them. It does not establish directory ACL trust.
-pub(super) fn lock_parents(path: &Path) -> Result<Vec<File>, Error> {
-    if !path.is_absolute()
-        || !matches!(path.components().next(),
-            Some(Component::Prefix(prefix)) if matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)))
-        || path.components().any(|component| matches!(component, Component::ParentDir))
-    { return Err(Error::LibraryIdentityMismatch); }
-    let mut parents: Vec<&Path> = path.parent().ok_or(Error::LibraryIdentityMismatch)?
-        .ancestors().filter(|parent| parent.parent().is_some() && parent.has_root()).collect();
-    parents.reverse();
-    let mut locked = Vec::with_capacity(parents.len());
-    for parent in parents {
-        let file = OpenOptions::new().access_mode(FILE_READ_ATTRIBUTES)
-            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
-            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
-            .open(parent).map_err(|_| Error::LibraryUnavailable)?;
-        let meta = file.metadata().map_err(|_| Error::LibraryUnavailable)?;
-        if !meta.is_dir() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-            return Err(Error::LibraryIdentityMismatch);
+// Lock directory names root-to-leaf while resolving the controlled paths.
+// Reject junctions/reparse points before canonicalization can hide them.
+// Reuse an already-held handle only for the exact same parent spelling in
+// this call. A shared ancestor stays locked until every model is closed;
+// no process-wide directory cache or canonicalization-based aliasing.
+pub(super) fn lock_parents(paths: &[&Path]) -> Result<Vec<File>, Error> {
+    let mut names: Vec<&Path> = Vec::new();
+    let mut locked = Vec::new();
+    for &path in paths {
+        if !path.is_absolute()
+            || !matches!(path.components().next(),
+                Some(Component::Prefix(prefix)) if matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)))
+            || path.components().any(|component| matches!(component, Component::ParentDir))
+        { return Err(Error::LibraryIdentityMismatch); }
+        let mut parents: Vec<&Path> = path.parent().ok_or(Error::LibraryIdentityMismatch)?
+            .ancestors().filter(|parent| parent.parent().is_some() && parent.has_root()).collect();
+        parents.reverse();
+        for parent in parents {
+            if names.iter().any(|held| held.as_os_str() == parent.as_os_str()) {
+                continue;
+            }
+            let file = OpenOptions::new().access_mode(FILE_READ_ATTRIBUTES)
+                .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+                .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+                .open(parent).map_err(|_| Error::LibraryUnavailable)?;
+            let meta = file.metadata().map_err(|_| Error::LibraryUnavailable)?;
+            if !meta.is_dir() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                return Err(Error::LibraryIdentityMismatch);
+            }
+            names.push(parent);
+            locked.push(file);
         }
-        locked.push(file);
     }
+    // Handles remain owned by the caller; names are only needed at admission.
+    // This establishes path stability, not directory ACL trust.
     Ok(locked)
 }
 
@@ -218,7 +229,7 @@ fn verify_closure(directory: &Path, pins: &str) -> Result<Vec<File>, Error> {
 /// evidence requirements; pinning a list is not a PE dependency audit.
 pub(super) unsafe fn load(path: &Path, pins: &str) -> Result<Api, Error> {
     let path = dos_path(path)?;
-    let _parents = lock_parents(&path)?;
+    let _parents = lock_parents(&[path.as_path()])?;
     let path = controlled_path(&path)?;
     let mut slot = LOADED.lock().map_err(|_| Error::LibraryUnavailable)?;
     if let Some(loaded) = slot.as_ref() {
@@ -305,6 +316,29 @@ mod tests {
         std::fs::write(&path, bytes).unwrap();
         std::fs::write(root.join("extra.dll"), b"unreviewed").unwrap();
         assert!(matches!(verify_closure(&root, &pins), Err(Error::LibraryIdentityMismatch)));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn model_parents_share_exact_ancestor_handles_without_skipping_new_paths() {
+        let root = std::env::temp_dir().join(format!("translateit-parent-locks-{}-{}",
+            std::process::id(), std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir_all(root.join("asr")).unwrap();
+        std::fs::create_dir_all(root.join("mt")).unwrap();
+        let root = std::fs::canonicalize(root).unwrap();
+        let asr = root.join("asr/model.gguf");
+        let projector = root.join("asr/projector.gguf");
+        let mt = root.join("mt/model.gguf");
+        let first = lock_parents(&[&asr]).unwrap();
+        let combined = lock_parents(&[&asr, &projector, &mt]).unwrap();
+        assert_eq!(combined.len(), first.len() + 1);
+        assert!(matches!(lock_parents(&[&asr, Path::new("relative.gguf")]),
+            Err(Error::LibraryIdentityMismatch)));
+        let missing = root.join("missing/model.gguf");
+        assert!(matches!(lock_parents(&[&asr, &missing]), Err(Error::LibraryUnavailable)));
+        drop(first);
+        drop(combined);
         std::fs::remove_dir_all(root).unwrap();
     }
 
