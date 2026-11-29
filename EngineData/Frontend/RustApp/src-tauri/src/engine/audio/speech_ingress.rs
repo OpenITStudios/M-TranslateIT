@@ -198,6 +198,7 @@ impl SpeechIngress {
             return Some("silero:capture_rate_changed".to_string());
         }
         self.fault.lock().map(|f| f.clone()).unwrap_or(Some("silero:fault_poisoned".to_string()))
+            .or_else(|| (!self.running()).then(|| "silero:worker_not_running".to_string()))
     }
 
     pub fn dropped_callbacks(&self) -> u64 { self.queue.dropped_callbacks() }

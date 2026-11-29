@@ -131,7 +131,9 @@ pub fn start_live_capture_runtime(
     let capture_session_id = session.session_id.clone();
     let capture_generation = session.generation;
     let finalized_outbound_enabled = session.owner_id == APPLICATION_MEETING_OWNER_ID;
-    let capture_thread = thread::spawn(move || {
+    let capture_thread = match thread::Builder::new()
+        .name("translateit-live-microphone-capture".into())
+        .spawn(move || {
         if let Err(error) = run_capture_thread(
             thread_frames,
             thread_errors,
@@ -144,7 +146,11 @@ pub fn start_live_capture_runtime(
         ) {
             let _ = ready_tx.send(Err(error));
         }
-    });
+    }) {
+        Ok(thread) => thread,
+        Err(error) => return blocked_start("live_capture:thread_spawn_failed",
+            &format!("Microphone capture thread could not start: {error}")),
+    };
 
     // Own the thread before awaiting device readiness. On a failed/late device
     // open, a still-running child remains in the canonical capture store.
@@ -189,6 +195,10 @@ pub fn start_live_capture_runtime(
     runtime.channels = ready.channels;
     runtime.sample_format = ready.sample_format;
     runtime.started_unix_ms = ready.started_unix_ms;
+    if !capture_owner_running(&runtime) {
+        return finish_failed_live_capture_start(&mut guard, runtime,
+            "live_capture:thread_not_running", "Microphone capture exited during startup.");
+    }
     *guard = Some(runtime);
     let status = build_status_from_guard(guard.as_ref());
 
@@ -205,6 +215,11 @@ pub fn start_live_capture_runtime(
     }
 }
 
+fn capture_owner_running(owner: &LiveCaptureRuntime) -> bool {
+    !owner.cleanup_pending && !owner.join_failed
+        && owner.capture_thread.as_ref().is_some_and(|thread| !thread.is_finished())
+}
+
 // Observe the exact required capture owner without waiting on teardown.
 pub(crate) fn meeting_capture_owner_healthy(session_id: &str) -> Option<bool> {
     let guard = match LIVE_CAPTURE_RUNTIME.get_or_init(|| Mutex::new(None)).try_lock() {
@@ -214,8 +229,7 @@ pub(crate) fn meeting_capture_owner_healthy(session_id: &str) -> Option<bool> {
     };
     Some(guard.as_ref().is_some_and(|owner| {
         owner.owner_id == APPLICATION_MEETING_OWNER_ID && owner.session_id == session_id
-            && !owner.cleanup_pending && !owner.join_failed
-            && owner.capture_thread.as_ref().is_some_and(|thread| !thread.is_finished())
+            && capture_owner_running(owner)
     }))
 }
 
@@ -627,8 +641,9 @@ fn build_status_with_capture_health(
                 .ok()
                 .map(|guard| guard.clone())
                 .unwrap_or_default();
+            let running = capture_owner_running(runtime);
             LiveCaptureStatusReport {
-                stream_active: !runtime.cleanup_pending,
+                stream_active: running,
                 owner_id: Some(runtime.owner_id.clone()),
                 session_id: Some(runtime.session_id.clone()),
                 device_name: runtime.device_name.clone(),
@@ -644,11 +659,15 @@ fn build_status_with_capture_health(
                 pcm_drop_count,
                 blocker: if runtime.cleanup_pending {
                     "live_capture:cleanup_pending".to_string()
+                } else if !running {
+                    "live_capture:thread_not_running".to_string()
                 } else {
                     speech_fault.unwrap_or_default()
                 },
                 note: if runtime.cleanup_pending {
                     "Microphone capture or speech detector cleanup is unconfirmed. The previous owner is reserved; Retry Stop before Start.".to_string()
+                } else if !running {
+                    "Microphone capture thread is not running. Stop the current owner before restarting.".to_string()
                 } else {
                     format!(
                     "Live microphone stream is active. age_ms={}, sample_rate_hz={}, channels={}. Rolling audio remains preview-capable; finalized output production is scoped to the application Meeting owner.",
@@ -750,7 +769,8 @@ mod tests {
 
     #[test]
     fn capture_status_separates_native_errors_from_pcm_loss() {
-        let runtime = capture_fixture(None);
+        let (release, wait) = mpsc::channel::<()>();
+        let mut runtime = capture_fixture(Some(thread::spawn(move || { let _ = wait.recv(); })));
         let status = build_status_with_capture_health(Some(&runtime), 3, None);
         assert_eq!(status.callback_error_count, 0, "PCM loss is not a native stream error");
         assert_eq!(status.latest_callback_error, None);
@@ -763,6 +783,11 @@ mod tests {
         assert_eq!(status.latest_callback_error.as_deref(), Some("native stream error"));
         assert_eq!(status.pcm_drop_count, 3);
         assert_eq!(status.blocker, "silero:pcm_poisoned");
+        release.send(()).unwrap();
+        runtime.capture_thread.take().unwrap().join().unwrap();
+        let stopped = build_status_with_capture_health(Some(&runtime), 3, None);
+        assert!(!stopped.stream_active);
+        assert_eq!(stopped.blocker, "live_capture:thread_not_running");
         assert_eq!(build_status_with_capture_health(None, 3, None).pcm_drop_count, 0);
     }
 

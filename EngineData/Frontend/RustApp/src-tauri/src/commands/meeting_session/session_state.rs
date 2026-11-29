@@ -171,6 +171,26 @@ pub(super) fn current_incoming_status() -> MeetingIncomingRuntimeStatus {
             status.capture_active = capture_matches_session && capture.stream_active;
             status.suppressed = capture_matches_session && capture.suppression_active;
         }
+        // Preserve explicit disabled/cleanup states. An ended owner is a
+        // confirmed optional failure, not a required outbound failure.
+        if capture_matches_session && !capture.stream_active
+            && !matches!(status.stage.as_str(), "disabled" | "cleanup_incomplete" | "starting")
+            && capture.blocker == "meeting_sound:thread_not_running"
+        {
+            status.degraded = true;
+            status.stage = "degraded".into();
+            status.blocker = capture.blocker.clone();
+            status.note = "Meeting Sound capture stopped. Incoming captions are unavailable; outbound remains independent.".into();
+        } else if capture_matches_session && capture.stream_active
+            && matches!(status.stage.as_str(), "listening" | "transcribing" | "translating")
+            && status.session_id.as_deref().is_some_and(|id|
+                super::consumer_runtime::incoming_consumer_healthy(id) == Some(false))
+        {
+            status.degraded = true;
+            status.stage = "degraded".into();
+            status.blocker = "meeting_incoming:consumer_not_running".into();
+            status.note = "Incoming consumer stopped. Incoming captions are unavailable; outbound remains independent.".into();
+        }
         if capture_matches_session && capture.stream_active
             && (capture.callback_error_count > 0 || !capture.blocker.is_empty())
         {

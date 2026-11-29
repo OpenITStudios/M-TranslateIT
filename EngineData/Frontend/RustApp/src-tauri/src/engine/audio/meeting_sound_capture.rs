@@ -144,10 +144,12 @@ pub fn start_meeting_sound_capture_runtime(
     if let Some(runtime) = guard.as_ref() {
         let status = build_status_from_guard(Some(runtime));
         return MeetingSoundCaptureStartReport {
-            ok: runtime.session_id == session_id && !runtime.cleanup_pending,
+            ok: runtime.session_id == session_id && capture_owner_running(runtime),
             status,
             message: if runtime.cleanup_pending {
                 "Meeting Sound capture cleanup is pending; Retry Stop before starting another session.".to_string()
+            } else if runtime.session_id == session_id && !capture_owner_running(runtime) {
+                "Meeting Sound capture thread is not running. Stop the current owner before restarting.".to_string()
             } else if runtime.session_id == session_id {
                 "Meeting Sound loopback capture is already active for this Meeting session."
                     .to_string()
@@ -240,6 +242,10 @@ pub fn start_meeting_sound_capture_runtime(
     runtime.channels = ready.channels;
     runtime.sample_format = ready.sample_format;
     runtime.started_unix_ms = ready.started_unix_ms;
+    if !capture_owner_running(&runtime) {
+        return finish_failed_meeting_sound_start(&mut guard, runtime,
+            "meeting_sound:thread_not_running", "Meeting Sound capture exited during startup.");
+    }
     *guard = Some(runtime);
 
     MeetingSoundCaptureStartReport {
@@ -650,6 +656,11 @@ fn select_output_device(host: &cpal::Host) -> Result<cpal::Device, String> {
         .ok_or_else(|| "No Windows default Meeting Sound output endpoint was found.".to_string())
 }
 
+fn capture_owner_running(owner: &MeetingSoundCaptureRuntime) -> bool {
+    !owner.cleanup_pending && !owner.join_failed
+        && owner.capture_thread.as_ref().is_some_and(|thread| !thread.is_finished())
+}
+
 fn build_status_from_guard(runtime: Option<&MeetingSoundCaptureRuntime>) -> MeetingSoundCaptureStatus {
     build_status_with_capture_health(
         runtime,
@@ -671,8 +682,9 @@ fn build_status_with_capture_health(
                 .ok()
                 .map(|guard| guard.clone())
                 .unwrap_or_default();
+            let running = capture_owner_running(runtime);
             MeetingSoundCaptureStatus {
-                stream_active: !runtime.cleanup_pending,
+                stream_active: running,
                 session_id: Some(runtime.session_id.clone()),
                 device_name: runtime.device_name.clone(),
                 sample_rate_hz: (runtime.sample_rate_hz != 0).then_some(runtime.sample_rate_hz),
@@ -689,11 +701,15 @@ fn build_status_with_capture_health(
                 pcm_drop_count,
                 blocker: if runtime.cleanup_pending {
                     "meeting_sound:cleanup_pending".to_string()
+                } else if !running {
+                    "meeting_sound:thread_not_running".to_string()
                 } else {
                     speech_fault.unwrap_or_default()
                 },
                 note: if runtime.cleanup_pending {
                     "Meeting Sound thread exit is unconfirmed; old session ownership remains reserved until Retry Stop succeeds.".to_string()
+                } else if !running {
+                    "Meeting Sound capture thread is not running. Optional incoming audio is unavailable.".to_string()
                 } else {
                     "Meeting Sound capture owns one Windows output-loopback stream for the current Meeting session. Actual device audio and suppression behavior require Windows runtime proof.".to_string()
                 },
@@ -797,8 +813,9 @@ mod isolation_tests {
     fn capture_status_separates_native_errors_from_pcm_loss() {
         use super::*;
         let (stop_tx, _) = mpsc::channel();
-        let runtime = MeetingSoundCaptureRuntime {
-            stop_tx, capture_thread: None, cleanup_pending: false, join_failed: false,
+        let (release, wait) = mpsc::channel::<()>();
+        let mut runtime = MeetingSoundCaptureRuntime {
+            stop_tx, capture_thread: Some(thread::spawn(move || { let _ = wait.recv(); })), cleanup_pending: false, join_failed: false,
             session_id: "incoming-test".into(),
             device_name: None, sample_rate_hz: 48_000, channels: 1, sample_format: "f32".into(),
             started_unix_ms: current_unix_ms(), frames_received: Arc::new(AtomicU64::new(48_000)),
@@ -818,6 +835,11 @@ mod isolation_tests {
         assert_eq!(status.latest_callback_error.as_deref(), Some("native loopback error"));
         assert_eq!(status.pcm_drop_count, 4);
         assert_eq!(status.blocker, "silero:pcm_poisoned");
+        release.send(()).unwrap();
+        runtime.capture_thread.take().unwrap().join().unwrap();
+        let stopped = build_status_with_capture_health(Some(&runtime), 4, None);
+        assert!(!stopped.stream_active);
+        assert_eq!(stopped.blocker, "meeting_sound:thread_not_running");
         assert_eq!(build_status_with_capture_health(None, 4, None).pcm_drop_count, 0);
     }
 
