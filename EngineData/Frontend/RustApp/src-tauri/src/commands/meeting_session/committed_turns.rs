@@ -276,6 +276,12 @@ impl MeetingCommittedTurnStore {
         {
             return None;
         }
+        // A terminal delivery transition may occur while MT is still
+        // pending (mute, source switch, or an unavailable route). Retire
+        // that exact translation too; completed text remains untouched.
+        if terminal_delivery_state(Some(delivery_state)) && turn.translation_state == "pending" {
+            turn.translation_state = "failed".into();
+        }
         turn.delivery_state = Some(delivery_state.to_string());
         turn.updated_unix_ms = now_unix_ms;
         let archived = turn.clone();
@@ -1107,6 +1113,26 @@ mod tests {
         assert_eq!(turn.translated_text, "Mohon konfirmasi");
         assert_eq!(turn.source_text, "Please confirm");
         assert!(store.finish_translation_at("s1", 5, None, 31, "incoming", None, 5_004).is_none());
+    }
+
+    #[test]
+    fn terminal_outbound_delivery_retires_pending_translation_without_losing_source() {
+        for terminal in ["interrupted", "output_failed"] {
+            let mut store = MeetingCommittedTurnStore::new("s1");
+            assert!(store.commit_at(
+                "s1", 1, Some(7), 51, "you", "id", "en",
+                "Tunggu sebentar", "", Some("translating"), Some(timing(1)), 1_000,
+            ).is_some());
+            let archived = store.update_delivery_state_at("s1", 7, 1, 51, terminal, 1_010).unwrap();
+            assert_eq!(archived.translation_state, "failed");
+            assert_eq!(archived.source_text, "Tunggu sebentar");
+            assert!(archived.translated_text.is_empty());
+            assert_eq!(archived.delivery_state.as_deref(), Some(terminal));
+            assert!(store.finish_translation_at(
+                "s1", 1, Some(7), 51, "you", Some("Wait a moment"), 1_020,
+            ).is_none());
+            assert_eq!(store.turns.front().unwrap().translation_state, "failed");
+        }
     }
 
     #[test]

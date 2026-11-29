@@ -344,6 +344,19 @@ test("finalization checks only the required signal and clipping evidence before 
   assert.doesNotMatch(check, /frame_metrics\(|AudioEvidenceReport::from_samples/);
 });
 
+test("revoked incoming and terminal outbound retire pending translations", () => {
+  const incoming = source("src-tauri/src/commands/meeting_session/incoming_pipeline.rs");
+  const mt = incoming.slice(incoming.indexOf("fn translate_and_commit_incoming_transcript("), incoming.indexOf("pub(super) fn drain_due_deferred_incoming("));
+  const checks = [...mt.matchAll(/if !incoming_session_is_eligible\(session_id\) \{[\s\S]*?finish_meeting_turn_translation\(\s*session_id, event_sequence, None, utterance_id, "incoming", None,\s*\);\s*return false;\s*\}/g)];
+  assert.equal(checks.length, 2);
+  const call = mt.indexOf("let translation = send_helper_meeting_translation(");
+  assert.ok(checks[0].index < call && checks[1].index > call);
+  const turns = source("src-tauri/src/commands/meeting_session/committed_turns.rs");
+  const delivery = turns.slice(turns.indexOf("fn update_delivery_state_at("), turns.indexOf("fn begin_playback_at("));
+  assert.match(delivery, /if terminal_delivery_state\(Some\(delivery_state\)\) && turn.translation_state == "pending" \{\s*turn.translation_state = "failed".into\(\)/);
+  assert.match(turns, /fn terminal_outbound_delivery_retires_pending_translation_without_losing_source/);
+});
+
 test("terminal translation shares one validated promotion and preserves lane-specific deferral", () => {
   const turns = source("src-tauri/src/commands/meeting_session/committed_turns.rs");
   const incoming = source("src-tauri/src/commands/meeting_session/incoming_pipeline.rs");

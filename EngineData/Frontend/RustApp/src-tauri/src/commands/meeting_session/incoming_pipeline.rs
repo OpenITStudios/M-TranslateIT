@@ -207,6 +207,12 @@ fn translate_and_commit_incoming_transcript(
     let MeetingTurnIdentity { session_id, event_sequence, utterance_id, .. } = turn;
     // A deferred transcript can outlive the earlier ASR admission.
     if !incoming_session_is_eligible(session_id) {
+        // The exact committed source may still belong to a Live Meeting
+        // whose optional lane was disabled. Retire its pending translation.
+        // After Stop, the canonical Stop interruption owns finalization.
+        let _ = finish_meeting_turn_translation(
+            session_id, event_sequence, None, utterance_id, "incoming", None,
+        );
         return false;
     }
     if !super::local_translated_meeting_route_admitted() {
@@ -233,6 +239,12 @@ fn translate_and_commit_incoming_transcript(
         transcript.as_ref(), &source_language, &target_language, deferred_deadline, None,
     );
     if !incoming_session_is_eligible(session_id) {
+        // The exact committed source may still belong to a Live Meeting
+        // whose optional lane was disabled. Retire its pending translation.
+        // After Stop, the canonical Stop interruption owns finalization.
+        let _ = finish_meeting_turn_translation(
+            session_id, event_sequence, None, utterance_id, "incoming", None,
+        );
         return false;
     }
     if record_deferred_expiration(&translation) {
