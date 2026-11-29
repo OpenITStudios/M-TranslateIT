@@ -313,7 +313,7 @@ fn send_worker_task_inner(task: &str, mut payload: RequestPayload<'_>, input: Op
     let admitted = if slot.is_some() {
         slot.as_mut().expect("existing transaction permit").advance_stage()
     } else {
-        acquire_scoped_helper_task_permit(priority, wait_generation, deferred_deadline)
+        acquire_scoped_helper_task_permit(priority, wait_generation, deferred_deadline, source_epoch)
             .map(|permit| { *slot = Some(permit); })
     };
     match admitted {

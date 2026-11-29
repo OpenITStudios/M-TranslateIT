@@ -157,6 +157,7 @@ pub fn set_output_muted(generation: u64, muted: bool) -> Result<(), &'static str
     {
         return Err("meeting_mute:source_generation_unavailable");
     }
+    let mut translated_revoked = false;
     if muted {
         if !MUTED.swap(true, Ordering::AcqRel) {
             if ACTIVE.load(Ordering::Acquire) {
@@ -165,6 +166,7 @@ pub fn set_output_muted(generation: u64, muted: bool) -> Result<(), &'static str
                     return Err(error);
                 }
             } else {
+                translated_revoked = true;
                 if SOURCE_EPOCH.fetch_update(Ordering::AcqRel, Ordering::Acquire, |epoch| epoch.checked_add(1)).is_err() {
                     SOURCE_EPOCH.store(0, Ordering::Release);
                     return Err("meeting_mute:source_epoch_exhausted");
@@ -174,6 +176,12 @@ pub fn set_output_muted(generation: u64, muted: bool) -> Result<(), &'static str
         state.clear();
     } else {
         MUTED.store(false, Ordering::Release);
+    }
+    drop(state);
+    // Publish revocation before waking the existing Condvar. The scheduler
+    // reads only atomics, and the PCM owner lock is no longer held.
+    if translated_revoked {
+        crate::commands::helper_bridge_runtime::wake_revoked_scheduler_waiters();
     }
     Ok(())
 }

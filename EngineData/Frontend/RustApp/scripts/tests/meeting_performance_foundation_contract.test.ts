@@ -114,7 +114,7 @@ test("finalized Meeting PCM enters the existing scheduler and only native infere
   assert.doesNotMatch(incoming, /utterance\.clone\(|drop\(utterance\.frame\)/);
   assert.doesNotMatch(outbound, /utterance\.clone\(|drop\(utterance\.frame\)/);
   const inner = transport.indexOf("fn send_worker_task_inner(");
-  const permit = transport.indexOf("acquire_scoped_helper_task_permit(priority, wait_generation, deferred_deadline)", inner);
+  const permit = transport.indexOf("acquire_scoped_helper_task_permit(priority, wait_generation, deferred_deadline, source_epoch)", inner);
   const defer = transport.indexOf("return incoming_deferred_response", permit);
   const nativeDispatch = transport.indexOf("return native::dispatch(", defer);
   const metadata = transport.indexOf("return native::control(", nativeDispatch);
@@ -128,7 +128,7 @@ test("finalized Meeting PCM enters the existing scheduler and only native infere
   assert.doesNotMatch(native, /acquire_helper_task_permit\(|\.samples\.clone\(|write_finalized_.*_wav/);
   assert.match(native, /pcm\.utterance\.borrow_mut\(\)\.take\(\)/);
   assert.match(native, /condition_asr_pcm\(&mut samples, pcm\.noise_suppression_enabled\)/);
-  assert.match(native, /drop\(host\);[\s\S]*?let result = pending\.wait_output\(\);/);
+  assert.match(native, /drop\(host\);[\s\S]*?let result = if source_epoch\.is_some\(\) \{[\s\S]*?pending\.wait_output_with_cancel\(&source_revoked\)[\s\S]*?else \{\s*pending\.wait_output\(\)/);
   assert.match(native, /host\.generation_token != bridge_generation/);
   assert.match(outbound, /asr_wall_ms\.saturating_sub\(timing\.metrics\.audio_prepare_ms\)/);
 });
@@ -177,6 +177,18 @@ test("native output cancellation wakes the existing completion channel", () => {
   const legacy = output.slice(output.indexOf("pub fn deliver_meeting_output_wav("), output.indexOf("fn deliver_meeting_output_inner("));
   assert.match(legacy, /let Some\(epoch\) = original_voice_pcm::translated_epoch\(generation\) else/);
   assert.match(legacy, /MeetingAudioInput::Path\(source_audio_path\), selected_output_device, generation, Some\(epoch\)/);
+});
+
+test("outbound source revocation wakes scheduler admission without releasing another owner", () => {
+  const scheduler = source("src-tauri/src/commands/helper_bridge_runtime/scheduler.rs");
+  const pcm = source("src-tauri/src/engine/audio/original_voice_pcm.rs");
+  const wait = scheduler.slice(scheduler.indexOf("fn acquire_scoped_permit_with_deadline("), scheduler.indexOf("pub(crate) fn try_acquire_idle_diagnostic_permit("));
+  assert.match(wait, /let scope_revoked = \|\| generation\.is_some_and[\s\S]*?runtime_generation_matches_epoch\(generation\)[\s\S]*?source_epoch\.is_some_and[\s\S]*?translated_epoch_matches\(generation, epoch\)/);
+  assert.equal((wait.match(/if scope_revoked\(\)/g) ?? []).length, 2);
+  assert.match(wait, /if scope_revoked\(\) \{\s*if registered \{\s*scheduler_waiting_decrement[\s\S]*?wake\.notify_all\(\)[\s\S]*?return Err\(SCHEDULER_SCOPE_REVOKED/);
+  const mute = pcm.slice(pcm.indexOf("pub fn set_output_muted("), pcm.indexOf("fn advance_original_capture_revision("));
+  assert.match(mute, /SOURCE_EPOCH\.fetch_update[\s\S]*?drop\(state\);[\s\S]*?if translated_revoked \{\s*crate::commands::helper_bridge_runtime::wake_revoked_scheduler_waiters\(\)/);
+  assert.match(scheduler, /fn muted_source_waiter_releases_priority_without_releasing_active_permit/);
 });
 
 test("outbound transaction retains one admission across stages and releases before playback", () => {
