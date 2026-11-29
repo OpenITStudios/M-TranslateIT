@@ -38,7 +38,7 @@ use session_state::{incoming_lane_enabled, OutboundTimingContext};
 // One source of truth for admitting the Local outbound Meeting route.
 // Retired Codex preferences and unverified settings cannot grant ASR/MT/TTS
 // or playback authority; do not implicitly migrate them or add a second owner.
-fn local_translated_route_for_admission(
+pub(super) fn local_translated_route_for_admission(
     admission: crate::engine::settings::MeetingEngineAdmission,
 ) -> bool {
     admission == crate::engine::settings::MeetingEngineAdmission::Local
@@ -46,11 +46,6 @@ fn local_translated_route_for_admission(
 
 pub(super) fn local_translated_meeting_route_admitted() -> bool {
     local_translated_route_for_admission(crate::engine::meeting_engine_admission())
-}
-
-pub(super) fn translated_route_settings_unverified() -> bool {
-    crate::engine::meeting_engine_admission()
-        == crate::engine::settings::MeetingEngineAdmission::Unverified
 }
 
 // Settings mutations reuse the canonical Start/Stop guard; no new owner.

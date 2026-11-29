@@ -14,10 +14,12 @@ fn helper_state_allows_start(state: &str) -> bool {
 // accidentally warm the native AI runtime for a retired or unverified engine preference.
 // Explicit My Voice worker operations retain their independent ownership.
 fn require_local_outbound_setup() -> Result<(), IntentOutcome> {
-    if meeting_session::local_translated_meeting_route_admitted() {
+    let admission = crate::engine::meeting_engine_admission();
+    if meeting_session::local_translated_route_for_admission(admission) {
         Ok(())
     } else {
-        let settings_unverified = meeting_session::translated_route_settings_unverified();
+        let settings_unverified =
+            admission == crate::engine::settings::MeetingEngineAdmission::Unverified;
         Err(outcome(
             false,
             if settings_unverified { "settings_unverified" } else { "engine_not_admitted" }.to_string(),
@@ -127,21 +129,16 @@ fn fix_setup() -> IntentOutcome {
     if let Err(blocked) = require_local_outbound_setup() {
         return blocked;
     }
-    let helper = helper_bridge::get_helper_bridge_status();
-    if helper_state_allows_start(&helper.state) {
-        let started = helper_bridge::start_helper_bridge();
-        if !started.ok {
-            return outcome(false, started.state, started.message);
-        }
-    } else if helper.state != "ready" {
+    // The readiness owner already checks runtime ownership, observes the
+    // helper, starts it if allowed, and verifies the required AI path.
+    let readiness = runtime::verify_required_outbound_ai_readiness();
+    if readiness.runtime_claim == "functional_readiness_check_helper_not_ready" {
         return outcome(
             false,
             "helper_unavailable".to_string(),
             "Setup still needs attention because the local helper is unavailable.".to_string(),
         );
     }
-
-    let readiness = runtime::verify_required_outbound_ai_readiness();
     outcome(readiness.ok, readiness.state, readiness.message)
 }
 

@@ -74,7 +74,7 @@ test("Codex preflight has no fake Local readiness or local helper probe", () => 
 
 test("all Start and Original-to-TranslateIT paths reject unverified Codex before local models", () => {
   const start = lifecycle.slice(lifecycle.indexOf("fn start_meeting_impl("));
-  const guard = start.indexOf('!super::local_translated_meeting_route_admitted()');
+  const guard = start.indexOf('!super::local_translated_route_for_admission(admission)');
   const helperRecovery = start.indexOf('recover_helper_after_meeting_stop_if_needed()');
   assert.ok(guard >= 0 && helperRecovery > guard, "must block before local helper recovery");
   assert.match(start, /codex_voice_not_admitted/);
@@ -95,11 +95,13 @@ test("P11 uses one Meeting-local engine admission gate, never a Codex diagnostic
   assert.match(meeting, /fn only_the_installed_local_translation_route_can_run_existing_ai_pipeline/);
   assert.match(preflight, /super::local_translated_route_for_admission\(admission\)/);
   assert.doesNotMatch(preflight, /codex_gateway::|connect_codex_gateway\(/);
-  for (const owner of [lifecycle, switching, consumer, outbound, committed, playback]) {
+  assert.match(lifecycle, /super::local_translated_route_for_admission\(admission\)/);
+  assert.doesNotMatch(lifecycle, /codex_gateway::|connect_codex_gateway\(/);
+  for (const owner of [switching, consumer, outbound, committed, playback]) {
     assert.match(owner, /super::local_translated_meeting_route_admitted\(\)/);
     assert.doesNotMatch(owner, /codex_gateway::|connect_codex_gateway\(/);
   }
-  assert.match(lifecycle, /if !original_requested && !super::local_translated_meeting_route_admitted\(\)/);
+  assert.match(lifecycle, /if !original_requested \{[\s\S]*?let admission = crate::engine::meeting_engine_admission\(\);\s*if !super::local_translated_route_for_admission\(admission\)/);
   assert.match(preflight, /meeting_session:codex_voice_not_admitted/);
   assert.match(switching, /Original Microphone stays active/);
 });
@@ -193,7 +195,7 @@ test("P12 checks the persisted engine before direct native Meeting route prepara
 
 test("P12 guards alternate native setup intents from hidden Local worker bootstrap", () => {
   assert.match(nativeIntents, /fn require_local_outbound_setup\(\) -> Result<\(\), IntentOutcome>/);
-  assert.match(nativeIntents, /meeting_session::local_translated_meeting_route_admitted\(\)/);
+  assert.match(nativeIntents, /meeting_session::local_translated_route_for_admission\(admission\)/);
   assert.match(nativeIntents, /"engine_not_admitted"/);
   const check = nativeIntents.slice(
     nativeIntents.indexOf('"check_readiness" => {'),
@@ -209,15 +211,24 @@ test("P12 guards alternate native setup intents from hidden Local worker bootstr
   assert.ok(ensure.indexOf("require_local_outbound_setup()") < ensure.indexOf("helper_bridge::start_helper_bridge()"));
   const repair = nativeIntents.slice(nativeIntents.indexOf("fn fix_setup()"));
   assert.ok(repair.indexOf("require_local_outbound_setup()") >= 0);
-  assert.ok(repair.indexOf("require_local_outbound_setup()") < repair.indexOf("helper_bridge::start_helper_bridge()"));
+  assert.ok(repair.indexOf("require_local_outbound_setup()") < repair.indexOf("runtime::verify_required_outbound_ai_readiness()"));
+  assert.doesNotMatch(repair, /helper_bridge::get_helper_bridge_status\(\)|helper_bridge::start_helper_bridge\(\)/);
+  const readiness = nativeMeetingStart.slice(
+    nativeMeetingStart.indexOf("pub fn verify_required_outbound_ai_readiness()"),
+    nativeMeetingStart.indexOf("fn admit_meeting_start()"),
+  );
+  assert.ok(readiness.indexOf("runtime_state.has_active_session") < readiness.indexOf("helper_bridge::start_helper_bridge()"));
+  assert.match(readiness, /functional_readiness_check_helper_not_ready/);
+  assert.match(repair, /readiness\.runtime_claim == "functional_readiness_check_helper_not_ready"/);
+  assert.match(repair, /"helper_unavailable"/);
   // Explicit worker recovery remains a distinct user action; it is not a
   // Codex Meeting fallback or an automatic bootstrap.
   assert.match(nativeIntents, /"retry_blocked_worker" => retry_blocked_worker\(\)/);
 });
 
 test("P12 preserves Original Microphone and limits incoming AI to the admitted Local engine", () => {
-  assert.match(lifecycle, /if !original_requested && !super::local_translated_meeting_route_admitted\(\)/);
-  assert.match(lifecycle, /let original_eligible = preflight.microphone_ready && preflight.meeting_route_ready/);
+  assert.match(lifecycle, /if !original_requested \{[\s\S]*?let admission = crate::engine::meeting_engine_admission\(\);\s*if !super::local_translated_route_for_admission\(admission\)/);
+  assert.match(lifecycle, /let eligible = if original_requested \{\s*preflight\.microphone_ready && preflight\.meeting_route_ready\s*&& !transient_stop_cleanup_pending\(\)\s*\} else \{\s*preflight\.start_eligible\s*\}/);
   assert.match(meetingPage, /currentSource === "original" && !meeting.hasSession/);
   assert.match(quickAccess, /choice === "original" \|\| meeting.preflight.start_eligible/);
   for (const [owner, dispatchName] of [
@@ -287,7 +298,14 @@ test("P14 serialized settings saves cannot race canonical Meeting Start or silen
   assert.match(device, /let _meeting_transition = match super::meeting_session::try_settings_mutation_guard\(\)/);
   assert.match(device, /let \(current, admission\) = engine::runtime_settings::load_settings_with_admission\(\);\s*if admission == MeetingEngineAdmission::Unverified/);
   assert.match(device, /if runtime_session_owns_audio_resources\(\)/);
-  assert.match(meeting, /pub\(super\) fn translated_route_settings_unverified\(\)/);
+  const startup = lifecycle.slice(lifecycle.indexOf("fn start_meeting_impl("), lifecycle.indexOf("pub(super) fn stop_meeting_translation_impl("));
+  const guard = startup.slice(startup.indexOf("if !original_requested {"), startup.indexOf("recover_helper_after_meeting_stop_if_needed()"));
+  const setup = nativeIntents.slice(nativeIntents.indexOf("fn require_local_outbound_setup("), nativeIntents.indexOf("pub fn dispatch("));
+  for (const decision of [guard, setup]) {
+    assert.equal((decision.match(/crate::engine::meeting_engine_admission\(\)/g) ?? []).length, 1);
+    assert.match(decision, /admission == crate::engine::settings::MeetingEngineAdmission::Unverified/);
+  }
+  assert.doesNotMatch(meeting + lifecycle + nativeIntents, /translated_route_settings_unverified/);
   assert.match(preflight, /meeting_session:settings_unverified/);
   assert.match(lifecycle, /"settings_unverified"/);
   assert.match(nativeIntents, /"settings_unverified"/);

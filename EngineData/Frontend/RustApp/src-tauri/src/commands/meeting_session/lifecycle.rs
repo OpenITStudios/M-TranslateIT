@@ -457,23 +457,23 @@ fn start_meeting_impl(original_requested: bool) -> MeetingSessionActionResult {
         );
     }
 
-    if !original_requested && !super::local_translated_meeting_route_admitted() {
-        // Codex Voice is not admitted until authenticated audio-to-translation
-        // and included-usage entitlement are proven. Refuse BEFORE worker
-        // recovery, model preload, microphone ownership or VB-CABLE opening.
-        // No automatic fallback to the Local engine.
-        let settings_unverified = super::translated_route_settings_unverified();
-        return blocked_result(
-            if settings_unverified { "settings_unverified" } else { "codex_voice_not_admitted" },
-            if settings_unverified {
-                "Saved translation settings are unreadable or inconsistent. No Local AI was started. Reconfirm your translation engine in Settings.".to_string()
-            } else {
-                "Your saved Codex Voice preference is retired. No audio or AI runtime was started. Choose Local to use the offline engine.".to_string()
-            },
-        );
-    }
-
     if !original_requested {
+        // Classify both permission and denial from the same fresh disk read.
+        // No worker recovery, preload, or capture for an unadmitted engine.
+        let admission = crate::engine::meeting_engine_admission();
+        if !super::local_translated_route_for_admission(admission) {
+            let settings_unverified =
+                admission == crate::engine::settings::MeetingEngineAdmission::Unverified;
+            return blocked_result(
+                if settings_unverified { "settings_unverified" } else { "codex_voice_not_admitted" },
+                if settings_unverified {
+                    "Saved translation settings are unreadable or inconsistent. No Local AI was started. Reconfirm your translation engine in Settings.".to_string()
+                } else {
+                    "Your saved Codex Voice preference is retired. No audio or AI runtime was started. Choose Local to use the offline engine.".to_string()
+                },
+            );
+        }
+
         if let Err(message) = recover_helper_after_meeting_stop_if_needed() {
             return blocked_result(
                 "helper_recovery_failed",
@@ -495,9 +495,15 @@ fn start_meeting_impl(original_requested: bool) -> MeetingSessionActionResult {
         }
     }
     let (preflight, prepared_route) = build_preflight_with_route();
-    let original_eligible = preflight.microphone_ready && preflight.meeting_route_ready
-        && !transient_stop_cleanup_pending();
-    if !(if original_requested { original_eligible } else { preflight.start_eligible }) {
+    // Translated preflight already includes the current cleanup observation.
+    // Only Original needs its independent audio-only eligibility predicate.
+    let eligible = if original_requested {
+        preflight.microphone_ready && preflight.meeting_route_ready
+            && !transient_stop_cleanup_pending()
+    } else {
+        preflight.start_eligible
+    };
+    if !eligible {
         return MeetingSessionActionResult {
             ok: false,
             state: "blocked".to_string(),
