@@ -204,16 +204,17 @@ fn drain_session_jobs(
     queue: &mut VecDeque<DeferredIncomingJob>,
     session_id: &str,
 ) -> Vec<DeferredIncomingJob> {
-    let mut retained = VecDeque::with_capacity(queue.len());
     let mut removed = Vec::new();
-    while let Some(job) = queue.pop_front() {
+    // Visit each original entry once. Rotate surviving jobs through the
+    // existing deque, retaining its allocation and the survivors' FIFO order.
+    for _ in 0..queue.len() {
+        let Some(job) = queue.pop_front() else { break; };
         if job.session_id == session_id {
             removed.push(job);
         } else {
-            retained.push_back(job);
+            queue.push_back(job);
         }
     }
-    *queue = retained;
     removed
 }
 
@@ -221,22 +222,25 @@ pub(super) fn clear_deferred_incoming_queue_for_session(session_id: &str) -> Res
     if session_id.is_empty() {
         return Err("meeting_incoming:deferred_queue_session_missing".to_string());
     }
-    let mut guard = deferred_incoming_queue()
-        .lock()
-        .map_err(|_| "meeting_incoming:deferred_queue_lock_failed".to_string())?;
-    let removed = drain_session_jobs(&mut guard, session_id);
-    drop(guard);
-    for job in removed {
-        cleanup_deferred_incoming_job(job);
-    }
-    Ok(())
+    clear_deferred_incoming_jobs(Some(session_id))
 }
 
 pub(super) fn clear_deferred_incoming_queue() -> Result<(), String> {
+    clear_deferred_incoming_jobs(None)
+}
+
+// Only the existing explicit full-clear entrypoint may request None. Scoped
+// Stop/suppression validates its nonempty session before entering this owner.
+fn clear_deferred_incoming_jobs(session_id: Option<&str>) -> Result<(), String> {
     let mut guard = deferred_incoming_queue()
         .lock()
         .map_err(|_| "meeting_incoming:deferred_queue_lock_failed".to_string())?;
-    let removed: Vec<_> = guard.drain(..).collect();
+    let removed = match session_id {
+        Some(session_id) => drain_session_jobs(&mut guard, session_id),
+        None => guard.drain(..).collect(),
+    };
+    // Transcript retirement can take another owner lock. Never hold the
+    // deferred queue mutex while retiring a removed turn or dropping its PCM.
     drop(guard);
     for job in removed {
         cleanup_deferred_incoming_job(job);
@@ -290,6 +294,7 @@ mod tests {
             job("next", 3, "keep second", 12),
             job("previous", 4, "remove", 13),
         ]);
+        let original_capacity = pending.capacity();
         let removed = drain_session_jobs(&mut pending, "previous");
         assert_eq!(
             removed.iter().map(|item| item.event_sequence).collect::<Vec<_>>(),
@@ -304,6 +309,12 @@ mod tests {
         assert_eq!(pending.len(), 2, "retry Stop must be idempotent");
         assert!(drain_session_jobs(&mut pending, "absent").is_empty());
         assert_eq!(pending.len(), 2);
+        assert_eq!(pending.capacity(), original_capacity);
+        // A full match also retains the deque's bounded allocation.
+        let remaining = drain_session_jobs(&mut pending, "next");
+        assert_eq!(remaining.iter().map(|item| item.event_sequence).collect::<Vec<_>>(), vec![1, 3]);
+        assert!(pending.is_empty());
+        assert_eq!(pending.capacity(), original_capacity);
 
         // A late Stop can drop only the retired session's owned PCM.
         // Moving a job does not clone its potentially large sample buffer.
