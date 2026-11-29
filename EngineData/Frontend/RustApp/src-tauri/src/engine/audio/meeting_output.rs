@@ -11,7 +11,7 @@ pub(crate) use runtime::decode_quality_asr_pcm;
 
 pub(crate) use runtime::{
     deliver_meeting_output_open_wav_for_source, deliver_meeting_output_native_pcm_for_source,
-    MAX_DELIVERY_DEADLINE_MS,
+    MAX_DELIVERY_DEADLINE_MS, confirm_translated_output_released_for_source_switch,
     decode_functional_probe_asr_pcm,
     inactive_original_output_may_need_stop, finish_orphaned_original_output_without_session,
 };

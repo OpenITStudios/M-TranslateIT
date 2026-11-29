@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use crate::engine::audio::finalized_utterance::reset_finalized_outbound_speech_boundary;
 use crate::engine::audio::meeting_output::{
     cancel_meeting_output_for_generation, start_original_voice_output, stop_original_voice_output,
-    original_voice_output_healthy,
+    original_voice_output_healthy, confirm_translated_output_released_for_source_switch,
 };
 use crate::engine::audio::original_voice_pcm;
 use crate::engine::runtime_state::{
@@ -256,7 +256,9 @@ pub(super) fn set_source(requested: &str) -> MeetingAudioSourceActionResult {
     }
     // The previous translated source epoch is now invalid.
     super::wake_playback_waiters();
-    if !cancel_meeting_output_for_generation(generation) {
+    if !cancel_meeting_output_for_generation(generation)
+        || !confirm_translated_output_released_for_source_switch(generation)
+    {
         return require_stop(generation, "Translated output cancellation was not confirmed.");
     }
     if !still_live(generation, &session_id) {

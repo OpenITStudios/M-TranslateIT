@@ -110,6 +110,22 @@ test("unsafe output mode transitions require canonical Stop rather than fallback
   assert.match(source, /fn still_live\(generation: u64, session_id: &str\)/);
 });
 
+test("Original cutover waits for native translated stream release and rejects late admission", () => {
+  const source = read("src-tauri/src/commands/meeting_session/audio_source.rs");
+  const output = read("src-tauri/src/engine/audio/meeting_output_runtime.rs");
+  const cutover = source.slice(source.indexOf("let Ok(epoch) = original_voice_pcm::next_original_epoch"));
+  const revoke = cutover.indexOf("original_voice_pcm::begin(generation, epoch)");
+  const cancel = cutover.indexOf("cancel_meeting_output_for_generation(generation)");
+  const confirm = cutover.indexOf("confirm_translated_output_released_for_source_switch(generation)");
+  const start = cutover.indexOf("start_original_voice_output(");
+  assert.ok(revoke >= 0 && cancel > revoke && confirm > cancel && start > confirm);
+  assert.match(output, /fn install_cancel_control\([\s\S]*?cancel_control\(\)[\s\S]*?original_voice_pcm::is_original_active\(generation\)[\s\S]*?translated_epoch_matches\(generation, epoch\)[\s\S]*?delivery_already_active/);
+  assert.match(output, /drop\(stream\);\s*clear_cancel_control\(generation\)/);
+  assert.match(output, /fn clear_cancel_control[\s\S]*?\*guard = None;\s*MEETING_OUTPUT_RELEASED\.notify_all\(\)/);
+  assert.match(output, /MEETING_OUTPUT_RELEASED\.wait_timeout\(guard, remaining\)/);
+  assert.match(output, /wait_for_output_release\(generation, AUDIO_THREAD_STOP_WAIT_BUDGET\)/);
+});
+
 test("late consumer or playback thread cannot bypass Meeting Stop ownership", () => {
   const playback = read("src-tauri/src/commands/meeting_session/playback_runtime.rs");
   const outbound = read("src-tauri/src/commands/meeting_session/consumer_runtime.rs");

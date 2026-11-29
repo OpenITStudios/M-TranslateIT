@@ -3,11 +3,11 @@ use std::fs::File;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::engine::audio::device_selection::resolve_unique_named_device;
-use crate::engine::audio::original_voice_pcm;
+use crate::engine::audio::{original_voice_pcm, AUDIO_THREAD_STOP_WAIT_BUDGET};
 use crate::engine::audio::pcm::{output_i16, output_u16};
 use crate::engine::runtime_state::{runtime_generation_is_authoritative, runtime_generation_matches_epoch};
 
@@ -149,6 +149,8 @@ struct PreparedMeetingOutputDevice {
 
 static MEETING_OUTPUT_CANCEL_CONTROL: OnceLock<Mutex<Option<MeetingOutputCancelControl>>> =
     OnceLock::new();
+// Notification only: the existing control remains the sole stream owner.
+static MEETING_OUTPUT_RELEASED: Condvar = Condvar::new();
 static PREPARED_MEETING_OUTPUT_DEVICE: OnceLock<Mutex<Option<PreparedMeetingOutputDevice>>> =
     OnceLock::new();
 
@@ -545,7 +547,7 @@ pub fn probe_prepared_meeting_output_device_functionally(
 }
 
 fn install_cancel_control(
-    generation: u64, completion_tx: mpsc::SyncSender<Duration>,
+    generation: u64, source_epoch: Option<u64>, completion_tx: mpsc::SyncSender<Duration>,
 ) -> Result<Arc<AtomicBool>, String> {
     let mut guard = cancel_control()
         .lock()
@@ -555,6 +557,13 @@ fn install_cancel_control(
     // there was an output control for Stop to cancel.
     if !runtime_generation_is_authoritative(generation) {
         return Err("meeting_output:generation_not_authoritative".to_string());
+    }
+    // Source cutover and late admission are ordered by this same control
+    // mutex. A delivery that missed cancellation cannot open on Original.
+    if original_voice_pcm::is_original_active(generation)
+        || source_epoch.is_some_and(|epoch| !original_voice_pcm::translated_epoch_matches(generation, epoch))
+    {
+        return Err("meeting_output:source_switched".to_string());
     }
     // A cancelled stream still owns its control until its native stream is
     // dropped. Replacing it would let the old stream clear the new control
@@ -575,6 +584,7 @@ fn clear_cancel_control(generation: u64) {
     if let Ok(mut guard) = cancel_control().lock() {
         if guard.as_ref().map(|value| value.generation) == Some(generation) {
             *guard = None;
+            MEETING_OUTPUT_RELEASED.notify_all();
         }
     }
 }
@@ -600,6 +610,33 @@ pub fn cancel_meeting_output_for_generation(generation: u64) -> bool {
     // A full channel already contains a wake. Never block the Stop caller.
     let _ = control.completion_tx.try_send(Duration::ZERO);
     true
+}
+
+// Only source cutover waits here. Stop and Mute keep their prompt
+// cancellation signal; canonical Stop still verifies full playback join.
+fn wait_for_output_release(generation: u64, budget: Duration) -> bool {
+    let started = Instant::now();
+    let Ok(mut guard) = cancel_control().lock() else { return false; };
+    loop {
+        match guard.as_ref() {
+            None => return true,
+            Some(control) if control.generation != generation => return false,
+            Some(_) => {}
+        }
+        let remaining = budget.saturating_sub(started.elapsed());
+        if remaining.is_zero() { return false; }
+        let Ok((next, _)) = MEETING_OUTPUT_RELEASED.wait_timeout(guard, remaining) else {
+            return false;
+        };
+        guard = next;
+    }
+}
+
+pub(crate) fn confirm_translated_output_released_for_source_switch(generation: u64) -> bool {
+    // Called only after source epoch revocation and explicit cancellation.
+    // A cleared control means stream drop (or failed pre-stream admission)
+    // finished; never interpret the cancellation signal alone as release.
+    wait_for_output_release(generation, AUDIO_THREAD_STOP_WAIT_BUDGET)
 }
 
 // Native callbacks and explicit cancellation signal the same channel.
@@ -809,7 +846,7 @@ fn deliver_meeting_output_inner(
     let delivery_started_at = Instant::now();
     let delivery_started_unix_ms = current_unix_ms();
     let (completion_tx, completion_rx) = mpsc::sync_channel(1);
-    let cancel_requested = match install_cancel_control(generation, completion_tx.clone()) {
+    let cancel_requested = match install_cancel_control(generation, source_epoch, completion_tx.clone()) {
         Ok(value) => value,
         Err(blocker) => {
             return blocked(&blocker, false)
@@ -932,6 +969,7 @@ mod tests {
         prepare_output_samples, projected_unix_ms, MeetingAudioInput,
         stream_start_to_first_audio_ms, wait_for_output_completion, wait_for_output_tail,
         install_cancel_control, clear_cancel_control, cancel_meeting_output_for_generation,
+        wait_for_output_release,
         cancel_control, release_output_stream, signal_output_callback_failure,
         output_completion_blocker, write_playback_buffer, PlaybackCursor,
     };
@@ -1057,7 +1095,7 @@ mod tests {
         assert!(revoked.snapshot.is_some());
         assert!(cancel_meeting_output_for_generation(generation));
         assert_eq!(
-            install_cancel_control(generation, mpsc::sync_channel(1).0).unwrap_err(),
+            install_cancel_control(generation, None, mpsc::sync_channel(1).0).unwrap_err(),
             "meeting_output:generation_not_authoritative",
         );
         let _ = clear_runtime_session_state();
@@ -1074,21 +1112,47 @@ mod tests {
         let generation = started.snapshot.expect("Meeting generation").generation;
 
         let (tx, rx) = mpsc::sync_channel(1);
-        let old = install_cancel_control(generation, tx).expect("first delivery owns control");
+        let old = install_cancel_control(generation, None, tx).expect("first delivery owns control");
         assert!(cancel_meeting_output_for_generation(generation));
         assert!(old.load(Ordering::Acquire));
         assert_eq!(rx.try_recv(), Ok(Duration::ZERO), "Stop wakes delivery without a CPAL callback");
         assert_eq!(
-            install_cancel_control(generation, mpsc::sync_channel(1).0).unwrap_err(),
+            install_cancel_control(generation, None, mpsc::sync_channel(1).0).unwrap_err(),
             "meeting_output:delivery_already_active",
             "cancelled output must not allow a newer stream to overwrite its control",
         );
+        assert!(!wait_for_output_release(generation, Duration::ZERO),
+            "cancellation alone is not stream release");
         clear_cancel_control(generation);
+        assert!(wait_for_output_release(generation, Duration::ZERO));
         assert!(
-            install_cancel_control(generation, mpsc::sync_channel(1).0).is_ok(),
+            install_cancel_control(generation, None, mpsc::sync_channel(1).0).is_ok(),
             "released control permits another authorized delivery",
         );
         clear_cancel_control(generation);
+        let _ = clear_runtime_session_state();
+    }
+
+    #[test]
+    fn original_cutover_rejects_late_translated_control() {
+        use crate::engine::audio::original_voice_pcm;
+        use crate::engine::runtime_state::{
+            begin_application_meeting_session, clear_runtime_session_state,
+        };
+        let _serial = crate::engine::runtime_state::runtime_test_guard();
+        let _ = clear_runtime_session_state();
+        let generation = begin_application_meeting_session().snapshot.unwrap().generation;
+        original_voice_pcm::register_translated(generation).unwrap();
+        let epoch = original_voice_pcm::translated_epoch(generation).unwrap();
+        let original_epoch = original_voice_pcm::next_original_epoch(generation).unwrap();
+        original_voice_pcm::begin(generation, original_epoch).unwrap();
+        assert!(cancel_meeting_output_for_generation(generation));
+        assert!(wait_for_output_release(generation, Duration::ZERO));
+        assert_eq!(install_cancel_control(generation, Some(epoch), mpsc::sync_channel(1).0).unwrap_err(),
+            "meeting_output:source_switched");
+        assert_eq!(install_cancel_control(generation, None, mpsc::sync_channel(1).0).unwrap_err(),
+            "meeting_output:source_switched");
+        original_voice_pcm::stop(generation);
         let _ = clear_runtime_session_state();
     }
 
@@ -1122,7 +1186,7 @@ mod tests {
             .snapshot
             .expect("Meeting generation")
             .generation;
-        let _token = install_cancel_control(generation, mpsc::sync_channel(1).0).expect("control admitted");
+        let _token = install_cancel_control(generation, None, mpsc::sync_channel(1).0).expect("control admitted");
         let observed = Arc::new(AtomicBool::new(false));
         release_output_stream(
             StreamDropProbe {
