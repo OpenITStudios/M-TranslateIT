@@ -41,6 +41,7 @@ The brand and workspace header share `--ti-header-height: 60px` as their minimum
 - Use the existing `@lucide/svelte` icon family, typically 16–18px in controls, with consistent stroke and accessible button labels. Decorative icons use `aria-hidden`.
 - Align icon, label, badge and context-action columns consistently. Hover/focus/selected must not shift outer geometry.
 - Long names truncate with an accessible full value; no horizontal overflow or unreadable critical labels.
+- Settings panels reuse `ti-settings-panel`, `ti-settings-panel-head`, `ti-settings-panel-title`, `ti-settings-panel-body` and the group separator; use semantic surfaces and existing control heights. Heading icons are 18px; control and status icons 16px with 8px gaps. Native selects in `ti-settings-select-wrap` use a noninteractive centered chevron inset 16px, reverting to OS appearance in forced colors. No duplicate styling owner or additional dependency.
 
 ## Interaction and status
 

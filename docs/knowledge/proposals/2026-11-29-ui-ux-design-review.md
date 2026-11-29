@@ -13,6 +13,8 @@ lifecycle: ACTIVE
 
 ## 1. Status and continuity
 
+**Implementation increment 1:** shared Settings panel/select styling, Devices with Virtual Microphone and direct Noise Suppression authored; all original device/repair/engine gates retained. Voice Actor, navigation, General, Data and My Voice remain pending. Build, tests and native validation NOT_EXECUTED.
+
 - Accepted design direction: compact Discord-inspired shell, Settings navigation, simplified General, grouped Voice & Audio, Data/selective-delete design, My Voice under Setup, Voice Library landing and dedicated creation workspace.
 - Source already contains earlier shell, sidebar, meeting and Settings refinements; the last flat Settings layout was visually rejected. Prior source changes are not native acceptance.
 - Not implemented at baseline: final Settings restructure, Voice Actor panel, Setup route, General defaults, new storage partitions and selective management actions, revised My Voice UI. Existing runtime locks, no-cloud, CI and test holds remain.
@@ -91,7 +93,7 @@ Reference sources reviewed/discussed in this workstream:
 - [Voice Platform recording](https://github.com/innotelinc/voice-platform/blob/ddad510c8599a9969f411bc8af81a832ad183ca1/app/src/components/VoiceProfiles/AudioSampleRecording.tsx), [profile](https://github.com/innotelinc/voice-platform/blob/ddad510c8599a9969f411bc8af81a832ad183ca1/app/src/components/VoiceProfiles/ProfileCard.tsx), [samples](https://github.com/innotelinc/voice-platform/blob/ddad510c8599a9969f411bc8af81a832ad183ca1/app/src/components/VoiceProfiles/SampleList.tsx): state-specific controls and profile/sample split; reject auto microphone access on mount.
 - [ElevenLabs Professional Voice Cloning](https://elevenlabs.io/docs/eleven-creative/voices/voice-cloning/professional-voice-cloning), [Instant Voice Cloning](https://elevenlabs.io/docs/eleven-creative/voices/voice-cloning/instant-voice-cloning), [Voicebox](https://voicebox.sh/), Apple Personal Voice, Windows Sound Recorder, Fluent 2 and WCAG: workflow/visual inspiration, not installed dependencies or native proof. Verify current original publishers before further code adaptation.
 
-## 6. Latest My Voice refinement — written only, not rendered or visually approved
+## 6. Historical My Voice refinement — superseded by section 8
 
 Last Polished screenshot rejected for unbalanced left/right areas, detached top-right stepper, cramped support panel, scattered controls and footer. Keep two-column workspace foundation and library-first route. User said continue; save current proposed revision rather than declare acceptance.
 
@@ -122,3 +124,20 @@ Original 13 distinct currently available named previews, exact bytes, including 
 | [TranslateIT-My-Voice-Polished-Preview.html](./2026-11-29-ui-ux-previews/TranslateIT-My-Voice-Polished-Preview.html) | Latest actual HTML; recording composition still requires written revision below. |
 
 Git blob identity checked against mounted originals. Earlier assistant reports of Chromium rendering at specified viewports are historical preview reports, not independently rerun at checkpoint; no Svelte build, unit test, native Windows, actual microphone/training, release or CI executed. No UserData, private records or audio in this checkpoint. Keep existing test and execution holds.
+
+
+## 8. Final approved design amendments after the checkpoint (29 November)
+
+The user approved the completed My Voice design and explicitly requested continuation into implementation. These amendments supersede conflicting layout/review guidance in sections 1, 4 and 6. They are design requirements, not a claim that the features are already implemented. Prior source and all native/test holds remain.
+
+- **Record:** keep the accepted polished visual treatment. Record/narration panel left, Microphone Check only at right (roughly 75:25 on desktop). Recording Progress uses full width below; Saved Recordings below progress, collapsible with bounded list height. Microphone stacks on narrow windows. Preserve real busy/error/recovery and consent guards.
+- **Consent:** Use Your Voice dialog; “Create a personal voice for spoken translations.” Checkbox “I confirm this is my voice or I have permission to use it.” Unchecked initially; Cancel / Continue; Continue enabled only with consent. No fabricated authorization.
+- **Create (stage 2):** accepted samples count/duration, actual can_build and system admission; clear authorization, Back to Record / Create Voice; during work actual phase/status, safe Stop Creating, no invented percent or ETA. Keep current Meeting voice unchanged.
+- **Review & Save (stage 3):** playback optional, not an all-eight listening requirement. Display Voice name input, one main Voice Preview with actual evaluation line ID and English sentence, additional samples available through one optional disclosure. Source evaluation IDs 1001–1008, not invented line numbering. Save Voice and Record More. Explicit Save action is approval intent; do not infer completed listening or human quality measurements. Current selected meeting voice remains unchanged. Backend currently requires all eight reviewed IDs and quality confirmation; implementation must revise the UI/bridge/native approval contract coherently, retain candidate/review-ID integrity, authorization, automatic evaluation and native resource guards, and never fake reviewed IDs or bypass verification. Review and approve exact acceptance semantics before altering the native gate.
+- **Voice Library:** library landing plus Create Voice; row-specific context menu (Rename, View details, Delete), aligned 16px icons, 8px gaps, compact menu with no clipped edge. Rename is display metadata only, no immutable identity mutation. Delete must share the Data owner, protect active and dependent data, require confirmation. Hide unsupported actions in production until implemented. No invented saved date/name/status.
+- **Voice Details:** single dialog with name, active/saved status, voice type, model size, engine and version ID directly visible. No File verification row or nested Technical details disclosure. Backend receipt contains file byte counts; expose bounded metadata from existing owner, not a second scan. Show meaningful failure only when observed.
+- **Saved Recordings:** one aligned list/table; line and sentence left, duration and playback aligned, selection with actual count/total duration. Paginated existing library, one take per sentence; improve flow uses explicit permission and current admission checks. No duplicate or eager audio loading.
+- **Backup & Restore:** real backend create/verify/restore existing folders; preserve integrity and consent, do not replace selected voice. Reuse existing owner. Verification part of restore flow.
+- Final approved layout is recorded in the last chat preview “TranslateIT-My-Voice-Final-Review.html”; model names, quantities and audio states are synthetic. This document records the decisions independently of preview availability.
+
+Implementation order: shared panel styling and device layout (increment 1), navigation/General/Voice Actor, My Voice presentation and coherent Review & Save contract, safe Data management and model metadata, then affected-consumer integration. No additional database, dependency, engine, automatic scan, background task, release or native/cloud tests.

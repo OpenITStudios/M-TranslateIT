@@ -126,6 +126,87 @@
     background: var(--ti-surface);
   }
 
+  /* Shared Settings presentation; native selects retain keyboard/OS behavior. */
+  .ti-settings-panel {
+    min-width: 0;
+    background: var(--ti-sidebar);
+  }
+
+  .ti-settings-panel-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 20px;
+    border-bottom: 1px solid var(--ti-border);
+    border-radius: calc(var(--ti-radius-lg) - 1px) calc(var(--ti-radius-lg) - 1px) 0 0;
+    background: var(--ti-surface-soft);
+  }
+
+  .ti-settings-panel-title {
+    display: flex;
+    min-width: 0;
+    align-items: center;
+    gap: 8px;
+    margin: 0;
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 1.4;
+  }
+
+  .ti-settings-panel-title svg {
+    display: block;
+    flex: none;
+    color: var(--ti-text-muted);
+  }
+
+  .ti-settings-panel-body {
+    display: grid;
+    min-width: 0;
+    gap: 16px;
+    padding: 20px;
+  }
+
+  .ti-settings-device-grid {
+    display: grid;
+    min-width: 0;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+    gap: 16px 24px;
+  }
+
+  .ti-settings-group-separator {
+    border-top: 1px solid var(--ti-border-strong);
+    padding-top: 16px;
+  }
+
+  .ti-settings-select-wrap {
+    position: relative;
+    min-width: 0;
+  }
+
+  .ti-field.ti-settings-select {
+    appearance: none;
+    min-width: 0;
+    padding: 0 40px 0 12px;
+    border-color: var(--ti-border-strong);
+  }
+
+  .ti-settings-select-chevron {
+    position: absolute;
+    inset-inline-end: 16px;
+    top: 50%;
+    display: block;
+    transform: translateY(-50%);
+    pointer-events: none;
+    color: var(--ti-text-muted);
+  }
+
+  @media (forced-colors: active) {
+    .ti-field.ti-settings-select { appearance: auto; padding-inline-end: 12px; }
+    .ti-settings-select-chevron { display: none; }
+  }
+
   .ti-subtle-card {
     border: 1px solid var(--ti-border);
     border-radius: var(--ti-radius-md);
