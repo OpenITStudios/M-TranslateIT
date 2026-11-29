@@ -377,7 +377,7 @@ fn send_worker_task_inner(task: &str, mut payload: RequestPayload<'_>, input: Op
     // ASR and MT never cross Python IPC, including on preparation errors.
     if voice.is_some() || matches!(task, "asr_preload" | "translation_preload" | "transcribe" | "translate") {
         #[cfg(windows)]
-        return native::dispatch(task, &mut payload, input, voice, priority, permit, response_deadline_ms, meeting_lane, wait_generation);
+        return native::dispatch(task, &mut payload, input, voice, priority, permit, response_deadline_ms, meeting_lane, wait_generation, source_epoch);
         #[cfg(not(windows))]
         return standalone_blocked_response(
             task, request_id, priority, "error", "native_inference:platform_unsupported",

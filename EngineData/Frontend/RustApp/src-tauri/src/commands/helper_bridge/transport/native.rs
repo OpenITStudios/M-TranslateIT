@@ -167,6 +167,20 @@ fn scope_is_current(expected: &Scope) -> bool {
     observe_runtime_session(|snapshot| scope_matches_snapshot(expected, snapshot)).unwrap_or(false)
 }
 
+// Only a live outbound transaction carries a source epoch. Preparation,
+// incoming and standalone inference retain their existing admission.
+fn outbound_source_revoked(generation: Option<u64>, source_epoch: Option<u64>) -> bool {
+    source_epoch.is_some_and(|epoch| !generation.is_some_and(|generation|
+        crate::engine::runtime_state::runtime_generation_matches_epoch(generation)
+            && crate::engine::audio::original_voice_pcm::translated_epoch_matches(generation, epoch)))
+}
+
+fn stale_source_receipt(revoked: bool, result: &Result<InferenceOutput, Error>) -> bool {
+    // An ordinary source cancellation is not a failed model/voice binding.
+    // Preserve genuine backend errors rather than masking them as stale.
+    revoked && matches!(result, Ok(_) | Err(Error::Cancelled))
+}
+
 fn error_blocker(error: Error, task: &str) -> (&'static str, bool) {
     // Fatal backend/owner faults affect both native models. A normal empty
     // transcript, input limit or cooperative Stop does not poison the pair.
@@ -274,6 +288,7 @@ pub(super) fn dispatch(
     mut voice: Option<NativeVoiceIo<'_>>,
     priority: HelperTaskPriority, permit: &HelperTaskPermit, deadline_ms: u128,
     admitted_lane: Option<&'static str>, wait_generation: Option<u64>,
+    source_epoch: Option<u64>,
 ) -> HelperBridgeWorkerResponse {
     let admitted_at = Instant::now();
     let request_id = permit.request_id();
@@ -322,6 +337,10 @@ pub(super) fn dispatch(
             StaleMeetingScope::Session
         } else { StaleMeetingScope::Generation };
         return stale.response(task, request_id, priority);
+    }
+    let source_revoked = || outbound_source_revoked(wait_generation, source_epoch);
+    if source_revoked() {
+        return StaleMeetingScope::Generation.response(task, request_id, priority);
     }
     if deferred_deadline_elapsed(deferred_deadline) {
         return expired_deferred_response(task, request_id, priority);
@@ -564,6 +583,9 @@ pub(super) fn dispatch(
     if deferred_deadline_elapsed(deferred_deadline) {
         return expired_deferred_response(task, request_id, priority);
     }
+    if source_revoked() {
+        return StaleMeetingScope::Generation.response(task, request_id, priority);
+    }
     let bridge_generation = host.generation_token;
     let inference_started = (task == "translate" || is_voice).then(Instant::now);
     let pending_result = {
@@ -599,7 +621,13 @@ pub(super) fn dispatch(
     drop(host);
     // The original permit outlives the native reply. Do not wait under the
     // lifecycle lock; Stop can signal and retain the exact active owner.
-    let result = pending.wait_output();
+    let result = if source_epoch.is_some() {
+        // Reuse the native cooperative cancellation wait. It retains the
+        // permit and request slot until the worker actually returns a receipt.
+        pending.wait_output_with_cancel(&source_revoked)
+    } else {
+        pending.wait_output()
+    };
     let native_elapsed_ms = inference_started.map(observed_elapsed_ms);
     let translation_elapsed_ms = if task == "translate" { native_elapsed_ms } else { None };
     let Ok(mut host) = runtime().lock() else {
@@ -616,9 +644,20 @@ pub(super) fn dispatch(
         response.runtime_claim = "native_cuda_result_discarded".into();
         return response;
     }
-    // Reject a late successful receipt without disguising genuine backend
-    // failures as cancellation or revocation.
-    let result = if result.is_ok() && Instant::now() >= deadline {
+    if stale_source_receipt(source_revoked(), &result) {
+        clear_active_request(&mut host, request_id);
+        // The outer transport recognizes stale_generation and preserves
+        // verified actor/model readiness. No discarded PCM/text is promoted.
+        let mut response = StaleMeetingScope::Generation.response(task, request_id, priority);
+        response.runtime_claim = "native_cuda_result_discarded".into();
+        return response;
+    }
+    // The existing cooperative waiter also signals cancellation at the
+    // deadline. Preserve the ordinary timeout receipt for a still-current
+    // outbound source; do not convert genuine backend errors.
+    let result = if Instant::now() >= deadline
+        && (result.is_ok() || (source_epoch.is_some() && matches!(&result, Err(Error::Cancelled))))
+    {
         Err(Error::DeadlineExceeded)
     } else { result };
     // Match the native result once. A voice binding is never a text result.
@@ -845,6 +884,31 @@ mod tests {
         ] {
             assert!(scope_from_snapshot(&bad, Some(&current)).is_none());
         }
+    }
+
+    #[test]
+    fn outbound_source_cancel_preserves_exact_epoch_and_real_backend_failures() {
+        use crate::engine::runtime_state::{begin_application_meeting_session, clear_runtime_session_state};
+        use crate::engine::audio::original_voice_pcm;
+        let _serial = crate::engine::runtime_state::runtime_test_guard();
+        let _ = clear_runtime_session_state();
+        let generation = begin_application_meeting_session().snapshot.expect("Meeting").generation;
+        original_voice_pcm::register_translated(generation).unwrap();
+        let epoch = original_voice_pcm::translated_epoch(generation).unwrap();
+        assert!(!outbound_source_revoked(Some(generation), Some(epoch)));
+        assert!(outbound_source_revoked(Some(generation + 1), Some(epoch)));
+        assert!(!outbound_source_revoked(None, None));
+        original_voice_pcm::set_output_muted(generation, true).unwrap();
+        original_voice_pcm::set_output_muted(generation, false).unwrap();
+        assert!(outbound_source_revoked(Some(generation), Some(epoch)));
+        let fresh = original_voice_pcm::translated_epoch(generation).unwrap();
+        assert!(!outbound_source_revoked(Some(generation), Some(fresh)));
+        assert!(stale_source_receipt(true, &Err(Error::Cancelled)));
+        assert!(stale_source_receipt(true, &Ok(InferenceOutput::Text("old".into()))));
+        assert!(!stale_source_receipt(false, &Err(Error::Cancelled)));
+        assert!(!stale_source_receipt(true, &Err(Error::InvalidReceipt)));
+        original_voice_pcm::stop(generation);
+        let _ = clear_runtime_session_state();
     }
 
     #[test]
