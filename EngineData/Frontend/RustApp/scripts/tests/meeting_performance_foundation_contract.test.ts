@@ -228,6 +228,16 @@ test("outbound admission age includes finalized queue time without changing stag
   assert.match(transport, /\.filter\(\|transaction\| transaction\.next_stage == 0\)[\s\S]*?\.map\(\|transaction\| transaction\.admission_deadline\)/);
   assert.match(transport, /outbound_admission_deadline\.or\(deferred_deadline\)/);
   assert.match(transport, /if outbound_admission_deadline\.is_some_and\([\s\S]*?expired_outbound_admission_response/);
+  assert.match(transport, /return native::dispatch\([^;]*source_epoch, outbound_admission_deadline\)/);
+  const native = source("src-tauri/src/commands/helper_bridge/transport/native.rs");
+  const dispatch = native.slice(native.indexOf("pub(super) fn dispatch("), native.indexOf("#[cfg(test)]", native.indexOf("pub(super) fn dispatch(")));
+  const firstAgeCheck = dispatch.indexOf("if deferred_deadline_elapsed(outbound_admission_deadline)");
+  const lastAgeCheck = dispatch.lastIndexOf("if deferred_deadline_elapsed(outbound_admission_deadline)");
+  const pcmTake = dispatch.indexOf("pcm.utterance.borrow_mut().take()");
+  const begin = dispatch.indexOf("let pending_result = {");
+  assert.ok(firstAgeCheck > dispatch.indexOf("runtime().lock()") && pcmTake > firstAgeCheck
+    && lastAgeCheck > pcmTake && begin > lastAgeCheck);
+  assert.equal((dispatch.match(/return expired_outbound_admission_response\(task, request_id, priority\)/g) ?? []).length, 2);
   assert.match(scheduler, /age_remaining\.map_or\(remaining, \|budget\| remaining\.min\(budget\)\)/);
   assert.match(scheduler, /fn outbound_admission_age_expires_without_claiming_a_permit/);
   assert.match(readiness, /priority == HelperTaskPriority::MeetingOutbound\s*&& task == "transcribe"\s*&& blocker == crate::commands::helper_bridge_runtime::SCHEDULER_OUTBOUND_EXPIRED/);

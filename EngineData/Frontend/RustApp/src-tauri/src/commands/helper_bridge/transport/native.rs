@@ -178,7 +178,7 @@ fn outbound_source_revoked(generation: Option<u64>, source_epoch: Option<u64>) -
 fn stale_source_receipt(revoked: bool, result: &Result<InferenceOutput, Error>) -> bool {
     // An ordinary source cancellation is not a failed model/voice binding.
     // Preserve genuine backend errors rather than masking them as stale.
-    revoked && matches!(result, Ok(_) | Err(Error::Cancelled))
+    revoked && matches!(result, Ok(_) | Err(Error::Cancelled | Error::DeadlineExceeded))
 }
 
 fn error_blocker(error: Error, task: &str) -> (&'static str, bool) {
@@ -289,6 +289,7 @@ pub(super) fn dispatch(
     priority: HelperTaskPriority, permit: &HelperTaskPermit, deadline_ms: u128,
     admitted_lane: Option<&'static str>, wait_generation: Option<u64>,
     source_epoch: Option<u64>,
+    outbound_admission_deadline: Option<Instant>,
 ) -> HelperBridgeWorkerResponse {
     let admitted_at = Instant::now();
     let request_id = permit.request_id();
@@ -341,6 +342,11 @@ pub(super) fn dispatch(
     let source_revoked = || outbound_source_revoked(wait_generation, source_epoch);
     if source_revoked() {
         return StaleMeetingScope::Generation.response(task, request_id, priority);
+    }
+    // Scheduler admission cannot renew the finalized speech age while the
+    // host owner lock is acquired. This is still a pre-execution rejection.
+    if deferred_deadline_elapsed(outbound_admission_deadline) {
+        return expired_outbound_admission_response(task, request_id, priority);
     }
     if deferred_deadline_elapsed(deferred_deadline) {
         return expired_deferred_response(task, request_id, priority);
@@ -590,6 +596,12 @@ pub(super) fn dispatch(
     }
     if source_revoked() {
         return StaleMeetingScope::Generation.response(task, request_id, priority);
+    }
+    // Conditioning may have spent the remaining first-stage admission
+    // budget. Reject before native begin; do not restart the age clock or
+    // change the admitted request's independent execution deadline.
+    if deferred_deadline_elapsed(outbound_admission_deadline) {
+        return expired_outbound_admission_response(task, request_id, priority);
     }
     // MT borrows its source from the caller. A newly claimed outbound
     // pipeline may still defer this request before native execution, even
@@ -917,6 +929,8 @@ mod tests {
         let fresh = original_voice_pcm::translated_epoch(generation).unwrap();
         assert!(!outbound_source_revoked(Some(generation), Some(fresh)));
         assert!(stale_source_receipt(true, &Err(Error::Cancelled)));
+        assert!(stale_source_receipt(true, &Err(Error::DeadlineExceeded)));
+        assert!(!stale_source_receipt(false, &Err(Error::DeadlineExceeded)));
         assert!(stale_source_receipt(true, &Ok(InferenceOutput::Text("old".into()))));
         assert!(!stale_source_receipt(false, &Err(Error::Cancelled)));
         assert!(!stale_source_receipt(true, &Err(Error::InvalidReceipt)));
