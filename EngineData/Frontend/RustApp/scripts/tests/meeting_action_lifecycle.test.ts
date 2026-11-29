@@ -115,6 +115,27 @@ test("required owner checks guard both Live commits and duplicate Start", () => 
   assert.match(rustLifecycle, /let suppression_cleanup_ok = incoming_capture_stop\.ok\s*&& clear_self_output_suppression_for_session/);
 });
 
+test("verified Stop permits an explicit Start without falsely claiming functional readiness", () => {
+  const m = state({
+    preflight: {
+      ...ready.preflight,
+      start_eligible: true, ready_for_start: false, models_ready: false,
+      helper_ready: false, provider_ready: false, functional_outbound_ready: false,
+      blockers: ["meeting_session:functional_outbound_not_verified"],
+    },
+  });
+  assert.equal(m.canStart, true);
+  assert.deepEqual(control(m), { action: "start", label: "Start Translation", enabled: true });
+  assert.match(rustPreflight, /let recoverable = !cleanup_pending\s*&& helper_start_recoverable\(&helper.state, helper.last_error.as_deref\(\)\)\s*&& verified_idle_for_orphan_cleanup\(\)/);
+  assert.match(rustPreflight, /if !models_ready && !recoverable/);
+  assert.match(rustPreflight, /let ready_for_start = start_eligible && models_ready && functional_outbound_ready/);
+  assert.match(quickAccess, /meeting.preflight.start_eligible/);
+  const blocked = state({ lifecycle: "cleanup_incomplete",
+    preflight: { ...ready.preflight, start_eligible: false, ready_for_start: false } });
+  assert.equal(blocked.canStart, false);
+  assert.equal(blocked.canStop, true);
+});
+
 test("Rust preserves no-session cleanup until Stop succeeds and blocks Start meanwhile", () => {
   assert.match(rustLifecycle, /STOP_CLEANUP_PENDING\.store\(true, Ordering::Release\)/);
   assert.match(rustLifecycle, /STOP_CLEANUP_PENDING\.store\(false, Ordering::Release\)/);

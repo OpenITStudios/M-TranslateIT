@@ -15,7 +15,7 @@ use super::super::virtual_mic_route::{
 use super::session_state::{
     current_incoming_status, current_outbound_status, current_start_preflight,
 };
-use super::lifecycle::transient_stop_cleanup_pending;
+use super::lifecycle::{transient_stop_cleanup_pending, verified_idle_for_orphan_cleanup};
 use super::{
     MeetingSessionActionResult, MeetingSessionPreflightStatus, MeetingSessionStatus,
     APPLICATION_MEETING_OWNER_ID,
@@ -126,7 +126,7 @@ fn build_preflight_from_observations(
     };
     let helper_ready = helper.state == "ready";
     let provider_ready = helper.provider_ready;
-    let functional_outbound_ready = helper.functional_outbound_ready;
+    let functional_outbound_ready = helper_ready && provider_ready && helper.functional_outbound_ready;
     let functional_outbound_verified_unix_ms = helper.functional_outbound_verified_unix_ms;
     // `models_ready` remains the inexpensive required outbound capability view. C4
     // keeps functional truth separate so routine status stays cheap and Start can run
@@ -135,6 +135,11 @@ fn build_preflight_from_observations(
     let meeting_route_ready = route.route_ready;
 
     let cleanup_pending = transient_stop_cleanup_pending();
+    // This is permission to attempt the existing explicit Start recovery,
+    // never a claim that stopped models are resident or functionally ready.
+    let recoverable = !cleanup_pending
+        && helper_start_recoverable(&helper.state, helper.last_error.as_deref())
+        && verified_idle_for_orphan_cleanup();
     let mut start_blockers = Vec::new();
     if cleanup_pending {
         start_blockers.push("meeting_session:cleanup_incomplete".to_string());
@@ -144,7 +149,7 @@ fn build_preflight_from_observations(
     } else if !microphone_ready {
         start_blockers.push("meeting_session:microphone_not_ready".to_string());
     }
-    if !models_ready {
+    if !models_ready && !recoverable {
         start_blockers.push("meeting_session:local_runtime_not_ready".to_string());
     }
     if !meeting_route_ready {
@@ -158,7 +163,7 @@ fn build_preflight_from_observations(
     start_blockers.dedup();
 
     let start_eligible = start_blockers.is_empty();
-    let ready_for_start = start_eligible && functional_outbound_ready;
+    let ready_for_start = start_eligible && models_ready && functional_outbound_ready;
     let mut blockers = start_blockers;
     if start_eligible && !functional_outbound_ready {
         blockers.push("meeting_session:functional_outbound_not_verified".to_string());
@@ -180,6 +185,8 @@ fn build_preflight_from_observations(
         } else if ready_for_start {
             "Required outbound Meeting capabilities are functionally verified for the current local worker and current preflight prerequisites are ready. Incoming Meeting Sound remains optional/degradable."
                 .to_string()
+        } else if start_eligible && recoverable {
+            "The previous Meeting cleanup was verified. Start Translation will restore the local runtime and verify the selected voice before going Live.".to_string()
         } else if start_eligible {
             "Required Meeting setup is available. A bounded local translation check must complete before Translation can become Live."
                 .to_string()
