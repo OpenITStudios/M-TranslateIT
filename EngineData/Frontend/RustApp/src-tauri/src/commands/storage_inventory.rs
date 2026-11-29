@@ -204,7 +204,14 @@ fn inventory_at(base: &Path, saved: &Path, cache: &Path) -> StorageInventory {
 }
 
 #[tauri::command]
-pub fn get_storage_inventory() -> StorageInventory {
+pub async fn get_storage_inventory() -> StorageInventory {
+    tauri::async_runtime::spawn_blocking(storage_inventory_snapshot)
+        .await.unwrap_or_else(|_| StorageInventory {
+            ok: false, categories: vec![], message: "Local storage scan was interrupted.".into(),
+        })
+}
+
+fn storage_inventory_snapshot() -> StorageInventory {
     let paths = ProjectPaths::discover();
     if !paths.packaged_context_initialized && !paths.development_root_verified {
         return StorageInventory { ok: false, categories: vec![], message: "Local storage root could not be verified.".into() };

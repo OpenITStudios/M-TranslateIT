@@ -515,8 +515,8 @@ export const runtimeApi = {
       { ok: false, items: [], next_cursor: null, message: "Meeting storage could not be listed." });
   },
 
-  async deleteManagedMeeting(sessionId: string): Promise<SavedMeetingActionResult> {
-    return invokeOr<SavedMeetingActionResult>("delete_managed_meeting", { sessionId },
+  async deleteManagedMeeting(sessionId: string, deleteConfirmed: boolean): Promise<SavedMeetingActionResult> {
+    return invokeOr<SavedMeetingActionResult>("delete_managed_meeting", { sessionId, deleteConfirmed },
       { ok: false, message: "Deletion could not be confirmed. Check the remaining Meeting data." });
   },
 

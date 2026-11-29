@@ -576,7 +576,12 @@ pub async fn list_managed_meetings(after: Option<String>) -> crate::commands::st
 }
 
 #[tauri::command]
-pub async fn delete_managed_meeting(session_id: String) -> transcript_archive::ArchiveActionResult {
+pub async fn delete_managed_meeting(session_id: String, delete_confirmed: bool) -> transcript_archive::ArchiveActionResult {
+    if !delete_confirmed {
+        return transcript_archive::ArchiveActionResult {
+            ok: false, message: "Confirm deletion of selected Meeting data first.".into(),
+        };
+    }
     tauri::async_runtime::spawn_blocking(move || transcript_archive::delete_managed_meeting(session_id))
         .await.unwrap_or_else(|_| transcript_archive::ArchiveActionResult {
             ok: false, message: "Meeting data deletion was interrupted; check the remaining data before retrying.".into(),

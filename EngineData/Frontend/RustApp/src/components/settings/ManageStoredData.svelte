@@ -4,7 +4,7 @@
   let { title, noun, description, confirmation, loadPage, deleteItem, onChanged, sizeLabel }: {
     title: string; noun: string; description: string; confirmation: string;
     loadPage: (after: string | null) => Promise<ManagedStoragePage>;
-    deleteItem: (id: string) => Promise<SavedMeetingActionResult>;
+    deleteItem: (id: string, deleteConfirmed: boolean) => Promise<SavedMeetingActionResult>;
     onChanged: () => void | Promise<void>;
     sizeLabel: (bytes: number | null) => string;
   } = $props();
@@ -20,8 +20,12 @@
   let message = $state("");
   let readRevision = 0;
   const headingId = $props.id();
-  const eligible = $derived(items.filter(item => item.protected_reason === null && item.bytes !== null && Number.isSafeInteger(item.bytes) && item.bytes >= 0));
-  const chosen = $derived(eligible.filter(item => selected.includes(item.id)));
+  function isEligible(item: ManagedStorageItem): boolean {
+    return item.protected_reason === null && item.bytes !== null && Number.isSafeInteger(item.bytes) && item.bytes >= 0;
+  }
+  const eligible = $derived(items.filter(isEligible));
+  const selectedIds = $derived(new Set(selected));
+  const chosen = $derived(eligible.filter(item => selectedIds.has(item.id)));
   const total = $derived(chosen.reduce((sum, item) => sum + (item.bytes ?? 0), 0));
   const allShown = $derived(eligible.length > 0 && chosen.length === eligible.length);
 
@@ -79,7 +83,7 @@
     let failure = "";
     try {
       for (const id of ids) {
-        const result = await deleteItem(id);
+        const result = await deleteItem(id, true);
         if (!result.ok) {
           failure = result.message || "Deletion could not be confirmed.";
           break;
@@ -120,7 +124,7 @@
       <div class="max-h-[320px] overflow-y-auto divide-y divide-[var(--ti-border)] border-y border-[var(--ti-border)]" aria-busy={loading}>
         {#each items as item (item.id)}
           <label class="grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-3 py-3">
-            <input class="mt-1" type="checkbox" checked={selected.includes(item.id)} disabled={loading || deleting || !eligible.some(row => row.id === item.id)}
+            <input class="mt-1" type="checkbox" checked={selectedIds.has(item.id)} disabled={loading || deleting || !isEligible(item)}
               onchange={(event) => toggle(item.id, event.currentTarget.checked)}/>
             <span class="min-w-0">
               <span class="block break-words text-[14px] font-medium">{item.name}</span>
