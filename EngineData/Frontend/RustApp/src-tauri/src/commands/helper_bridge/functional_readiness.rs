@@ -127,6 +127,26 @@ pub(super) fn failed_required_outbound_task_invalidates_cache(
     {
         return false;
     }
+    // A completed native MT request can exhaust its output budget while
+    // leaving the resident decoder usable. Preserve existing Live voice
+    // authority only for the exact host-owned, request-local limit receipt.
+    // Preparation/probe failures and malformed or unknown receipts remain
+    // fail-closed; no partial translation becomes eligible for synthesis.
+    if priority == HelperTaskPriority::MeetingOutbound
+        && task == "translate"
+        && response.task == task
+        && response.runtime_claim == super::NATIVE_INFERENCE_CLAIM
+        && response.generation_token != 0
+        && value.get("stage").and_then(Value::as_str) == Some(task)
+        && value.get("ok").and_then(Value::as_bool) == Some(false)
+        && value.get("translated_text").is_none()
+        && ((blocker == "translation:token_ceiling"
+                && value.get("hit_token_ceiling").and_then(Value::as_bool) == Some(true))
+            || (blocker == "translation:output_byte_limit"
+                && value.get("hit_token_ceiling").is_none()))
+    {
+        return false;
+    }
     match task {
         "status" | "asr_preload" | "voice_actor_preflight" => true,
         // An explicit optional EN->ID preload failure is not evidence that the
@@ -208,6 +228,44 @@ mod tests {
                 response.worker_response_json = json!({"blocker": blocker});
                 assert!(failed_required_outbound_task_invalidates_cache(task, HelperTaskPriority::Diagnostic, &response));
             }
+        }
+    }
+
+    #[test]
+    fn native_mt_output_limits_do_not_revoke_live_voice_authority() {
+        for body in [
+            json!({"ok":false,"stage":"translate","blocker":"translation:token_ceiling","hit_token_ceiling":true}),
+            json!({"ok":false,"stage":"translate","blocker":"translation:output_byte_limit"}),
+        ] {
+            let receipt = HelperBridgeWorkerResponse {
+                ok: false, state: "ready".into(), task: "translate".into(),
+                request_id: "helper-1".into(), scheduler_priority: "meeting_outbound".into(),
+                message: String::new(), generation_token: 17,
+                runtime_claim: super::super::NATIVE_INFERENCE_CLAIM.into(),
+                worker_response_json: body,
+            };
+            let invalidates = |response: &HelperBridgeWorkerResponse| {
+                failed_required_outbound_task_invalidates_cache("translate", HelperTaskPriority::MeetingOutbound, response)
+            };
+            assert!(!invalidates(&receipt));
+            assert!(failed_required_outbound_task_invalidates_cache(
+                "translate", HelperTaskPriority::Diagnostic, &receipt));
+            let mut untrusted = receipt.clone();
+            untrusted.runtime_claim = "helper_scheduler_request_not_executed".into();
+            assert!(invalidates(&untrusted));
+            let mut missing_generation = receipt.clone();
+            missing_generation.generation_token = 0;
+            assert!(invalidates(&missing_generation));
+            let mut partial = receipt.clone();
+            partial.worker_response_json["translated_text"] = json!("partial");
+            assert!(invalidates(&partial));
+            let mut malformed = receipt.clone();
+            malformed.worker_response_json["hit_token_ceiling"] = json!(false);
+            assert!(invalidates(&malformed));
+            let mut fatal = receipt.clone();
+            fatal.worker_response_json["blocker"] = json!("native_inference:owner_or_backend_failed");
+            assert!(invalidates(&fatal));
+            assert!(functional_translation_output(&receipt).is_none());
         }
     }
 
