@@ -337,15 +337,29 @@ impl PcmHandoff {
         self.buffered_samples.store(0, Ordering::Release);
     }
 
+    // Hot-path observations read only the atomic needed by the caller.
+    // Keep the diagnostic snapshot independent, with the same ordering.
+    pub(super) fn is_stopped(&self) -> bool {
+        self.stopped.load(Ordering::Acquire)
+    }
+
+    pub(super) fn discontinuity_epoch(&self) -> u64 {
+        self.loss_epoch.load(Ordering::Acquire)
+    }
+
+    pub(super) fn dropped_callbacks(&self) -> u64 {
+        self.lost_callbacks.load(Ordering::Relaxed)
+    }
+
     pub fn metrics(&self) -> PcmHandoffMetrics {
         PcmHandoffMetrics {
             generation: self.generation,
             capacity_samples: self.capacity_samples,
             buffered_samples: self.buffered_samples.load(Ordering::Acquire),
-            dropped_callbacks: self.lost_callbacks.load(Ordering::Relaxed),
+            dropped_callbacks: self.dropped_callbacks(),
             dropped_samples: self.lost_samples.load(Ordering::Relaxed),
-            discontinuity_epoch: self.loss_epoch.load(Ordering::Acquire),
-            stopped: self.stopped.load(Ordering::Acquire),
+            discontinuity_epoch: self.discontinuity_epoch(),
+            stopped: self.is_stopped(),
         }
     }
 
@@ -400,6 +414,27 @@ impl PcmDrainCursor {
 #[cfg(test)]
 mod tests {
     use super::{PcmDrain, PcmDrainCursor, PcmDropCounts, PcmDropReason, PcmHandoff, PcmLane, PcmPush};
+
+    #[test]
+    fn narrow_observations_match_snapshot_without_changing_queue_state() {
+        let q = PcmHandoff::new("narrow-observation", PcmLane::You, 9, 4).unwrap();
+        assert!(!q.is_stopped());
+        assert_eq!(q.discontinuity_epoch(), 0);
+        assert_eq!(q.dropped_callbacks(), 0);
+        assert_eq!(q.try_push(&[0.1; 4]), PcmPush::Accepted(4));
+        assert_eq!(q.try_push(&[0.2]), PcmPush::Dropped(PcmDropReason::BufferFull));
+        q.invalidate();
+        let before = q.metrics();
+        assert_eq!(q.discontinuity_epoch(), 2);
+        assert_eq!(q.dropped_callbacks(), 1);
+        assert_eq!(q.discontinuity_epoch(), before.discontinuity_epoch);
+        assert_eq!(q.dropped_callbacks(), before.dropped_callbacks);
+        assert_eq!(q.metrics(), before);
+        q.request_stop();
+        assert!(q.is_stopped());
+        assert_eq!(q.is_stopped(), q.metrics().stopped);
+        assert_eq!(q.dropped_callbacks(), before.dropped_callbacks);
+    }
 
     #[test]
     fn bounded_fifo_wraps_without_allocating_and_preserves_order() {

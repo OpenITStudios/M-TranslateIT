@@ -294,6 +294,19 @@ test("Meeting critical path borrows session authority without building diagnosti
 });
 
 
+test("Silero hot path reads only required PCM authority atomics", () => {
+  const ingress = source("src-tauri/src/engine/audio/speech_ingress.rs");
+  const handoff = source("src-tauri/src/engine/audio/pcm_handoff.rs");
+  const run = ingress.slice(ingress.indexOf("let mut run ="), ingress.indexOf("if let Err(error) = run()"));
+  assert.equal((run.match(/for_worker\.is_stopped\(\)/g) ?? []).length, 2);
+  assert.match(run, /for_worker\.discontinuity_epoch\(\) != loss_epoch/);
+  assert.doesNotMatch(run, /for_worker\.metrics\(\)/);
+  assert.match(handoff, /fn is_stopped\(&self\) -> bool \{\s*self\.stopped\.load\(Ordering::Acquire\)/);
+  assert.match(handoff, /fn discontinuity_epoch\(&self\) -> u64 \{\s*self\.loss_epoch\.load\(Ordering::Acquire\)/);
+  assert.match(handoff, /fn dropped_callbacks\(&self\) -> u64 \{\s*self\.lost_callbacks\.load\(Ordering::Relaxed\)/);
+  assert.match(handoff, /fn metrics\(&self\)[\s\S]*?dropped_callbacks: self\.dropped_callbacks\(\)[\s\S]*?discontinuity_epoch: self\.discontinuity_epoch\(\)[\s\S]*?stopped: self\.is_stopped\(\)/);
+});
+
 test("production Silero windows compute only clipping and adaptive-boundary levels", () => {
   const producer = source("src-tauri/src/engine/audio/finalized_utterance.rs");
   const ingress = source("src-tauri/src/engine/audio/speech_ingress.rs");

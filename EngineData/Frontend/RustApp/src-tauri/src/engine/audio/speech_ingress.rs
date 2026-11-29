@@ -62,7 +62,7 @@ impl SpeechIngress {
                     let mut audio_epoch = 1;
                     let mut observed_transport_loss = 0;
                     loop {
-                        if for_worker.metrics().stopped { return Ok(()); }
+                        if for_worker.is_stopped() { return Ok(()); }
                         let epoch = {
                             let mut guard = sync.state.lock().map_err(|_| "silero:producer_poisoned")?;
                             let Some(state) = guard.as_mut() else { return Ok(()) };
@@ -99,13 +99,13 @@ impl SpeechIngress {
                         windows.push(&pcm);
                         while let Some(frame) = windows.next_into(&mut native) {
                             let probability = model.probability(&frame)?;
-                            if for_worker.metrics().stopped { return Ok(()); }
+                            if for_worker.is_stopped() { return Ok(()); }
                             let mut guard = sync.state.lock().map_err(|_| "silero:producer_poisoned")?;
                             let Some(state) = guard.as_mut() else { return Ok(()) };
                             let changed = apply_capture_discontinuity(state)
                                 || state.capture_epoch != audio_epoch
                                 || sync.transport_loss.load(Ordering::Acquire) != external_loss
-                                || for_worker.metrics().discontinuity_epoch != loss_epoch;
+                                || for_worker.discontinuity_epoch() != loss_epoch;
                             if changed {
                                 reset_current_utterance(state); state.pending.clear();
                                 model.reset(); windows.reset(); for_worker.invalidate();
@@ -194,7 +194,7 @@ impl SpeechIngress {
         self.fault.lock().map(|f| f.clone()).unwrap_or(Some("silero:fault_poisoned".to_string()))
     }
 
-    pub fn dropped_callbacks(&self) -> u64 { self.queue.metrics().dropped_callbacks }
+    pub fn dropped_callbacks(&self) -> u64 { self.queue.dropped_callbacks() }
 
     pub fn drop_counts(&self) -> super::super::pcm_handoff::PcmDropCounts {
         self.queue.drop_counts()
