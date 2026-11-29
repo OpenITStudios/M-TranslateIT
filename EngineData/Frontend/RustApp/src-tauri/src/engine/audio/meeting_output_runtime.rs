@@ -781,8 +781,16 @@ pub fn deliver_meeting_output_wav_for_source(
 pub fn deliver_meeting_output_wav(
     source_audio_path: &str, selected_output_device: Option<&str>, generation: u64,
 ) -> MeetingOutputDeliveryReport {
+    if !runtime_generation_is_authoritative(generation) {
+        return blocked("meeting_output:generation_not_authoritative", false);
+    }
+    // Capture the translated epoch at entry even for the historical adapter.
+    // A missing epoch is never permission to play across a source cutover.
+    let Some(epoch) = original_voice_pcm::translated_epoch(generation) else {
+        return blocked("meeting_output:source_switched", false);
+    };
     deliver_meeting_output_inner(
-        MeetingAudioInput::Path(source_audio_path), selected_output_device, generation, None,
+        MeetingAudioInput::Path(source_audio_path), selected_output_device, generation, Some(epoch),
     )
 }
 fn deliver_meeting_output_inner(
@@ -1144,6 +1152,9 @@ mod tests {
             "meeting_output:source_switched");
         assert_eq!(install_cancel_control(generation, None, mpsc::sync_channel(1).0).unwrap_err(),
             "meeting_output:source_switched");
+        let legacy = super::deliver_meeting_output_wav("not-opened.wav", None, generation);
+        assert_eq!(legacy.blocker, "meeting_output:source_switched");
+        assert!(!legacy.execution_attempted);
         original_voice_pcm::stop(generation);
         let _ = clear_runtime_session_state();
     }

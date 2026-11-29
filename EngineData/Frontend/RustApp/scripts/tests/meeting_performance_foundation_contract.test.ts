@@ -49,7 +49,8 @@ test("owned mono output uses existing capacity for bounded multichannel expansio
   const owned = format.slice(format.indexOf("pub(super) fn prepare_owned_output_samples("), format.indexOf("pub(super) fn delivery_deadline_ms("));
   assert.match(output, /prepare_owned_output_samples\(source, config\.sample_rate, config\.channels\)/);
   assert.match(owned, /source\.channels == 1 && target_channels >= 2[\s\S]*?target_rate_hz >= source\.sample_rate_hz/);
-  assert.match(owned, /prepared_output_shape\([\s\S]*?output_samples <= source\.samples\.capacity\(\)[\s\S]*?source\.samples\.resize[\s\S]*?\(0\.\.target_frames\)\.rev\(\)/);
+  assert.match(owned, /prepared_output_shape\([\s\S]*?output_samples <= source\.samples\.capacity\(\)[\s\S]*?source\.samples\.capacity\(\) <= output_samples\.saturating_mul\(2\)[\s\S]*?source\.samples\.resize[\s\S]*?\(0\.\.target_frames\)\.rev\(\)/);
+  assert.match(format, /fn short_output_does_not_retain_large_native_reservation/);
   assert.match(owned, /prepare_output_samples\(&source, target_rate_hz, target_channels\)/);
   assert.doesNotMatch(owned, /unsafe\s*\{|\.clone\(|try_reserve/);
   assert.match(format, /fn prepared_output_shape[\s\S]*?output_samples > MAX_PREPARED_OUTPUT_SAMPLES/);
@@ -173,6 +174,9 @@ test("native output cancellation wakes the existing completion channel", () => {
   assert.match(output, /wait_for_output_tail\(&completion_rx, tail,/);
   assert.match(output, /!runtime_generation_matches_epoch\(self\.generation\)/);
   assert.match(output, /release_output_stream\(stream, generation\)/);
+  const legacy = output.slice(output.indexOf("pub fn deliver_meeting_output_wav("), output.indexOf("fn deliver_meeting_output_inner("));
+  assert.match(legacy, /let Some\(epoch\) = original_voice_pcm::translated_epoch\(generation\) else/);
+  assert.match(legacy, /MeetingAudioInput::Path\(source_audio_path\), selected_output_device, generation, Some\(epoch\)/);
 });
 
 test("outbound transaction retains one admission across stages and releases before playback", () => {

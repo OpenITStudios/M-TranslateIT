@@ -345,6 +345,7 @@ mod tests {
     }
     #[test]
     fn source_epoch_blocks_stale_tts_across_mode_round_trip() {
+        let _serial = crate::engine::runtime_state::runtime_test_guard();
         const GENERATION: u64 = 880_012;
         super::register_translated(GENERATION).expect("translation epoch initialized");
         assert!(super::live_source_matches(GENERATION, false));

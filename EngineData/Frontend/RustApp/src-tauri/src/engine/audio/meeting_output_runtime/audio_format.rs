@@ -348,7 +348,12 @@ pub(super) fn prepare_owned_output_samples(
         let (target_frames, output_samples) = prepared_output_shape(
             source_frames, source.sample_rate_hz, target_rate_hz, target_channels,
         )?;
-        if output_samples <= source.samples.capacity() {
+        // A short utterance must not retain the full native synthesis
+        // reservation throughout playback just to avoid one allocation.
+        // Reuse only when at least half of the capacity is useful output.
+        if output_samples <= source.samples.capacity()
+            && source.samples.capacity() <= output_samples.saturating_mul(2)
+        {
             let channels = usize::from(target_channels);
             source.samples.resize(output_samples, 0.0);
             // Reverse traversal: at target frame i, lower <= i and upper
@@ -483,7 +488,10 @@ mod resampling_buffer_tests {
             (16_000, 192_000, 8), (44_100, 44_101, 3),
         ] {
             for fixture in [&[-1.0_f32, -0.0, 0.0, 0.0001, 1.0, -0.4][..], &[0.5][..]] {
-                let mut samples = Vec::with_capacity(1024);
+                let (_, output_samples) = super::prepared_output_shape(
+                    fixture.len(), source_rate, target_rate, channels,
+                ).unwrap();
+                let mut samples = Vec::with_capacity(output_samples);
                 samples.extend_from_slice(fixture);
                 let source = DecodedWav { sample_rate_hz: source_rate, channels: 1, samples };
                 let expected = prepare_output_samples(&source, target_rate, channels).unwrap();
@@ -509,6 +517,17 @@ mod resampling_buffer_tests {
         let source = DecodedWav { sample_rate_hz: 8_000, channels: 1, samples: vec![0.0; 200_000] };
         assert_eq!(prepare_owned_output_samples(source, 192_000, 8).unwrap_err(),
             "meeting_output:prepared_audio_too_large");
+    }
+
+    #[test]
+    fn short_output_does_not_retain_large_native_reservation() {
+        let mut samples = Vec::with_capacity(4096);
+        samples.extend_from_slice(&[-0.8, 0.4, 0.9, 0.0]);
+        let source = DecodedWav { sample_rate_hz: 44_100, channels: 1, samples };
+        let expected = prepare_output_samples(&source, 48_000, 2).unwrap();
+        let actual = prepare_owned_output_samples(source, 48_000, 2).unwrap();
+        assert_eq!(actual, expected);
+        assert!(actual.capacity() < 4096);
     }
 
     #[test]
