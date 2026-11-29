@@ -1,5 +1,5 @@
 use serde::Serialize;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use super::evidence::AudioEvidenceReport;
@@ -78,20 +78,18 @@ struct ActiveGuidedTake {
 }
 
 static ACTIVE_GUIDED_TAKE: OnceLock<Mutex<Option<ActiveGuidedTake>>> = OnceLock::new();
-static GUIDED_TAKE_ACTIVE: AtomicBool = AtomicBool::new(false);
+// The active line is routing metadata, published only after arm commits.
+static GUIDED_TAKE_LINE: AtomicU32 = AtomicU32::new(0);
+// A skipped recording callback invalidates this take, never a later take.
+static GUIDED_CAPTURE_LOST: AtomicBool = AtomicBool::new(false);
 
 fn store() -> &'static Mutex<Option<ActiveGuidedTake>> {
     ACTIVE_GUIDED_TAKE.get_or_init(|| Mutex::new(None))
 }
 
 pub fn active_guided_take_line_id() -> Option<u32> {
-    if !GUIDED_TAKE_ACTIVE.load(Ordering::Acquire) {
-        return None;
-    }
-    store()
-        .lock()
-        .ok()
-        .and_then(|guard| guard.as_ref().map(|take| take.line_id))
+    let line = GUIDED_TAKE_LINE.load(Ordering::Acquire);
+    (line != 0).then_some(line)
 }
 
 pub fn arm_guided_take(line_id: u32) -> Result<(), String> {
@@ -112,7 +110,8 @@ pub fn arm_guided_take(line_id: u32) -> Result<(), String> {
         source_format_changed: false,
         safety_limit_reached: false,
     });
-    GUIDED_TAKE_ACTIVE.store(true, Ordering::Release);
+    GUIDED_CAPTURE_LOST.store(false, Ordering::Release);
+    GUIDED_TAKE_LINE.store(line_id, Ordering::Release);
     Ok(())
 }
 
@@ -120,14 +119,14 @@ pub fn cancel_guided_take() {
     // Meeting capture calls append_guided_f32 from its audio callback even though
     // My Voice recording is mutually exclusive with Meeting. Publish the cheap
     // inactive truth first so normal Meeting callbacks avoid this mutex entirely.
-    GUIDED_TAKE_ACTIVE.store(false, Ordering::Release);
+    GUIDED_TAKE_LINE.store(0, Ordering::Release);
     if let Ok(mut guard) = store().lock() {
         *guard = None;
     }
 }
 
 pub fn append_guided_f32(data: &[f32], rate: u32, channels: u16) {
-    if !GUIDED_TAKE_ACTIVE.load(Ordering::Acquire) {
+    if active_guided_take_line_id().is_none() || data.is_empty() {
         return;
     }
     append_mono(
@@ -143,13 +142,19 @@ fn append_mono(rate: u32, channels: u16, samples: impl Iterator<Item = f32>) {
     if rate == 0 || channels == 0 {
         return;
     }
-    let Ok(mut guard) = store().lock() else {
+    // A status read never locks this store. Unexpected capture contention
+    // still fails closed: never publish a recording with a missing interval.
+    let Ok(mut guard) = store().try_lock() else {
+        GUIDED_CAPTURE_LOST.store(true, Ordering::Release);
         return;
     };
     let Some(take) = guard.as_mut() else {
-        GUIDED_TAKE_ACTIVE.store(false, Ordering::Release);
+        GUIDED_TAKE_LINE.store(0, Ordering::Release);
         return;
     };
+    if active_guided_take_line_id() != Some(take.line_id) {
+        return;
+    }
     match (take.sample_rate_hz, take.channels) {
         (None, None) => {
             take.sample_rate_hz = Some(rate);
@@ -175,7 +180,8 @@ fn append_mono(rate: u32, channels: u16, samples: impl Iterator<Item = f32>) {
 }
 
 pub fn take_guided_audio() -> Result<(CapturedGuidedTake, GuidedTakeReview), String> {
-    if !GUIDED_TAKE_ACTIVE.load(Ordering::Acquire) {
+    // Production calls this only after microphone Stop has joined capture.
+    if active_guided_take_line_id().is_none() {
         return Err("voice_lab:no_active_guided_capture".to_string());
     }
     let take = store()
@@ -183,7 +189,10 @@ pub fn take_guided_audio() -> Result<(CapturedGuidedTake, GuidedTakeReview), Str
         .map_err(|_| "voice_lab:guided_capture_state_unavailable".to_string())?
         .take()
         .ok_or_else(|| "voice_lab:no_active_guided_capture".to_string())?;
-    GUIDED_TAKE_ACTIVE.store(false, Ordering::Release);
+    GUIDED_TAKE_LINE.store(0, Ordering::Release);
+    if GUIDED_CAPTURE_LOST.load(Ordering::Acquire) {
+        return Err("voice_lab:recording_capture_interrupted".to_string());
+    }
     if take.source_format_changed {
         return Err("voice_lab:microphone_format_changed_during_take".to_string());
     }
@@ -435,6 +444,25 @@ mod tests {
             assert!(output.iter().all(|sample| sample.is_finite()));
             assert!(output.iter().any(|sample| sample.abs() > 0.1));
         }
+    }
+
+    #[test]
+    fn guided_capture_contention_rejects_take_without_blocking_status_or_next_take() {
+        let _serial = TEST_SERIAL.lock().expect("guided take test lock");
+        cancel_guided_take();
+        arm_guided_take(1).unwrap();
+        append_guided_f32(&[0.2; 32_000], 32_000, 1);
+        let guard = store().lock().unwrap();
+        assert_eq!(active_guided_take_line_id(), Some(1));
+        // Same-thread lock contention must not block a capture callback.
+        append_guided_f32(&[0.2; 640], 32_000, 1);
+        drop(guard);
+        assert_eq!(take_guided_audio().err().as_deref(), Some("voice_lab:recording_capture_interrupted"));
+        assert!(active_guided_take_line_id().is_none());
+        arm_guided_take(2).unwrap();
+        append_guided_f32(&[0.2; 32_000], 32_000, 1);
+        assert!(take_guided_audio().is_ok());
+        cancel_guided_take();
     }
 
     #[test]

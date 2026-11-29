@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use crate::engine;
 use crate::engine::audio::device_selection::resolve_unique_named_device;
 use crate::engine::audio::input::{probe_input_device_functionally, InputPreparationStatus};
-use crate::engine::audio::live_audio_buffer::live_audio_buffer_status;
+use crate::engine::audio::live_audio_buffer::{live_audio_buffer_status, DIAGNOSTIC_GAP_BLOCKER};
 
 const MAX_AUDIO_DEVICE_NAME_CHARS: usize = 160;
 const MAX_AUDIO_DEVICES_PER_KIND: usize = 64;
@@ -361,7 +361,8 @@ pub(super) fn get_input_status(settings: &engine::settings::RuntimeSettings) -> 
 #[tauri::command]
 pub fn get_audio_quality() -> AudioQualityReport {
     let status = live_audio_buffer_status();
-    classify_audio_quality(
+    let interrupted = status.blocker == DIAGNOSTIC_GAP_BLOCKER;
+    let mut report = classify_audio_quality(
         status.max_buffer_samples > 0,
         status.has_audio,
         status.buffered_duration_ms,
@@ -370,7 +371,13 @@ pub fn get_audio_quality() -> AudioQualityReport {
         status.evidence.peak,
         status.evidence.clipping_ratio,
         status.evidence.active_frame_ratio,
-    )
+    );
+    if interrupted {
+        report.label = "Measurement interrupted".into();
+        report.blocker = "audio_quality:measurement_interrupted".into();
+        report.note = status.note;
+    }
+    report
 }
 
 #[cfg(test)]

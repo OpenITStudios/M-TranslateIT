@@ -1,6 +1,6 @@
 use serde::Serialize;
 use std::collections::VecDeque;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{atomic::{AtomicBool, Ordering}, Mutex, OnceLock};
 
 use super::evidence::AudioEvidenceReport;
 use super::vad::{evaluate_vad_gate, runtime_vad_profile, VadGateResult};
@@ -43,6 +43,10 @@ struct LiveAudioWindow {
 }
 
 static LIVE_AUDIO_WINDOW: OnceLock<Mutex<Option<LiveAudioWindow>>> = OnceLock::new();
+// Diagnostic loss is not a production PCM/VAD discontinuity. The next
+// admitted diagnostic callback starts a fresh contiguous window.
+static DIAGNOSTIC_GAP: AtomicBool = AtomicBool::new(false);
+pub(crate) const DIAGNOSTIC_GAP_BLOCKER: &str = "live_audio_buffer:diagnostic_gap";
 
 pub fn reset_live_audio_buffer(
     sample_rate_hz: u32,
@@ -63,6 +67,7 @@ pub fn reset_live_audio_buffer(
     let store = LIVE_AUDIO_WINDOW.get_or_init(|| Mutex::new(None));
     if let Ok(mut guard) = store.lock() {
         *guard = Some(window);
+        DIAGNOSTIC_GAP.store(false, Ordering::Release);
     }
 
     live_audio_buffer_status()
@@ -72,6 +77,7 @@ pub fn clear_live_audio_buffer() -> LiveAudioBufferStatusReport {
     let store = LIVE_AUDIO_WINDOW.get_or_init(|| Mutex::new(None));
     if let Ok(mut guard) = store.lock() {
         *guard = None;
+        DIAGNOSTIC_GAP.store(false, Ordering::Release);
     }
     inactive_status(
         "live_audio_buffer:cleared",
@@ -98,13 +104,24 @@ pub fn append_live_mono_f32_samples(
 
 pub fn live_audio_buffer_status() -> LiveAudioBufferStatusReport {
     let store = LIVE_AUDIO_WINDOW.get_or_init(|| Mutex::new(None));
-    match store.lock() {
-        Ok(guard) => build_status(guard.as_ref()),
-        Err(_) => inactive_status(
+    // Only the bounded PCM snapshot is copied under the lock. All evidence
+    // scans, formatting and quality classification run on owned data.
+    let mut snapshot = match store.lock() {
+        Ok(guard) => {
+            if DIAGNOSTIC_GAP.load(Ordering::Acquire) {
+                return inactive_status(
+                    DIAGNOSTIC_GAP_BLOCKER,
+                    "Diagnostic audio was interrupted; wait for fresh microphone samples.",
+                );
+            }
+            guard.as_ref().cloned()
+        }
+        Err(_) => return inactive_status(
             "live_audio_buffer:state_lock_failed",
             "Live audio buffer state lock failed while reading status.",
         ),
-    }
+    };
+    build_status(snapshot.as_mut())
 }
 
 fn append_mono_samples(samples_mono: &[f32], sample_rate_hz: u32, source_channels: u16) {
@@ -113,7 +130,10 @@ fn append_mono_samples(samples_mono: &[f32], sample_rate_hz: u32, source_channel
     }
 
     let store = LIVE_AUDIO_WINDOW.get_or_init(|| Mutex::new(None));
-    let Ok(mut guard) = store.lock() else {
+    // Capture must never wait for a diagnostic reader. Do not stitch
+    // samples on either side of a skipped diagnostic callback.
+    let Ok(mut guard) = store.try_lock() else {
+        DIAGNOSTIC_GAP.store(true, Ordering::Release);
         return;
     };
 
@@ -131,6 +151,10 @@ fn append_mono_samples(samples_mono: &[f32], sample_rate_hz: u32, source_channel
     let Some(window) = guard.as_mut() else {
         return;
     };
+
+    if DIAGNOSTIC_GAP.swap(false, Ordering::AcqRel) {
+        window.samples_mono.clear();
+    }
 
     if window.sample_rate_hz != sample_rate_hz || window.source_channels != source_channels {
         window.sample_rate_hz = sample_rate_hz;
@@ -155,7 +179,7 @@ fn append_mono_samples(samples_mono: &[f32], sample_rate_hz: u32, source_channel
     window.samples_mono.extend(retained_input.iter().map(|sample| safe_sample(*sample)));
 }
 
-fn build_status(window: Option<&LiveAudioWindow>) -> LiveAudioBufferStatusReport {
+fn build_status(window: Option<&mut LiveAudioWindow>) -> LiveAudioBufferStatusReport {
     let Some(window) = window else {
         return inactive_status(
             "live_audio_buffer:not_active",
@@ -165,10 +189,8 @@ fn build_status(window: Option<&LiveAudioWindow>) -> LiveAudioBufferStatusReport
 
     let buffered_samples = window.samples_mono.len();
     let buffered_duration_ms = duration_ms(buffered_samples, window.sample_rate_hz);
-    // Diagnostics/status are allowed to materialize a chronological snapshot. This
-    // keeps that copy out of the realtime callback where latency variance matters.
-    let snapshot = window.samples_mono.iter().copied().collect::<Vec<_>>();
-    let evidence = AudioEvidenceReport::from_samples(&snapshot);
+    // This deque is the owned diagnostic snapshot, not the capture buffer.
+    let evidence = AudioEvidenceReport::from_samples(window.samples_mono.make_contiguous());
     // Rolling-window energy/quality diagnostics only. Canonical speech presence
     // is determined by the per-session Silero CPU owner, never by this snapshot.
     let vad_result = evaluate_vad_gate(evidence.clone(), &runtime_vad_profile().gate);
@@ -319,6 +341,32 @@ mod tests {
             assert_eq!(window.frames_received, received);
             assert!(window.samples_mono.iter().copied().eq(reference.iter().copied()));
         }
+        clear_live_audio_buffer();
+    }
+
+    #[test]
+    fn diagnostic_contention_rejects_stale_window_and_resumes_with_fresh_samples() {
+        let _serial = crate::engine::runtime_state::runtime_test_guard();
+        clear_live_audio_buffer();
+        reset_live_audio_buffer(10, 1);
+        append_live_mono_f32_samples(&[0.1; 10], 10, 1);
+        let store = LIVE_AUDIO_WINDOW.get().unwrap();
+        let guard = store.lock().unwrap();
+        // Same-thread contention fixture: append must not wait on this lock.
+        append_live_mono_f32_samples(&[0.2; 4], 10, 1);
+        drop(guard);
+        let interrupted = live_audio_buffer_status();
+        assert_eq!(interrupted.blocker, DIAGNOSTIC_GAP_BLOCKER);
+        assert!(!interrupted.has_audio);
+        assert!(!interrupted.ready_for_target_asr_frame);
+        append_live_mono_f32_samples(&[0.3; 3], 10, 1);
+        let guard = store.lock().unwrap();
+        let window = guard.as_ref().unwrap();
+        assert_eq!(window.samples_mono.len(), 3);
+        assert!(window.samples_mono.iter().all(|&sample| sample == 0.3));
+        assert_eq!(window.frames_received, 13); // admitted diagnostic frames only
+        drop(guard);
+        assert_eq!(live_audio_buffer_status().buffered_samples, 3);
         clear_live_audio_buffer();
     }
 

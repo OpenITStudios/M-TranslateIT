@@ -32,3 +32,27 @@ test("Settings Diagnostics reads audio quality on explicit refresh without start
   assert.doesNotMatch(meeting, /getAudioQuality\(/);
   assert.doesNotMatch(meeting, /startCapture\(/);
 });
+
+
+test("diagnostics never hold capture behind quality evidence and reject discontinuous PCM", () => {
+  const buffer = readFileSync(new URL("../../src-tauri/src/engine/audio/live_audio_buffer.rs", import.meta.url), "utf8");
+  const append = buffer.slice(buffer.indexOf("fn append_mono_samples("), buffer.indexOf("fn build_status("));
+  assert.match(append, /store\.try_lock\(\)/);
+  assert.doesNotMatch(append, /store\.lock\(\)/);
+  assert.match(append, /DIAGNOSTIC_GAP\.store\(true, Ordering::Release\)/);
+  assert.match(append, /DIAGNOSTIC_GAP\.swap\(false, Ordering::AcqRel\)[\s\S]*?window\.samples_mono\.clear\(\)/);
+  const status = buffer.slice(buffer.indexOf("pub fn live_audio_buffer_status("), buffer.indexOf("fn append_mono_samples("));
+  assert.match(status, /guard\.as_ref\(\)\.cloned\(\)[\s\S]*?\};\s*build_status\(snapshot\.as_mut\(\)\)/);
+  assert.match(audioCommand, /audio_quality:measurement_interrupted/);
+});
+
+test("guided recording status avoids the PCM lock and interrupted capture cannot be accepted", () => {
+  const guided = readFileSync(new URL("../../src-tauri/src/engine/audio/guided_take.rs", import.meta.url), "utf8");
+  const active = guided.slice(guided.indexOf("pub fn active_guided_take_line_id("), guided.indexOf("pub fn arm_guided_take("));
+  assert.match(active, /GUIDED_TAKE_LINE\.load\(Ordering::Acquire\)/);
+  assert.doesNotMatch(active, /store\(\)|\.lock\(/);
+  const append = guided.slice(guided.indexOf("fn append_mono("), guided.indexOf("pub fn take_guided_audio("));
+  assert.match(append, /store\(\)\.try_lock\(\)/);
+  assert.match(append, /GUIDED_CAPTURE_LOST\.store\(true, Ordering::Release\)/);
+  assert.match(guided, /GUIDED_CAPTURE_LOST\.load\(Ordering::Acquire\)[\s\S]*?voice_lab:recording_capture_interrupted/);
+});
