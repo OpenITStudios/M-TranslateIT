@@ -9,6 +9,14 @@ My Voice uses an authorized reference, independent evaluation and explicit appro
 Native packaging and target quality/runtime acceptance remain held. Historical
 migration notes below are not active fallback paths.
 
+**Rust–CUDA integration — borrowed voice authority (Unreleased):** selected
+voice binding, publication and synthesis inspect the existing borrowed
+session snapshot rather than generating a diagnostic report. Verified idle
+preparation and exact Meeting owner, session, generation and phase checks
+remain; lock failure rejects. No GPU kernel, transfer, model, ABI or
+scheduler change. Existing evidence-gated CUDA tuning remains held. Source
+fixtures authored, not executed; latency benefit is unmeasured.
+
 **Rust–CUDA integration — model parent handles (Unreleased):** the native
 Rust loader admits all selected model paths together and holds each exactly
 matching ancestor directory once per runtime open. Every distinct parent is

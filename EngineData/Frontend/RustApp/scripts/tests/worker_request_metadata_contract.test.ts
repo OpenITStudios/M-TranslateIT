@@ -185,3 +185,18 @@ test("Meeting stages share one typed event identity and preserve boundary metada
   assert.doesNotMatch(outbound + incoming + metadata, /worker_metadata\(|"meeting_session_id":|"meeting_sequence":|"utterance_id":/);
   assert.match(native, /fn typed_meeting_scope_uses_the_same_exact_owner_rules_as_json_preparation/);
 });
+
+
+test("selected voice authority observes borrowed session state without diagnostic allocation", () => {
+  const runtime = read("helper_bridge_runtime.rs");
+  const scope = runtime.slice(runtime.indexOf("fn voice_scope_matches("), runtime.indexOf("pub(super) fn begin_selected_voice("));
+  assert.match(scope, /self\.session_id\.as_deref\(\) != session_id/);
+  assert.match(scope, /observe_runtime_session\(\|snapshot\| voice_scope_matches_snapshot\([\s\S]*?\)\)\.unwrap_or\(false\)/);
+  assert.doesNotMatch(scope, /latest_runtime_session_state|\.clone\(|format!\(/);
+  const predicate = runtime.slice(runtime.indexOf("fn voice_scope_matches_snapshot("), runtime.indexOf("pub struct HelperBridgeRuntime"));
+  assert.match(predicate, /\(None, None\) => preparing && snapshot\.is_none\(\)/);
+  assert.match(predicate, /snapshot\.owner_id == APPLICATION_MEETING_OWNER_ID && snapshot\.authority_active/);
+  assert.match(predicate, /snapshot\.generation == generation && snapshot\.session_id == session_id/);
+  assert.match(predicate, /matches!\(snapshot\.phase\.as_str\(\), "starting" \| "live"\)/);
+  assert.match(runtime, /fn borrowed_voice_scope_preserves_idle_preparation_and_exact_meeting_authority\(/);
+});

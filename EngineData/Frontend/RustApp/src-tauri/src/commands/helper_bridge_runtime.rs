@@ -183,20 +183,13 @@ impl NativeInferenceOwner {
     }
 
     fn voice_scope_matches(&self, generation: Option<u64>, session_id: Option<&str>, preparing: bool) -> bool {
-        use crate::engine::runtime_state::{latest_runtime_session_state, APPLICATION_MEETING_OWNER_ID};
+        use crate::engine::runtime_state::observe_runtime_session;
         if self.session_id.as_deref() != session_id { return false; }
-        let state = latest_runtime_session_state();
-        match (generation, session_id) {
-            (None, None) => preparing && state.snapshot.is_none() && !state.has_active_session
-                && state.blocker == "runtime_session:no_active_session",
-            (Some(generation), Some(session_id)) if generation != 0 => state.snapshot.is_some_and(|snapshot| {
-                snapshot.owner_id == APPLICATION_MEETING_OWNER_ID && snapshot.authority_active
-                    && snapshot.generation == generation && snapshot.session_id == session_id
-                    && (if preparing { matches!(snapshot.phase.as_str(), "starting" | "live") }
-                        else { snapshot.phase == "live" })
-            }),
-            _ => false,
-        }
+        // A borrowed observation distinguishes a verified idle session from
+        // an unavailable lock without allocating a diagnostic report.
+        observe_runtime_session(|snapshot| voice_scope_matches_snapshot(
+            generation, session_id, preparing, snapshot,
+        )).unwrap_or(false)
     }
 
     /// Call only under the existing helper permit and lifecycle owner.
@@ -245,6 +238,26 @@ impl NativeInferenceOwner {
             .filter(|voice| voice.generation == generation && voice.actor_token == actor_token)
             .ok_or(Error::InvalidInput)?;
         self.owner.begin(InferenceInput::Voice { text, binding: selected.binding }, deadline)
+    }
+}
+
+// Pure authority predicate for the existing selected-voice owner. No
+// lifecycle changes, locks, allocations or I/O inside the observation.
+#[cfg(any(windows, test))]
+fn voice_scope_matches_snapshot(
+    generation: Option<u64>, session_id: Option<&str>, preparing: bool,
+    snapshot: Option<&crate::engine::runtime_state::RuntimeSessionSnapshot>,
+) -> bool {
+    use crate::engine::runtime_state::APPLICATION_MEETING_OWNER_ID;
+    match (generation, session_id) {
+        (None, None) => preparing && snapshot.is_none(),
+        (Some(generation), Some(session_id)) if generation != 0 => snapshot.is_some_and(|snapshot| {
+            snapshot.owner_id == APPLICATION_MEETING_OWNER_ID && snapshot.authority_active
+                && snapshot.generation == generation && snapshot.session_id == session_id
+                && (if preparing { matches!(snapshot.phase.as_str(), "starting" | "live") }
+                    else { snapshot.phase == "live" })
+        }),
+        _ => false,
     }
 }
 
@@ -645,6 +658,39 @@ mod readiness_contract_tests {
         assert!(!apply_inference_result(&mut runtime, "voice_actor_preflight",
             Err("native_voice:owner_busy"), "Voice failed."));
         assert!(!runtime.provider_ready);
+    }
+
+    #[test]
+    fn borrowed_voice_scope_preserves_idle_preparation_and_exact_meeting_authority() {
+        use crate::engine::runtime_state::{RuntimeSessionSnapshot, APPLICATION_MEETING_OWNER_ID};
+        let mut snapshot = RuntimeSessionSnapshot {
+            started_unix_ms: 0, owner_id: APPLICATION_MEETING_OWNER_ID.into(),
+            session_id: "meeting-1".into(), generation: 41, authority_active: true,
+            phase: "starting".into(), live_capture_stream_active: false, safe_to_stop: true,
+            note: String::new(),
+        };
+        assert!(voice_scope_matches_snapshot(None, None, true, None));
+        assert!(!voice_scope_matches_snapshot(None, None, false, None));
+        assert!(!voice_scope_matches_snapshot(None, None, true, Some(&snapshot)));
+        assert!(!voice_scope_matches_snapshot(Some(41), Some("meeting-1"), true, None));
+        assert!(!voice_scope_matches_snapshot(Some(41), None, true, Some(&snapshot)));
+        assert!(!voice_scope_matches_snapshot(None, Some("meeting-1"), true, Some(&snapshot)));
+        assert!(voice_scope_matches_snapshot(Some(41), Some("meeting-1"), true, Some(&snapshot)));
+        assert!(!voice_scope_matches_snapshot(Some(41), Some("meeting-1"), false, Some(&snapshot)));
+        snapshot.phase = "live".into();
+        assert!(voice_scope_matches_snapshot(Some(41), Some("meeting-1"), false, Some(&snapshot)));
+        assert!(voice_scope_matches_snapshot(Some(41), Some("meeting-1"), true, Some(&snapshot)));
+        assert!(!voice_scope_matches_snapshot(Some(40), Some("meeting-1"), false, Some(&snapshot)));
+        assert!(!voice_scope_matches_snapshot(Some(41), Some("meeting-2"), false, Some(&snapshot)));
+        assert!(!voice_scope_matches_snapshot(Some(0), Some("meeting-1"), false, Some(&snapshot)));
+        snapshot.authority_active = false;
+        assert!(!voice_scope_matches_snapshot(Some(41), Some("meeting-1"), true, Some(&snapshot)));
+        snapshot.authority_active = true;
+        snapshot.phase = "cleanup_incomplete".into();
+        assert!(!voice_scope_matches_snapshot(Some(41), Some("meeting-1"), true, Some(&snapshot)));
+        snapshot.phase = "live".into();
+        snapshot.owner_id = "other-owner".into();
+        assert!(!voice_scope_matches_snapshot(Some(41), Some("meeting-1"), true, Some(&snapshot)));
     }
 
     #[test]
