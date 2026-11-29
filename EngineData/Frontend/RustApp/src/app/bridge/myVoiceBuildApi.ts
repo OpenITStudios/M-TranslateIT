@@ -199,6 +199,11 @@ export const myVoiceBuildApi = {
     return runCommand<ArrayBuffer>("get_voice_lab_quick_preview_audio");
   },
 
+  async getSavedPersonalPreviewAudio(versionId: string): Promise<ArrayBuffer | null> {
+    if (!/^[0-9a-f]{64}$/.test(versionId)) return null;
+    return runCommand<ArrayBuffer>("get_saved_personal_preview_audio", { versionId });
+  },
+
   async getBuiltinPreviewAudio(voiceId: string): Promise<ArrayBuffer | null> {
     return runCommand<ArrayBuffer>("get_builtin_voice_preview_audio", { voiceId });
   },

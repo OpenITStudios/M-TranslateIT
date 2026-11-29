@@ -175,7 +175,7 @@ test("preview cancellation retains native owner through request cleanup", () => 
   assert.match(nativePreview, /Instant::now\(\) \+ TIMEOUT/);
   assert.match(nativeRuntime, /wait_output_with_cancel\(\|\| !authority\(generation, deadline\)\)/);
   assert.match(nativeRuntime, /release_idle_native_inference\(\)/);
-  assert.match(nativePreview, /fail_voice_lab_build\(generation\)[\s\S]*ACTIVE_PREVIEW_GENERATION\.store\(0, Ordering::Release\)/);
+  assert.match(nativePreview, /fail_voice_lab_build\(generation\)[\s\S]*ACTIVE_PREVIEW_GENERATION\.compare_exchange\(generation, 0, Ordering::AcqRel, Ordering::Acquire\)/);
 });
 
 test("retired Python Quick Preview has no packaged consumer", () => {
@@ -297,4 +297,21 @@ test("native personal Meeting selection uses the approved immutable version and 
   assert.match(nativeTransport, /selected_native_reference\(&paths\)/);
   assert.match(runtime, /selected_native_identity/);
   assert.match(runtime, /voice\.actor_token == actor_token/);
+});
+
+
+test("selected personal voice preview verifies exact saved identity and reuses isolated native synthesis", () => {
+  const saved = nativePreview.slice(nativePreview.indexOf("pub(super) fn generate_saved("));
+  assert.match(preview, /pub async fn get_saved_personal_preview_audio\(version_id: String\)/);
+  assert.match(registry, /voice_lab_preview::get_saved_personal_preview_audio/);
+  assert.match(bridge, /get_saved_personal_preview_audio", \{ versionId \}/);
+  assert.match(saved, /voice_selection_guard\(\)/);
+  assert.match(saved, /selected_native_identity\(&paths\)\? != expected/);
+  assert.match(saved, /selected_native_reference\(&paths\)\?/);
+  assert.match(saved, /identity != expected/);
+  assert.match(saved, /begin_voice_lab_build\(\)/);
+  assert.match(saved, /synthesize\(generation, deadline, reference\)/);
+  assert.match(saved, /encode_pcm16_wav/);
+  assert.match(saved, /finish_native_voice_preview\(generation\)/);
+  assert.doesNotMatch(saved, /write_pcm16_wav|fs::write|fs::remove_file|select_archived_personal_voice_version/);
 });

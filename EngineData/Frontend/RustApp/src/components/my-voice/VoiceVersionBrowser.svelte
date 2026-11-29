@@ -45,7 +45,7 @@
   let disclosureButton: HTMLButtonElement | undefined;
   let confirmationPanel = $state<HTMLDivElement>();
   let detailsDialog = $state<HTMLDialogElement>();
-  let deleteDialog = $state<ManageStoredData>();
+  let deleteDialog = $state<{ open: (versionId?: string | null) => void }>();
   let detailsId = $state<string | null>(null);
   let menuId = $state<string | null>(null);
   let renameDialog = $state<HTMLDialogElement>();

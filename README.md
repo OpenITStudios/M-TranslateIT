@@ -55,6 +55,8 @@ Direct Indonesian ↔ English text requests are internal worker/developer fixtur
 
 Meeting works on day one with two built-in English voice references. My Voice is an optional high-fidelity upgrade created from the user's authorized recordings:
 
+Settings → Data provides source-authored selective management of local Meeting archives and verified unused native voice versions. Active/referenced/uncertain versions, recordings, datasets and backups are protected. Voice & Audio can request a local synthesized preview of the selected approved native personal voice. Cache clearing remains unavailable until disposable data ownership is verified. These are source capabilities, not Windows validation.
+
 ```text
 guided recording
 → replay / accept / retry

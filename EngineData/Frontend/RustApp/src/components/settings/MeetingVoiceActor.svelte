@@ -9,7 +9,7 @@
   onDestroy(() => { voice.cancelConfirmation("settings"); voice.stopPreview(); });
 
   $effect(() => {
-    if (voice.blocked) untrack(() => { voice.cancelConfirmation("settings"); voice.stopPreview(); });
+    if (voice.blocked && !voice.previewGenerating) untrack(() => { voice.cancelConfirmation("settings"); voice.stopPreview(); });
   });
 
   function choose(event: Event): void {
@@ -52,7 +52,7 @@
         <p class="m-0 text-[13px] text-[var(--ti-warning)]" role="status">Voice status is unavailable.</p>
         <button type="button" class="ti-button ti-button-secondary" disabled={voice.busy} onclick={() => void voice.refresh()}><RefreshCw size={16} aria-hidden="true"/> Retry status</button>
       </div>
-    {:else if voice.blocked}
+    {:else if voice.blocked && !voice.previewGenerating}
       <p class="m-0 text-[13px] text-[var(--ti-warning)]" role="status">Finish Meeting, recording or voice creation before changing voices.</p>
     {/if}
     {#if voice.pending?.surface === "settings"}
@@ -64,16 +64,18 @@
           <button type="button" class="ti-button" disabled={!voice.canChange} onclick={() => void voice.confirm("settings")}>Confirm</button>
         </div>
       </div>
-    {:else if voice.value === "MaleVoice" || voice.value === "FemaleVoice"}
+    {:else if voice.value === "MaleVoice" || voice.value === "FemaleVoice" || voice.personalPreviewVersion}
       <div class="flex justify-end">
-        <button type="button" class="ti-button ti-button-secondary" disabled={!voice.previewing && !voice.canPreview}
+        <button type="button" class="ti-button ti-button-secondary" aria-busy={voice.previewGenerating}
+          disabled={voice.previewGenerating || (!voice.previewing && !voice.canPreview)}
           onclick={() => voice.previewing ? voice.stopPreview() : void voice.preview()}>
-          {#if voice.previewing}<Square size={16} aria-hidden="true"/> Stop Preview
+          {#if voice.previewGenerating}Generating Preview...
+          {:else if voice.previewing}<Square size={16} aria-hidden="true"/> Stop Preview
           {:else}<Play size={16} aria-hidden="true"/> Preview Voice{/if}
         </button>
       </div>
     {:else if voice.value === "personal"}
-      <p class="m-0 text-right text-[13px] text-[var(--ti-text-muted)]">Saved voice preview is not available here.</p>
+      <p class="m-0 text-right text-[13px] text-[var(--ti-text-muted)]">Preview requires a verified native saved voice.</p>
     {/if}
   </div>
 </section>

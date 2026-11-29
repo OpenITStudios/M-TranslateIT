@@ -499,6 +499,20 @@ pub(crate) fn actor_version_page(
 
 #[cfg(test)]
 #[test]
+fn managed_voice_protects_active_and_referenced_ids_before_file_access() {
+    let root = std::env::temp_dir().join(format!("translateit-protected-voice-{}", std::process::id()));
+    let storage = VoiceLabStoragePaths::from_roots(&root.join("cache"), &root.join("saved"));
+    let id = "a".repeat(64);
+    let dependencies = Ok(std::collections::HashSet::from([id.clone()]));
+    assert!(inspect_managed_voice(&root, &storage, &id, &dependencies, false).unwrap_err().contains("Protected"));
+    let empty = Ok(std::collections::HashSet::new());
+    assert!(inspect_managed_voice(&root, &storage, &id, &empty, true).unwrap_err().contains("Protected"));
+    let unknown = Err("Dependency state unavailable".to_string());
+    assert!(inspect_managed_voice(&root, &storage, &id, &unknown, false).is_err());
+}
+
+#[cfg(test)]
+#[test]
 fn managed_version_rejects_unknown_files() {
     let root = std::env::temp_dir().join(format!("translateit-managed-voice-{}", std::process::id()));
     let dir = root.join("version");

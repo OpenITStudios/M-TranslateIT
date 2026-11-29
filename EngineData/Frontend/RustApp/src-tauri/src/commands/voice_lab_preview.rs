@@ -1,4 +1,4 @@
-//! Quick Voice Preview is strictly an isolated VoiceLab creation task.
+//! Quick and selected saved-voice previews reuse the isolated VoiceLab task owner.
 //! It cannot install, approve, or select any voice for Meeting.
 use serde::Serialize;
 use std::fs;
@@ -61,6 +61,23 @@ pub async fn generate_voice_lab_quick_preview() -> QuickVoicePreviewResult {
     match tauri::async_runtime::spawn_blocking(generate_once).await {
         Ok(result) => result,
         Err(_) => outcome(false, "preview_task_failed", "Preview could not finish safely."),
+    }
+}
+
+/// Generate a short sample of the explicitly selected approved native voice.
+/// Return owned WAV bytes directly: no new cache file, approval or selection.
+#[tauri::command]
+pub async fn get_saved_personal_preview_audio(version_id: String) -> Result<tauri::ipc::Response, String> {
+    #[cfg(windows)]
+    {
+        tauri::async_runtime::spawn_blocking(move || native::generate_saved(&version_id))
+            .await.map_err(|_| "Saved voice preview could not finish safely.".to_string())?
+            .map(tauri::ipc::Response::new)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = version_id;
+        Err("Saved native voice preview requires Windows.".into())
     }
 }
 

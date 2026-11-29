@@ -77,6 +77,7 @@ pub fn register(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wr
         crate::commands::voice_lab_preview::generate_voice_lab_quick_preview,
         crate::commands::voice_lab_preview::cancel_voice_lab_quick_preview,
         crate::commands::voice_lab_preview::get_voice_lab_quick_preview_audio,
+        crate::commands::voice_lab_preview::get_saved_personal_preview_audio,
         crate::commands::voice_lab_build::get_builtin_voice_preview_audio,
         crate::commands::voice_lab_build::get_voice_lab_evaluation_audio,
     ])

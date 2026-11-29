@@ -53,12 +53,21 @@ test("restoring a previous actor requires an explicit confirmation and native re
   assert.match(browser, /onRecheck/);
 });
 
-test("stored versions are never deleted or silently promoted by the listing module", () => {
-  const source = rust("voice_lab/storage/actor_history.rs").split("#[cfg(test)]")[0];
-  assert.doesNotMatch(source, /remove_file\(|remove_dir_all\(/);
+test("version listing never deletes or promotes a saved actor; explicit deletion revalidates ownership", () => {
+  const source = rust("voice_lab/storage/actor_history.rs");
+  const listing = source.slice(source.indexOf("pub(crate) fn actor_version_page("), source.indexOf("pub(crate) fn delete_managed_voice("));
+  const deletion = source.slice(source.indexOf("pub(crate) fn delete_managed_voice("), source.indexOf("/// Copy a specific verified actor"));
+  const owner = rust("voice_lab_build.rs");
+  assert.doesNotMatch(listing.split("#[cfg(test)]")[0], /remove_file\(|remove_dir_all\(/);
   assert.match(source, /create_dir\(&pending\)/);
   assert.match(source, /sha256/);
   assert.doesNotMatch(source, /get_application_snapshot/);
+  assert.match(owner, /if !delete_confirmed/);
+  assert.match(owner, /voice_selection_guard\(\)/);
+  assert.match(deletion, /managed_voice_dependencies\(base, storage\)/);
+  assert.match(deletion, /inspect_managed_voice\(base, storage, id, &dependencies, false\)/);
+  assert.match(deletion, /owned_directory\(base, &dir\)/);
+  assert.doesNotMatch(deletion, /remove_dir_all\(/);
 });
 
 test("uncertain saved-version restore keeps selection locked and rechecks native voice without retrying the write", () => {

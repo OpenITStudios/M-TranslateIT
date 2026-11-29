@@ -15,7 +15,8 @@ export class MeetingVoiceSelection {
   loading = $state(false);
   busy = $state(false);
   pending = $state<{ surface: Surface; id: BuiltinVoice } | null>(null);
-  previewing = $state<BuiltinVoice | null>(null);
+  previewing = $state<MeetingVoiceChoice | null>(null);
+  previewGenerating = $state(false);
   private readPromise: Promise<boolean> | null = null;
   private confirmationRevision: Record<Surface, number> = { sidebar: 0, settings: 0 };
   private previewRevision = 0;
@@ -69,11 +70,16 @@ export class MeetingVoiceSelection {
 
   get canChange(): boolean {
     return !this.previewReadOnly && !this.disposed && this.verified && !this.loading
-      && !this.busy && !this.previewing && !this.blocked;
+      && !this.busy && !this.previewing && !this.previewGenerating && !this.blocked;
+  }
+
+  get personalPreviewVersion(): string | null {
+    const id = this.status?.selected_personal_version_id;
+    return this.verified && this.value === "personal" && id && /^[0-9a-f]{64}$/.test(id) ? id : null;
   }
 
   get canPreview(): boolean {
-    return this.canChange && !this.pending && (this.value === "MaleVoice" || this.value === "FemaleVoice");
+    return this.canChange && !this.pending && (this.value === "MaleVoice" || this.value === "FemaleVoice" || this.personalPreviewVersion !== null);
   }
 
   private observe(): Promise<boolean> {
@@ -81,12 +87,13 @@ export class MeetingVoiceSelection {
     if (this.readPromise) return this.readPromise;
     this.loading = true;
     const before = this.value;
+    const beforeVersion = this.personalPreviewVersion;
     const request = Promise.resolve().then(async () => {
       try {
         const next = await myVoiceBuildApi.getStatus();
         if (this.disposed) return false;
         this.status = next;
-        if (!this.verified || this.value !== before || this.blocked) {
+        if (!this.verified || this.value !== before || this.personalPreviewVersion !== beforeVersion || (this.blocked && !this.previewGenerating)) {
           this.cancelConfirmation();
           this.stopPreview();
         }
@@ -186,13 +193,30 @@ export class MeetingVoiceSelection {
 
   async preview(): Promise<void> {
     const id = this.value;
-    if (!this.canPreview || (id !== "MaleVoice" && id !== "FemaleVoice")) return;
+    if (!this.canPreview || !id) return;
+    const personalVersion = id === "personal" ? this.personalPreviewVersion : null;
+    if (id === "personal" && !personalVersion) return;
     const revision = ++this.previewRevision;
     this.previewing = id;
+    this.previewGenerating = Boolean(personalVersion);
     try {
-      const bytes = await myVoiceBuildApi.getBuiltinPreviewAudio(id);
+      let bytes: ArrayBuffer | null;
+      if (id === "personal" && personalVersion) {
+        // This request owns the native preview gate while generating. Do not
+        // mistake that same busy state for an unrelated playback conflict.
+        try { bytes = await myVoiceBuildApi.getSavedPersonalPreviewAudio(personalVersion); }
+        finally {
+          if (!this.disposed) {
+            try { await this.onVoiceChanged("Voice preview request finished."); }
+            finally { await this.observe(); this.previewGenerating = false; }
+          }
+        }
+      } else if (id === "MaleVoice" || id === "FemaleVoice") {
+        bytes = await myVoiceBuildApi.getBuiltinPreviewAudio(id);
+      } else { this.stopPreview(); return; }
       if (this.disposed || revision !== this.previewRevision) return;
-      if (this.blocked || !this.verified || this.value !== id) { this.stopPreview(); return; }
+      if (this.blocked || !this.verified || this.value !== id
+        || (personalVersion && this.personalPreviewVersion !== personalVersion)) { this.stopPreview(); return; }
       if (!bytes) { this.stopPreview(); this.onNotice("Voice preview is unavailable."); return; }
       this.url = URL.createObjectURL(new Blob([bytes], { type: "audio/wav" }));
       const player = new Audio(this.url);

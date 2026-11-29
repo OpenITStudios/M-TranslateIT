@@ -5,7 +5,7 @@ use super::super::my_voice_runtime::{authority, with_runtime};
 use super::super::voice_lab_recording::AcceptedGuidedRecording;
 use super::super::my_voice_reference::{select_references, synthesis_audio_valid, SYNTHESIS_RATE};
 use crate::engine::audio::meeting_output::prepare_native_voice_reference;
-use crate::engine::audio::live_segment_writer::write_pcm16_wav;
+use crate::engine::audio::live_segment_writer::{encode_pcm16_wav, write_pcm16_wav};
 use translateit_native_cuda::{InferenceInput, InferenceOutput};
 
 const PREVIEW_TEXT: &str = "Good morning, everyone. Thank you for joining this meeting.";
@@ -66,11 +66,62 @@ pub(super) fn generate(accepted: Vec<AcceptedGuidedRecording>) -> QuickVoicePrev
         super::super::voice_lab::finish_native_voice_preview(generation)
     });
     if result.is_err() { let _ = fail_voice_lab_build(generation); }
-    ACTIVE_PREVIEW_GENERATION.store(0, Ordering::Release);
+    let _ = ACTIVE_PREVIEW_GENERATION.compare_exchange(generation, 0, Ordering::AcqRel, Ordering::Acquire);
     if let Err(blocker) = result {
         let _ = fs::remove_file(&file);
         outcome(false, &blocker, "Native Quick Preview did not complete. Meeting voice was unchanged.")
     } else {
         outcome(true, "preview_ready", "Native preview is ready to listen to in My Voice only.")
     }
+}
+
+/// Saved preview uses the same generation, scheduler, synthesis and cleanup
+/// owner as Quick Preview. The selected marker and immutable reference are
+/// checked before GPU work; the selection guard spans the whole request.
+pub(super) fn generate_saved(version_id: &str) -> Result<Vec<u8>, String> {
+    use super::super::{builtin_voice, voice_lab, voice_lab_build, voice_lab_recording};
+    use super::super::storage_inventory::owned_directory;
+    if version_id.len() != 64 || !version_id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
+        return Err("Saved voice identity is invalid.".into());
+    }
+    let _selection = voice_lab_build::voice_selection_guard().map_err(|_| "Voice selection is busy.")?;
+    if builtin_voice::meeting_blocks_voice_change() || voice_lab::voice_lab_build_blocks_meeting()
+        || voice_lab_recording::voice_lab_recording_blocks_app_exit() || voice_lab::voice_backup_active() {
+        return Err("Finish the current Meeting or My Voice operation first.".into());
+    }
+    let paths = ProjectPaths::discover();
+    if !paths.packaged_context_initialized && !paths.development_root_verified {
+        return Err("Local voice storage root could not be verified.".into());
+    }
+    let storage = VoiceLabStoragePaths::from_project_paths(&paths);
+    let base = std::path::Path::new(&paths.user_data_root);
+    let version = storage.saved_root.join("VoiceVersions").join(&version_id[..2]).join(version_id);
+    if !owned_directory(base, &storage.approved_actor_dir)? || !owned_directory(base, &version)? {
+        return Err("Saved voice storage could not be verified.".into());
+    }
+    let expected = format!("personal:{version_id}");
+    if voice_lab::selected_native_identity(&paths)? != expected {
+        return Err("The selected voice changed. Refresh and try again.".into());
+    }
+    let (identity, reference) = voice_lab::selected_native_reference(&paths)?.into_parts();
+    if identity != expected { return Err("The selected voice changed.".into()); }
+    let started = begin_voice_lab_build()?;
+    let generation = started.generation.ok_or("Voice preview authority is unavailable.")?;
+    ACTIVE_PREVIEW_GENERATION.store(generation, Ordering::Release);
+    let deadline = Instant::now() + TIMEOUT;
+    let result = (|| -> Result<Vec<u8>, String> {
+        let samples = synthesize(generation, deadline, reference)?;
+        if !authority(generation, deadline) || samples.len() as u64 > (MAX_PREVIEW_WAV_BYTES - 44) / 2 {
+            return Err("Voice preview was cancelled or exceeded its audio limit.".into());
+        }
+        let bytes = encode_pcm16_wav(SYNTHESIS_RATE as u32, 1, &samples);
+        if !(45..=MAX_PREVIEW_WAV_BYTES).contains(&(bytes.len() as u64)) || !authority(generation, deadline) {
+            return Err("Voice preview audio could not be verified.".into());
+        }
+        voice_lab::finish_native_voice_preview(generation)?;
+        Ok(bytes)
+    })();
+    if result.is_err() { let _ = fail_voice_lab_build(generation); }
+    let _ = ACTIVE_PREVIEW_GENERATION.compare_exchange(generation, 0, Ordering::AcqRel, Ordering::Acquire);
+    result
 }
