@@ -6,9 +6,6 @@ use super::helper_bridge;
 use super::helper_bridge_runtime::HelperBridgeActionResult;
 use super::meeting_session::{self, MeetingSessionActionResult};
 use super::runtime_inventory::{self, ModelInventoryReport};
-use super::virtual_mic_route::{
-    clear_prepared_virtual_mic_route_selection, prepare_current_virtual_mic_route_for_meeting,
-};
 use super::voice_lab::voice_lab_build_blocks_meeting as my_voice_build_blocks_meeting;
 
 pub fn start_helper_bridge() -> HelperBridgeActionResult {
@@ -111,8 +108,8 @@ pub fn verify_required_outbound_ai_readiness() -> HelperBridgeActionResult {
 }
 
 fn admit_meeting_start() -> Result<RuntimeOperationPermit, MeetingSessionActionResult> {
-    // Protect pre-start virtual route preparation as well as the later session
-    // claim. Native direct starts are also fenced by begin_runtime_session.
+    // Protect the entire canonical Start transaction. Native direct starts
+    // are also fenced by begin_runtime_session.
     admit_app_runtime_operation().map_err(|_| MeetingSessionActionResult {
         ok: false,
         state: "update_installing".to_string(),
@@ -137,36 +134,7 @@ pub fn start_meeting_translation() -> MeetingSessionActionResult {
         };
     }
 
-    // Duplicate Start, runtime-owner conflicts, and unverifiable authority remain
-    // owned by the canonical Meeting command. Only a verified-empty state prepares
-    // a fresh route pair.
-    if latest_runtime_session_state().has_active_session {
-        return meeting_session::start_meeting_translation();
-    }
-    // The canonical Meeting gate must run before native VB-CABLE route
-    // preparation, even for direct Rust callers that bypass the frontend.
-    // An unverified Codex preference must not probe/replace the Local route.
-    if !meeting_session::local_translated_meeting_route_admitted() {
-        return meeting_session::start_meeting_translation();
-    }
-
-    clear_prepared_virtual_mic_route_selection();
-    if let Err(blocker) = prepare_current_virtual_mic_route_for_meeting() {
-        return MeetingSessionActionResult {
-            ok: false,
-            state: "meeting_route_pair_prepare_failed".to_string(),
-            message: format!(
-                "Start Translation needs one matched Windows virtual-audio route pair before it can start. Route detail: {blocker}"
-            ),
-            status: meeting_session::get_meeting_session_status(),
-        };
-    }
-
-    let result = meeting_session::start_meeting_translation();
-    if !result.ok {
-        clear_prepared_virtual_mic_route_selection();
-    }
-    result
+    meeting_session::start_meeting_translation()
 }
 
 /// Original and TranslateIT use the same provider and Meeting ownership.
@@ -183,21 +151,7 @@ pub fn start_meeting_original() -> MeetingSessionActionResult {
             status: meeting_session::get_meeting_session_status(),
         };
     }
-    if latest_runtime_session_state().has_active_session {
-        return meeting_session::start_meeting_original();
-    }
-    clear_prepared_virtual_mic_route_selection();
-    if let Err(blocker) = prepare_current_virtual_mic_route_for_meeting() {
-        return MeetingSessionActionResult {
-            ok: false,
-            state: "meeting_route_pair_prepare_failed".to_string(),
-            message: format!("Original Microphone needs its virtual audio route: {blocker}"),
-            status: meeting_session::get_meeting_session_status(),
-        };
-    }
-    let result = meeting_session::start_meeting_original();
-    if !result.ok { clear_prepared_virtual_mic_route_selection(); }
-    result
+    meeting_session::start_meeting_original()
 }
 
 // Inventory traversals and validation receipts can touch many model assets;

@@ -14,14 +14,14 @@ test("pre-Live rollback has one complete resource owner", () => {
   assert.match(lifecycle, /stop_meeting_sound_capture_runtime\(\)/);
   assert.match(lifecycle, /cancel_helper_bridge_meeting_session\(session_id\)/);
   assert.match(lifecycle, /stop_meeting_outbound_consumer\(generation\)/);
-  assert.match(lifecycle, /clear_prepared_virtual_mic_route_selection\(\)/);
+  assert.match(lifecycle, /clear_bound_virtual_mic_route\(generation\)/);
   assert.match(lifecycle, /clear_runtime_session_if_generation\(generation\)/);
 });
 
 test("Start prepares output only after winning session and route ownership", () => {
   const start = lifecycle.indexOf("fn start_meeting_impl(");
   const claim = lifecycle.indexOf("let starting = begin_application_meeting_session();", start);
-  const bound = lifecycle.indexOf("bind_prepared_virtual_mic_route_to_generation(generation)", claim);
+  const bound = lifecycle.indexOf("bind_observed_virtual_mic_route_to_generation(generation, &prepared_route)", claim);
   const reset = lifecycle.indexOf("clear_all_start_preflight();", bound);
   const prepare = lifecycle.indexOf("if let Err(blocker) = prepare_meeting_output_device(output_device)", reset);
   const source = lifecycle.indexOf("original_voice_pcm::register_translated(generation)", prepare);
@@ -96,7 +96,7 @@ test("initial Start uses its own validated route and still rechecks after AI and
   const initial = start.indexOf("let (preflight, prepared_route) = build_preflight_with_route();");
   const endpoint = start.indexOf("prepared_route.selected_output_device.as_deref()");
   const claim = start.indexOf("let starting = begin_application_meeting_session()");
-  const bind = start.indexOf("bind_prepared_virtual_mic_route_to_generation(generation)");
+  const bind = start.indexOf("bind_observed_virtual_mic_route_to_generation(generation, &prepared_route)");
   const probe = start.indexOf("prepare_required_outbound_ai_runtime(generation)");
   const afterAI = start.indexOf("let ai_preflight = build_preflight();");
   const native = start.indexOf("probe_prepared_meeting_output_device_functionally(output_device, generation)");
@@ -121,4 +121,23 @@ test("idle Start observes unscoped Worker capability and reuses Live preflight",
   assert.doesNotMatch(start.slice(0, claim), /"meeting_start_prepare": true/);
   assert.match(start.slice(0, refresh), /status: status_for_report\(current\)/);
   assert.match(preflight, /fn status_for_report\(report: RuntimeSessionStateReport\)[\s\S]*?preflight_for_report\(&report, build_preflight\)/);
+});
+
+test("only the claimed Start binds the exact observed route and cleanup stays generation scoped", () => {
+  const facade = readFileSync(new URL("../../src-tauri/src/commands/runtime.rs", import.meta.url), "utf8");
+  const route = readFileSync(new URL("../../src-tauri/src/commands/virtual_mic_route.rs", import.meta.url), "utf8");
+  const start = lifecycle.slice(lifecycle.indexOf("fn start_meeting_impl("), lifecycle.indexOf("pub(super) fn stop_meeting_translation_impl("));
+  const gate = start.indexOf("meeting_lifecycle_gate().try_lock()");
+  const observe = start.indexOf("build_preflight_with_route()");
+  const claim = start.indexOf("begin_application_meeting_session()");
+  const bind = start.indexOf("bind_observed_virtual_mic_route_to_generation(generation, &prepared_route)");
+  assert.ok(gate >= 0 && gate < observe && observe < claim && claim < bind);
+  assert.doesNotMatch(facade, /prepare_current_virtual_mic_route_for_meeting|clear_prepared_virtual_mic_route_selection|bind_observed_virtual_mic_route_to_generation/);
+  assert.doesNotMatch(route, /generation: Option<u64>|prepared\.generation =|generation\.is_none\(\)/);
+  assert.match(route, /selection_from_observation\(generation, route\)/);
+  assert.match(route, /if selection\.is_some\(\) \{\s*return Err/);
+  assert.match(route, /fixed\.generation != generation/);
+  assert.match(lifecycle, /let route_cleanup_ok = sequence_cleanup_ok && clear_bound_virtual_mic_route\(generation\)/);
+  assert.match(lifecycle, /let route_cleanup_ok = sequence_cleanup_ok\s*&& verified_idle_for_orphan_cleanup\(\)\s*&& clear_idle_virtual_mic_route\(\)/);
+  assert.match(route, /fn route_release_is_generation_scoped_and_idempotent/);
 });

@@ -74,16 +74,21 @@ requireMarkers(source.meeting, "Meeting session output orchestration facade", [
   "mod playback_runtime;",
   "process_outbound_wav",
 ]);
-requireMarkers(source.runtimeCommands, "Fresh Meeting route preparation owner", [
+requireMarkers(source.runtimeCommands, "Meeting facade delegates route ownership", [
+  "meeting_session::start_meeting_translation",
+  "meeting_session::start_meeting_original",
+]);
+forbidMarkers(source.runtimeCommands, "no facade route mutation", [
   "clear_prepared_virtual_mic_route_selection",
   "prepare_current_virtual_mic_route_for_meeting",
-  "meeting_session::start_meeting_translation",
+  "bind_observed_virtual_mic_route_to_generation",
 ]);
 requireMarkers(source.meetingLifecycle, "Meeting lifecycle output orchestration", [
-  "bind_prepared_virtual_mic_route_to_generation",
+  "bind_observed_virtual_mic_route_to_generation(generation, &prepared_route)",
+  "build_preflight_with_route()",
+  "clear_bound_virtual_mic_route(generation)",
   "prepare_meeting_output_device",
   "cancel_meeting_output_for_generation",
-  "get_virtual_mic_route_selection",
 ]);
 forbidMarkers(source.meetingLifecycle, "duplicate Meeting route preparation", [
   "prepare_current_virtual_mic_route_for_meeting",
@@ -131,8 +136,9 @@ requireMarkers(source.meetingOutputAudioFormat, "Meeting WAV RIFF boundary", [
   "meeting_output:wav_riff_size_mismatch",
 ]);
 requireMarkers(source.route, "one lifecycle owner and extracted pure selector", [
-  "pub fn prepare_current_virtual_mic_route_for_meeting()",
-  "pub fn bind_prepared_virtual_mic_route_to_generation",
+  "pub(super) fn bind_observed_virtual_mic_route_to_generation",
+  "pub(super) fn clear_bound_virtual_mic_route",
+  "pub(super) fn clear_idle_virtual_mic_route",
   "pub fn get_virtual_mic_route_selection()",
   "pub fn get_virtual_mic_route_contract_status()",
   'mod pair_selection;',

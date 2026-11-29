@@ -5,7 +5,9 @@ use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
 use crate::engine::paths::ProjectPaths;
-use crate::engine::runtime_state::{latest_runtime_session_state, APPLICATION_MEETING_OWNER_ID};
+use crate::engine::runtime_state::{
+    latest_runtime_session_state, runtime_generation_is_authoritative, APPLICATION_MEETING_OWNER_ID,
+};
 
 use super::audio::{list_audio_devices, AudioDeviceListReport, AudioDeviceSummary};
 use super::helper_bridge_runtime::unix_ms;
@@ -36,7 +38,7 @@ pub struct VirtualMicRouteContractStatus {
 
 #[derive(Debug, Clone)]
 struct MeetingVirtualMicRouteSelection {
-    generation: Option<u64>,
+    generation: u64,
     pair_id: String,
     output_device: String,
     input_device: String,
@@ -233,82 +235,89 @@ fn unbound_active_meeting_status(
     )
 }
 
-pub fn clear_prepared_virtual_mic_route_selection() {
-    if let Ok(mut selection) = selection_runtime().lock() {
-        *selection = None;
+// These mutation helpers are called by the canonical Meeting lifecycle
+// transaction. No prepared or unbound global route exists before a claim.
+pub(super) fn bind_observed_virtual_mic_route_to_generation(
+    generation: u64, route: &VirtualMicRouteContractStatus,
+) -> Result<(), String> {
+    if !runtime_generation_is_authoritative(generation)
+        || active_application_meeting_generation() != Some(generation) {
+        return Err("virtual_mic:meeting_route_bind_generation_not_active".into());
     }
-}
-
-pub fn prepare_current_virtual_mic_route_for_meeting() -> Result<(), String> {
-    let route = build_dynamic_status(&list_audio_devices());
-    if !route.route_ready {
-        return Err(if route.blocker.is_empty() {
-            "virtual_mic:matched_route_pair_not_ready".to_string()
-        } else {
-            route.blocker
-        });
-    }
-    let pair_id = route
-        .route_pair_id
-        .ok_or_else(|| "virtual_mic:matched_route_pair_identity_missing".to_string())?;
-    let output_device = route
-        .selected_output_device
-        .ok_or_else(|| "virtual_mic:matched_route_output_missing".to_string())?;
-    let input_device = route
-        .selected_input_device
-        .ok_or_else(|| "virtual_mic:matched_route_input_missing".to_string())?;
-    let mut selection = selection_runtime()
-        .lock()
+    let fixed = selection_from_observation(generation, route)?;
+    let mut selection = selection_runtime().lock()
         .map_err(|_| "virtual_mic:meeting_route_selection_lock_failed".to_string())?;
-    *selection = Some(MeetingVirtualMicRouteSelection {
-        generation: None,
-        pair_id,
-        output_device,
-        input_device,
-    });
+    if selection.is_some() {
+        return Err("virtual_mic:previous_route_selection_not_released".into());
+    }
+    *selection = Some(fixed);
     Ok(())
 }
 
-pub fn bind_prepared_virtual_mic_route_to_generation(generation: u64) -> Result<(), String> {
-    if active_application_meeting_generation() != Some(generation) {
-        return Err("virtual_mic:meeting_route_bind_generation_not_active".to_string());
+fn selection_from_observation(
+    generation: u64, route: &VirtualMicRouteContractStatus,
+) -> Result<MeetingVirtualMicRouteSelection, String> {
+    if generation == 0 || !route.route_ready || !route.output_device_found
+        || !route.input_device_found || !route.blocker.is_empty() {
+        return Err("virtual_mic:matched_route_pair_not_ready".into());
     }
-    let mut selection = selection_runtime()
-        .lock()
-        .map_err(|_| "virtual_mic:meeting_route_selection_lock_failed".to_string())?;
-    let Some(prepared) = selection.as_mut() else {
-        return Err("virtual_mic:prepared_route_pair_missing".to_string());
-    };
-    match prepared.generation {
-        Some(existing) if existing != generation => {
-            Err("virtual_mic:prepared_route_pair_bound_to_other_generation".to_string())
-        }
-        _ => {
-            prepared.generation = Some(generation);
-            Ok(())
-        }
+    let pair_id = route.route_pair_id.as_deref()
+        .ok_or_else(|| "virtual_mic:matched_route_pair_identity_missing".to_string())?;
+    let output_device = route.selected_output_device.as_deref()
+        .ok_or_else(|| "virtual_mic:matched_route_output_missing".to_string())?;
+    let input_device = route.selected_input_device.as_deref()
+        .ok_or_else(|| "virtual_mic:matched_route_input_missing".to_string())?;
+    if matched_pair_identity(output_device, input_device).as_deref() != Some(pair_id) {
+        return Err("virtual_mic:selected_route_pair_mismatch".into());
+    }
+    Ok(MeetingVirtualMicRouteSelection {
+        generation, pair_id: pair_id.to_owned(),
+        output_device: output_device.to_owned(), input_device: input_device.to_owned(),
+    })
+}
+
+fn clear_matching_selection(
+    selection: &mut Option<MeetingVirtualMicRouteSelection>, generation: u64,
+) -> bool {
+    if selection.as_ref().is_some_and(|fixed| fixed.generation != generation) {
+        return false;
+    }
+    *selection = None;
+    true
+}
+
+pub(super) fn clear_bound_virtual_mic_route(generation: u64) -> bool {
+    selection_runtime().lock().ok()
+        .is_some_and(|mut selection| clear_matching_selection(&mut selection, generation))
+}
+
+pub(super) fn inactive_virtual_mic_route_may_need_stop() -> bool {
+    selection_runtime().try_lock().map_or(true, |selection| selection.is_some())
+}
+
+// No-snapshot Retry Stop is the sole caller, under the same lifecycle gate.
+// The route is only metadata; native stream teardown remains with its owners.
+pub(super) fn clear_idle_virtual_mic_route() -> bool {
+    if let Ok(mut selection) = selection_runtime().lock() {
+        *selection = None;
+        true
+    } else {
+        false
     }
 }
 
 pub fn get_bound_virtual_mic_output_device(generation: u64) -> Result<String, String> {
     if active_application_meeting_generation() != Some(generation) {
-        return Err("virtual_mic:meeting_route_generation_not_active".to_string());
+        return Err("virtual_mic:meeting_route_generation_not_active".into());
     }
-    let mut selection = selection_runtime()
-        .lock()
+    let selection = selection_runtime().lock()
         .map_err(|_| "virtual_mic:meeting_route_selection_lock_failed".to_string())?;
-    let Some(prepared) = selection.as_mut() else {
-        return Err("virtual_mic:prepared_route_pair_missing".to_string());
-    };
-    match prepared.generation {
-        Some(existing) if existing != generation => {
-            Err("virtual_mic:prepared_route_pair_bound_to_other_generation".to_string())
-        }
-        _ => {
-            prepared.generation = Some(generation);
-            Ok(prepared.output_device.clone())
-        }
+    let fixed = selection.as_ref()
+        .ok_or_else(|| "virtual_mic:prepared_route_pair_missing".to_string())?;
+    if fixed.generation != generation {
+        return Err("virtual_mic:prepared_route_pair_bound_to_other_generation".into());
     }
+    Ok(fixed.output_device.clone())
 }
 
 pub fn get_virtual_mic_route_selection() -> VirtualMicRouteContractStatus {
@@ -321,33 +330,14 @@ pub(super) fn get_virtual_mic_route_selection_with_devices(
     devices: &AudioDeviceListReport,
 ) -> VirtualMicRouteContractStatus {
     if let Some(generation) = active_application_meeting_generation() {
-        if let Ok(mut selection) = selection_runtime().lock() {
-            if let Some(prepared) = selection.as_mut() {
-                if prepared.generation.is_none() {
-                    prepared.generation = Some(generation);
-                }
-                if prepared.generation == Some(generation) {
-                    let fixed = prepared.clone();
-                    drop(selection);
-                    return build_fixed_status(
-                        &fixed,
-                        "virtual_mic_generation_bound_route_pair_source_side_not_audio_delivery_proof",
-                        devices,
-                    );
-                }
-            }
-        }
-        return unbound_active_meeting_status(generation, devices);
-    }
-
-    if let Some(prepared) = current_meeting_selection() {
-        if prepared.generation.is_none() {
+        if let Some(fixed) = current_meeting_selection().filter(|fixed| fixed.generation == generation) {
             return build_fixed_status(
-                &prepared,
-                "virtual_mic_prepared_route_pair_source_side_not_audio_delivery_proof",
+                &fixed,
+                "virtual_mic_generation_bound_route_pair_source_side_not_audio_delivery_proof",
                 devices,
             );
         }
+        return unbound_active_meeting_status(generation, devices);
     }
     build_dynamic_status(devices)
 }
@@ -359,7 +349,35 @@ pub fn get_virtual_mic_route_contract_status() -> VirtualMicRouteContractStatus 
 
 #[cfg(test)]
 mod route_status_tests {
-    use super::{status_from_selection, RouteSelection};
+    use super::{status_from_selection, RouteSelection, clear_matching_selection,
+        MeetingVirtualMicRouteSelection, selection_from_observation};
+
+    #[test]
+    fn route_release_is_generation_scoped_and_idempotent() {
+        let mut selection = Some(MeetingVirtualMicRouteSelection {
+            generation: 42, pair_id: "pair".into(),
+            input_device: "input".into(), output_device: "output".into(),
+        });
+        assert!(!clear_matching_selection(&mut selection, 41));
+        assert_eq!(selection.as_ref().unwrap().generation, 42);
+        assert!(clear_matching_selection(&mut selection, 42));
+        assert!(selection.is_none());
+        assert!(clear_matching_selection(&mut selection, 42));
+    }
+
+    #[test]
+    fn unverified_route_observation_cannot_bind() {
+        let status = status_from_selection(
+            Vec::new(), Vec::new(),
+            RouteSelection {
+                route_pair_id: None, selected_output_device: None, selected_input_device: None,
+                output_device_found: false, input_device_found: false,
+                blocker: "virtual_mic:matched_route_pair_missing".into(),
+            },
+            "fixture",
+        );
+        assert!(selection_from_observation(42, &status).is_err());
+    }
 
     #[test]
     fn internal_route_status_does_not_write_evidence() {

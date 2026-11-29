@@ -115,5 +115,5 @@ test("combined reliability reuses fresh Meeting and device observations without 
   const reusedRoute = route.slice(route.indexOf("pub(super) fn get_virtual_mic_route_selection_with_devices("));
   assert.doesNotMatch(reusedRoute.slice(0, reusedRoute.indexOf("#[tauri::command]")), /list_audio_devices\(/);
   assert.match(route, /get_virtual_mic_route_selection_with_devices\(&list_audio_devices\(\)\)/);
-  assert.equal((route.match(/list_audio_devices\(\)/g) ?? []).length, 2);
+  assert.equal((route.match(/list_audio_devices\(\)/g) ?? []).length, 1);
 });

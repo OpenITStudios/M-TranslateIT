@@ -179,18 +179,16 @@ test("Settings offers only explicit Local recovery for retired Codex or unverifi
   }
 });
 
-test("P12 checks the persisted engine before direct native Meeting route preparation", () => {
+test("P12 checks the persisted engine within canonical Start before binding a native route", () => {
   assert.match(meeting, /pub\(super\) fn local_translated_meeting_route_admitted\(\) -> bool/);
-  const translated = nativeMeetingStart.slice(
-    nativeMeetingStart.indexOf("pub fn start_meeting_translation()"),
-    nativeMeetingStart.indexOf("pub fn start_meeting_original()"),
-  );
-  const guard = translated.indexOf("!meeting_session::local_translated_meeting_route_admitted()");
-  const routePrepare = translated.indexOf("clear_prepared_virtual_mic_route_selection();");
-  assert.ok(guard >= 0 && routePrepare > guard, "Codex Start must be rejected before VB-CABLE preparation");
-  assert.match(translated.slice(guard, routePrepare), /return meeting_session::start_meeting_translation\(\)/);
-  const original = nativeMeetingStart.slice(nativeMeetingStart.indexOf("pub fn start_meeting_original()"));
-  assert.doesNotMatch(original, /local_translated_meeting_route_admitted/);
+  const start = lifecycle.slice(lifecycle.indexOf("fn start_meeting_impl("), lifecycle.indexOf("pub(super) fn stop_meeting_translation_impl("));
+  const guard = start.indexOf("!super::local_translated_route_for_admission(admission)");
+  const route = start.indexOf("build_preflight_with_route()");
+  const claim = start.indexOf("begin_application_meeting_session()");
+  const bind = start.indexOf("bind_observed_virtual_mic_route_to_generation(generation, &prepared_route)");
+  assert.ok(guard >= 0 && route > guard && claim > route && bind > claim);
+  assert.match(start.slice(guard, route), /return blocked_result\(/);
+  assert.doesNotMatch(nativeMeetingStart, /prepare_current_virtual_mic_route_for_meeting|clear_prepared_virtual_mic_route_selection/);
 });
 
 test("P12 guards alternate native setup intents from hidden Local worker bootstrap", () => {

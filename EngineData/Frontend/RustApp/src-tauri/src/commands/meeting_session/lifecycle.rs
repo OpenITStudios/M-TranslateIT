@@ -30,7 +30,8 @@ use crate::engine::runtime_state::{
 };
 
 use super::super::virtual_mic_route::{
-    bind_prepared_virtual_mic_route_to_generation, clear_prepared_virtual_mic_route_selection,
+    bind_observed_virtual_mic_route_to_generation, clear_bound_virtual_mic_route,
+    clear_idle_virtual_mic_route, inactive_virtual_mic_route_may_need_stop,
 };
 use super::super::helper_bridge::{
     cancel_helper_bridge_meeting_session, finish_orphaned_meeting_helper_without_session,
@@ -138,7 +139,8 @@ pub(super) fn transient_stop_cleanup_pending() -> bool {
             || inactive_original_output_may_need_stop()
             || inactive_meeting_consumers_may_need_stop()
             || inactive_meeting_playback_may_need_stop()
-            || inactive_finalized_meeting_producers_may_need_stop())
+            || inactive_finalized_meeting_producers_may_need_stop()
+            || inactive_virtual_mic_route_may_need_stop())
 }
 
 // A failed Starting transaction may release session ownership only after
@@ -189,7 +191,6 @@ fn rollback_starting_meeting_resources(
         && cleanup_meeting_tts_for_session(session_id, generation).is_ok();
     clear_start_preflight_for_generation(generation);
     clear_prepared_meeting_output_device();
-    clear_prepared_virtual_mic_route_selection();
 
     // Starting has no optional incoming consumer; all other owned cleanup
     // must pass before releasing the revoked generation to another session.
@@ -198,7 +199,8 @@ fn rollback_starting_meeting_resources(
         playback.ok, suppression_ok, transcript_ok, wav_ok && tts_ok,
     );
     let cleanup_ok = released_resources
-        && clear_finalized_meeting_sequence_for_session(session_id);
+        && clear_finalized_meeting_sequence_for_session(session_id)
+        && clear_bound_virtual_mic_route(generation);
     if cleanup_ok {
         let cleared = clear_runtime_session_if_generation(generation);
         STOP_CLEANUP_PENDING.store(
@@ -405,7 +407,9 @@ fn start_meeting_impl(original_requested: bool) -> MeetingSessionActionResult {
         }
     };
     let current = latest_runtime_session_state();
-    if current.has_active_session && current.snapshot.is_none() {
+    if current.snapshot.is_none()
+        && (current.has_active_session || current.blocker != "runtime_session:no_active_session")
+    {
         return MeetingSessionActionResult {
             ok: false,
             state: "runtime_state_unavailable".to_string(),
@@ -495,6 +499,20 @@ fn start_meeting_impl(original_requested: bool) -> MeetingSessionActionResult {
         }
     }
     let (preflight, prepared_route) = build_preflight_with_route();
+    // The preflight observes a fresh route without publishing global state.
+    // Preserve the explicit route failure before claiming the Meeting.
+    if !prepared_route.route_ready {
+        return MeetingSessionActionResult {
+            ok: false,
+            state: "meeting_route_pair_prepare_failed".to_string(),
+            message: if original_requested {
+                format!("Original Microphone needs its virtual audio route: {}", prepared_route.blocker)
+            } else {
+                format!("Start Translation needs one matched Windows virtual-audio route pair before it can start. Route detail: {}", prepared_route.blocker)
+            },
+            status: status_from_report(latest_runtime_session_state(), preflight),
+        };
+    }
     // Translated preflight already includes the current cleanup observation.
     // Only Original needs its independent audio-only eligibility predicate.
     let eligible = if original_requested {
@@ -563,15 +581,24 @@ fn start_meeting_impl(original_requested: bool) -> MeetingSessionActionResult {
 
     let generation = start_snapshot.generation;
     let session_id = start_snapshot.session_id.clone();
-    if let Err(blocker) = bind_prepared_virtual_mic_route_to_generation(generation) {
-        let _ = revoke_runtime_session_authority(
+    if let Err(blocker) = bind_observed_virtual_mic_route_to_generation(generation, &prepared_route) {
+        let revoked = revoke_runtime_session_authority(
             generation,
-            "Prepared Meeting route could not bind to the new generation. Authority was revoked before opening Meeting resources.",
+            "Observed Meeting route could not bind to the new generation. Authority was revoked before opening Meeting resources.",
         );
-        // Native output preparation has not started for this generation.
-        let _ = clear_runtime_session_if_generation(generation);
+        // No native output resource was opened by this generation. Never
+        // clear another generation or an unverifiable runtime owner.
+        let cleared = stop_revoked_own_generation(&revoked, generation, &session_id)
+            && {
+                let report = clear_runtime_session_if_generation(generation);
+                !report.has_active_session && report.snapshot.is_none()
+                    && report.blocker == "runtime_session:cleared"
+            };
+        if !cleared {
+            STOP_CLEANUP_PENDING.store(true, Ordering::Release);
+        }
         return blocked_result(
-            "meeting_route_bind_failed",
+            if transient_stop_cleanup_pending() { "cleanup_incomplete" } else { "meeting_route_bind_failed" },
             format!(
                 "Start Translation couldn't bind the prepared Meeting microphone route to this session: {blocker}"
             ),
@@ -998,6 +1025,10 @@ pub(super) fn stop_meeting_translation_impl() -> MeetingSessionActionResult {
                 ).unwrap_or(true)
             });
 
+        let route_cleanup_ok = sequence_cleanup_ok
+            && verified_idle_for_orphan_cleanup()
+            && clear_idle_virtual_mic_route();
+
         if orphan_helper_cleanup.is_err()
             || orphan_consumers_cleanup.is_err()
             || orphan_playback_cleanup.is_err()
@@ -1009,13 +1040,14 @@ pub(super) fn stop_meeting_translation_impl() -> MeetingSessionActionResult {
             || !transcript_cleanup_ok
             || temporary_wav_cleanup.is_err()
             || !sequence_cleanup_ok
+            || !route_cleanup_ok
         {
             STOP_CLEANUP_PENDING.store(true, Ordering::Release);
             return MeetingSessionActionResult {
                 ok: false,
                 state: "cleanup_incomplete".to_string(),
                 message: format!(
-                    "Translation has no active session, but orphaned cleanup is not verified. Helper: {} Consumers: {} Playback: {} Original output: {} Microphone: {} Silero: {} Meeting Sound: {} Deferred: {} Transcript: {} Temporary WAV: {} Sequence: {}",
+                    "Translation has no active session, but orphaned cleanup is not verified. Helper: {} Consumers: {} Playback: {} Original output: {} Microphone: {} Silero: {} Meeting Sound: {} Deferred: {} Transcript: {} Temporary WAV: {} Sequence: {} Route: {}",
                     orphan_helper_cleanup.as_ref().err().copied().unwrap_or("clean"),
                     orphan_consumers_cleanup.as_ref().err().map(String::as_str).unwrap_or("clean"),
                     orphan_playback_cleanup.as_ref().err().map(String::as_str).unwrap_or("clean"),
@@ -1027,6 +1059,7 @@ pub(super) fn stop_meeting_translation_impl() -> MeetingSessionActionResult {
                     if transcript_cleanup_ok { "clean" } else { "unverified" },
                     temporary_wav_cleanup.as_ref().err().map(String::as_str).unwrap_or("clean"),
                     if sequence_cleanup_ok { "clean" } else { "unverified" },
+                    if route_cleanup_ok { "clean" } else { "unverified" },
                 ),
                 status: status_from_report(current, build_preflight()),
             };
@@ -1118,7 +1151,8 @@ pub(super) fn stop_meeting_translation_impl() -> MeetingSessionActionResult {
     );
     let sequence_cleanup_ok = released_resources
         && clear_finalized_meeting_sequence_for_session(&session_id);
-    let cleanup_complete = released_resources && sequence_cleanup_ok;
+    let route_cleanup_ok = sequence_cleanup_ok && clear_bound_virtual_mic_route(generation);
+    let cleanup_complete = released_resources && sequence_cleanup_ok && route_cleanup_ok;
 
     if !cleanup_complete {
         let mut failed = Vec::new();
@@ -1154,6 +1188,12 @@ pub(super) fn stop_meeting_translation_impl() -> MeetingSessionActionResult {
         }
         if !transient_audio_cleanup_ok {
             failed.push("transient Meeting audio cache");
+        }
+        if !sequence_cleanup_ok {
+            failed.push("Meeting sequence state");
+        }
+        if !route_cleanup_ok {
+            failed.push("Meeting route selection");
         }
         let failed_summary = failed.join(", ");
         mark_incoming_cleanup_incomplete_status(
