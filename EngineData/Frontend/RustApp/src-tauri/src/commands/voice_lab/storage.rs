@@ -19,7 +19,7 @@ pub(crate) use backup::BackupReport;
 mod archive_dataset;
 pub(crate) use archive_dataset::{choose_archived_takes, ArchivedSelection};
 pub(crate) use dataset_history::archived_frozen_review_matches;
-pub(crate) use actor_history::{actor_version_page, ActorVersionPage, version_is_native};
+pub(crate) use actor_history::{actor_version_page, ActorVersionPage, version_is_native, rename_actor_version, validate_voice_name};
 #[cfg(windows)]
 pub(crate) use actor_history::preserve_native_version;
 pub(crate) use recording_archive::{
@@ -125,6 +125,7 @@ pub(crate) struct SelectedVoiceInfo {
     // Native selection marker identity only; full payload verification remains on admission.
     // Legacy selected weights have no cheap exact ID, so report None.
     pub personal_version_id: Option<String>,
+    pub personal_display_name: Option<String>,
     pub personal_available: bool,
 }
 
@@ -481,7 +482,9 @@ pub(crate) fn selected_voice_info(paths: &VoiceLabStoragePaths) -> SelectedVoice
         ActorKind::Missing => ("none".to_string(), None, None),
         ActorKind::Unverified => ("unknown".to_string(), None, None),
     };
-    SelectedVoiceInfo { kind, builtin_id, personal_version_id, personal_available }
+    let personal_display_name = personal_version_id.as_deref()
+        .and_then(|id| actor_history::actor_display_name(paths, id).ok().flatten());
+    SelectedVoiceInfo { kind, builtin_id, personal_version_id, personal_display_name, personal_available }
 }
 
 fn copy_actor_files(source: &Path, target: &Path) -> Result<(), String> {

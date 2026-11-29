@@ -90,6 +90,7 @@ pub struct VoiceLabBuildStatus {
     pub selected_voice_kind: String,
     pub selected_builtin_voice_id: Option<String>,
     pub selected_personal_version_id: Option<String>,
+    pub selected_personal_display_name: Option<String>,
     pub saved_personal_voice_available: bool,
 }
 
@@ -312,6 +313,7 @@ fn current_status() -> VoiceLabBuildStatus {
         selected_voice_kind: selected_voice.kind,
         selected_builtin_voice_id: selected_voice.builtin_id,
         selected_personal_version_id: selected_voice.personal_version_id,
+        selected_personal_display_name: selected_voice.personal_display_name,
         saved_personal_voice_available: selected_voice.personal_available,
     }
 }
@@ -643,9 +645,21 @@ pub fn select_stored_personal_voice() -> VoiceLabBuildActionResult {
     }
 }
 
+pub fn rename_saved_voice_version(version_id: String, display_name: String) -> Result<String, String> {
+    let _guard = voice_selection_guard()
+        .map_err(|_| "voice_lab:voice_selection_unavailable".to_string())?;
+    if meeting_blocks_voice_change() || voice_lab_build_blocks_meeting() || voice_backup_active()
+        || super::voice_lab_recording::voice_lab_recording_blocks_app_exit()
+        || super::voice_lab_preview::quick_voice_preview_active() {
+        return Err("voice_lab:voice_busy".into());
+    }
+    super::voice_lab::rename_actor_version(&storage(), &version_id, &display_name)
+}
+
 pub fn approve_voice_lab_candidate(
     save_confirmed: bool,
     review_id: String,
+    display_name: String,
 ) -> VoiceLabBuildActionResult {
     if meeting_blocks_voice_change() {
         return result(false, "meeting_active", "Stop Meeting translation before selecting My Voice.");
@@ -671,6 +685,10 @@ pub fn approve_voice_lab_candidate(
         if !save_confirmed {
             return result(false, "save_confirmation_required", "Confirm Save Voice before storing the evaluated voice.");
         }
+        let display_name = match super::voice_lab::validate_voice_name(&display_name) {
+            Ok(name) => name,
+            Err(error) => return result(false, "invalid_voice_name", error),
+        };
         let paths = storage();
         let (profile, reference) = match native_review::approved_payload(&paths, &review_id, save_confirmed) {
             Ok(payload) => payload,
@@ -682,6 +700,7 @@ pub fn approve_voice_lab_candidate(
         }
         return match super::voice_lab::preserve_native_version(&paths, &profile, &reference) {
             Ok(id) => {
+                let name_saved = super::voice_lab::rename_actor_version(&paths, &id, &display_name).is_ok();
                 let cleanup = cleanup_approved_build_workspace(&paths);
                 clear_build_terminal_message();
                 let message = if cleanup.is_ok() {
@@ -689,6 +708,9 @@ pub fn approve_voice_lab_candidate(
                 } else {
                     format!("My Voice saved as version {}. Temporary review cleanup needs attention; Meeting voice is unchanged.", &id[..10])
                 };
+                if !name_saved {
+                    return result(true, "native_saved_name_attention", format!("{message} The name could not be saved. Check Rename in Voice Library."));
+                }
                 result(true, "native_saved", message)
             }
             Err(error) => result(false, "approval_failed", error),

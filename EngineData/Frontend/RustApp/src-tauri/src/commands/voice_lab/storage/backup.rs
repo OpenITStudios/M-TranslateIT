@@ -97,7 +97,7 @@ fn safe_relative(path: &str) -> bool {
                 && matches!(filename.to_string().as_str(), "take.json" | "canonical.wav" | "native-rate.wav"),
         ["VoiceVersions", shard, id, filename] =>
             valid_hex(id) && shard.to_string() == id[..2].to_string()
-                && matches!(filename.to_string().as_str(), "version.json" | "actor.json" | "gpt.ckpt" | "sovits.pth" | "reference.wav" | "native-profile.json"),
+                && matches!(filename.to_string().as_str(), "version.json" | "actor.json" | "gpt.ckpt" | "sovits.pth" | "reference.wav" | "native-profile.json" | "display-name.json"),
         ["TrainingRecovery", id, "recovery.json"] => valid_hex(id),
         ["TrainingRecovery", id, "files", filename] =>
             valid_hex(id) && valid_recovery_file(filename),
@@ -191,7 +191,8 @@ fn walk_files(root: &Path, relative_root: &str) -> Result<Vec<BackupEntry>, Stri
                 if output.len() >= MAX_ENTRIES {
                     return Err("voice_backup:too_many_files".into());
                 }
-                let (sha256, bytes) = hash_regular_file(&path, MAX_FILE_BYTES)?;
+                let cap = if child_rel.starts_with("VoiceVersions/") && child_rel.ends_with("/display-name.json") { super::actor_history::DISPLAY_NAME_LIMIT } else { MAX_FILE_BYTES };
+                let (sha256, bytes) = hash_regular_file(&path, cap)?;
                 output.push(BackupEntry { path: child_rel, bytes, sha256 });
             } else {
                 return Err("voice_backup:unsupported_source_entry".into());
@@ -229,6 +230,7 @@ fn validate_entries(entries: &[BackupEntry]) -> Result<u64, String> {
     for item in entries {
         if !safe_relative(&item.path) || !valid_hex(&item.sha256)
             || item.bytes == 0 || item.bytes > MAX_FILE_BYTES
+            || (item.path.starts_with("VoiceVersions/") && item.path.ends_with("/display-name.json") && item.bytes > super::actor_history::DISPLAY_NAME_LIMIT)
             || item.path.as_str() <= prior
         {
             return Err("voice_backup:manifest_entry_invalid_or_duplicate".into());
@@ -294,6 +296,13 @@ fn check_references(root: &Path, entries: &[BackupEntry]) -> Result<(), String> 
                     return Err("voice_backup:take_native_mismatch".into());
                 }
                 referenced_payloads.insert(native_path);
+            }
+        }
+        if rel.starts_with("VoiceVersions/") && rel.ends_with("/display-name.json") {
+            let prefix = rel.strip_suffix("display-name.json").ok_or("voice_backup:display_name_invalid")?;
+            if !map.contains_key(format!("{prefix}version.json").as_str())
+                || super::actor_history::read_display_name_at(&root.join(prefix))?.is_none() {
+                return Err("voice_backup:display_name_reference_invalid".into());
             }
         }
         if rel.ends_with("/version.json") && rel.starts_with("VoiceVersions/") {
@@ -510,7 +519,8 @@ fn read_manifest(backup: &Path) -> Result<(BackupManifest, u64), String> {
             cursor.push(part);
             trust_dir(&cursor)?;
         }
-        let (sha, size) = hash_regular_file(&path, MAX_FILE_BYTES)?;
+        let cap = if entry.path.starts_with("VoiceVersions/") && entry.path.ends_with("/display-name.json") { super::actor_history::DISPLAY_NAME_LIMIT } else { MAX_FILE_BYTES };
+        let (sha, size) = hash_regular_file(&path, cap)?;
         if sha != entry.sha256 || size != entry.bytes {
             return Err("voice_backup:backup_file_integrity_failed".into());
         }
@@ -581,8 +591,9 @@ pub(crate) fn verify_backup(source_dir: &str) -> Result<BackupReport, String> {
 }
 
 /// A restore never copies to the mutable selected MyVoice/PersonalVoice paths.
-/// It merges only immutable archive files: existing identical content is reused,
-/// any conflicting item blocks the entire import BEFORE the first write.
+/// Immutable archive conflicts block import BEFORE the first write.
+/// Mutable display names are imported only when missing; an existing valid
+/// local name is kept, even when an older backup contains a different name.
 pub(crate) fn restore_backup(
     storage: &VoiceLabStoragePaths, source_dir: &str,
 ) -> Result<BackupReport, String> {
@@ -607,8 +618,13 @@ pub(crate) fn restore_backup(
         let target = saved.join(&entry.path);
         match fs::symlink_metadata(&target) {
             Ok(_) => {
-                let (sha, bytes) = hash_regular_file(&target, MAX_FILE_BYTES)?;
-                if sha != entry.sha256 || bytes != entry.bytes {
+                let cap = if entry.path.starts_with("VoiceVersions/") && entry.path.ends_with("/display-name.json") { super::actor_history::DISPLAY_NAME_LIMIT } else { MAX_FILE_BYTES };
+                let (sha, bytes) = hash_regular_file(&target, cap)?;
+                if entry.path.starts_with("VoiceVersions/") && entry.path.ends_with("/display-name.json") {
+                    if super::actor_history::read_display_name_at(target.parent().ok_or("voice_backup:parent_missing")?)?.is_none() {
+                        return Err("voice_backup:display_name_invalid".into());
+                    }
+                } else if sha != entry.sha256 || bytes != entry.bytes {
                     return Err("voice_backup:existing_archive_conflict".into());
                 }
                 existing += 1;
@@ -676,6 +692,8 @@ mod tests {
         assert!(safe_relative(&format!("Recordings/aa/{digest}/canonical.wav")));
         assert!(safe_relative(&format!("VoiceVersions/aa/{digest}/gpt.ckpt")));
         assert!(safe_relative(&format!("VoiceVersions/aa/{digest}/native-profile.json")));
+        assert!(safe_relative(&format!("VoiceVersions/aa/{digest}/display-name.json")));
+        assert!(!safe_relative(&format!("VoiceVersions/aa/{digest}/.display-name.pending")));
         assert!(safe_relative(&format!("DatasetSnapshots/{digest}.json")));
         assert!(safe_relative(&format!("TrainingRecovery/{digest}/recovery.json")));
         assert!(safe_relative(&format!("TrainingRecovery/{digest}/files/sovits-G-0.pth")));

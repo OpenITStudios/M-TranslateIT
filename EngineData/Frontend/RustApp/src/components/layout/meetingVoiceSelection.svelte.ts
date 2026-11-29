@@ -60,7 +60,7 @@ export class MeetingVoiceSelection {
   get personalLabel(): string {
     const id = this.status?.selected_personal_version_id;
     return this.verified && this.value === "personal" && id && /^[0-9a-f]{64}$/.test(id)
-      ? `My Voice · ${id.slice(0, 10)}` : "My Voice";
+      ? this.status?.selected_personal_display_name || `My Voice · ${id.slice(0, 10)}` : "My Voice";
   }
 
   get blocked(): boolean {

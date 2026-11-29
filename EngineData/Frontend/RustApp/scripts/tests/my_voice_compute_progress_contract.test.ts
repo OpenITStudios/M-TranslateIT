@@ -44,7 +44,7 @@ test("native review binds actual audio, source and model identity before approva
   assert.match(review, /manifest\.models != ModelIdentity::current\(\)\?/);
   assert.match(review, /if !save_confirmed/);
   assert.match(owner, /preserve_native_version/);
-  assert.match(ui, /myVoiceBuildApi\.approve\(true, reviewId\)/);
+  assert.match(ui, /myVoiceBuildApi\.approve\(true, reviewId, voiceName\.trim\(\)\)/);
 });
 
 test("voice preparation rechecks cancellation after idle cleanup and before cold model open", () => {

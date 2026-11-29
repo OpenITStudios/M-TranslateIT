@@ -210,3 +210,19 @@ test("version details derive package size from receipt and native selection iden
   assert.match(browser, /Selection unverified/);
   assert.doesNotMatch(browser, /View version ID|Technical details|File verification/);
 });
+
+test("voice display names are bounded mutable metadata and not model identities", () => {
+  const archive = rust("voice_lab/storage/actor_history.rs");
+  const storage = rust("voice_lab/storage.rs");
+  const browser = frontend("components/my-voice/VoiceVersionBrowser.svelte");
+  const build = frontend("components/my-voice/MyVoiceBuild.svelte");
+  assert.match(archive, /DISPLAY_NAME_FILE: &str = "display-name.json"/);
+  assert.match(archive, /fn rename_actor_version/);
+  assert.match(archive, /fs::rename\(&pending, &target\)/);
+  assert.match(archive, /assert_eq!\(fs::read\(named_dir.join\("version.json"\)\).unwrap\(\), receipt_before\)/);
+  assert.match(storage, /actor_history::actor_display_name\(paths, id\)/);
+  assert.match(browser, /renameActorVersion\(id, expected\)/);
+  assert.match(browser, /item\?\.display_name === expected/);
+  assert.match(build, /bind:value=\{voiceName\}/);
+  assert.match(build, /native_saved_name_attention/);
+});

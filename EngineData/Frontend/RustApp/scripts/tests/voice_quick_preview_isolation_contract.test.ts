@@ -189,11 +189,11 @@ test("retired Python Quick Preview has no packaged consumer", () => {
 });
 
 test("native save requires explicit confirmation and complete verified evaluation, not mandatory listening", () => {
-  assert.match(ui, /myVoiceBuildApi\.approve\(true, reviewId\)/);
+  assert.match(ui, /myVoiceBuildApi\.approve\(true, reviewId, voiceName\.trim\(\)\)/);
   assert.match(ui, /disabled=\{saveBlocked\}/);
   assert.doesNotMatch(ui, /reviewedLineIds|qualityConfirmed|evaluationReviewComplete/);
-  assert.match(bridge, /saveConfirmed,\s*reviewId,/);
-  assert.match(mutations, /approve_voice_lab_candidate\(save_confirmed, review_id\)/);
+  assert.match(bridge, /saveConfirmed,\s*reviewId,\s*displayName,/);
+  assert.match(mutations, /approve_voice_lab_candidate\(save_confirmed, review_id, display_name\)/);
   assert.match(nativeReview, /if !save_confirmed/);
   assert.match(nativeReview, /verify_review\(paths, review_id\)\?/);
   assert.match(nativeReview, /self\.samples\.len\(\) == HELD_OUT_LINES\.len\(\)/);

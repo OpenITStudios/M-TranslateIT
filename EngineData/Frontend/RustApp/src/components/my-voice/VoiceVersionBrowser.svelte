@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { AudioLines, Check, ChevronDown, History, Info, RotateCcw } from "@lucide/svelte";
+  import { AudioLines, Check, ChevronDown, History, Info, MoreHorizontal, Pencil, RotateCcw } from "@lucide/svelte";
   import { onMount, tick, untrack } from "svelte";
-  import { myVoiceBuildApi, type ActorVersionPage, type ActorVersionItem } from "../../app/bridge/myVoiceBuildApi";
+  import { myVoiceBuildApi, validVoiceDisplayName, type ActorVersionPage, type ActorVersionItem } from "../../app/bridge/myVoiceBuildApi";
 
   let {
     voiceChangesLocked,
@@ -12,6 +12,7 @@
     inline = false, visible = true, previewReadOnly = false, previewVersions = null,
     onOperationChange,
     selectedVersionId = null, selectionIdentityKnown = false,
+    onMetadataChanged,
   }: {
     voiceChangesLocked: boolean;
     onNotice: (message: string) => void;
@@ -25,6 +26,7 @@
     onOperationChange?: (blocked: boolean) => void;
     selectedVersionId?: string | null;
     selectionIdentityKnown?: boolean;
+    onMetadataChanged?: (message: string) => void | Promise<void>;
   } = $props();
 
   let opened = $state(false);
@@ -42,10 +44,15 @@
   let confirmationPanel = $state<HTMLDivElement>();
   let detailsDialog = $state<HTMLDialogElement>();
   let detailsId = $state<string | null>(null);
+  let menuId = $state<string | null>(null);
+  let renameDialog = $state<HTMLDialogElement>();
+  let renameId = $state<string | null>(null);
+  let nameDraft = $state("");
+  let returnFocusId: string | null = null;
   const details = $derived(versions?.items.find(item => item.version_id === detailsId) ?? null);
 
   function displayName(item: ActorVersionItem): string {
-    return `My Voice · ${item.version_id.slice(0, 10)}`;
+    return item.display_name || `My Voice · ${item.version_id.slice(0, 10)}`;
   }
 
   function modelSize(bytes: number): string {
@@ -62,9 +69,71 @@
   }
 
   function openDetails(id: string): void {
+    returnFocusId = id;
+    menuId = null;
     if (!versions?.items.some(item => item.version_id === id)) return;
     detailsId = id;
     detailsDialog?.showModal();
+  }
+
+  function openRename(item: ActorVersionItem): void {
+    if (previewReadOnly || busy || voiceChangesLocked || selectionUnknown || error || item.display_name_unverified) return;
+    returnFocusId = item.version_id;
+    menuId = null;
+    renameId = item.version_id;
+    nameDraft = displayName(item);
+    renameDialog?.showModal();
+  }
+
+  async function restoreMenuFocus(): Promise<void> {
+    const id = returnFocusId;
+    returnFocusId = null;
+    await tick();
+    if (id && !disposed) (document.getElementById("voice-options-" + id) ?? disclosureButton)?.focus();
+  }
+
+  function dismissMenu(event: PointerEvent): void {
+    if (event.target instanceof Element && !event.target.closest("[data-voice-row-menu]")) menuId = null;
+  }
+
+  function escapeMenu(event: KeyboardEvent): void {
+    if (event.key !== "Escape" || !menuId) return;
+    returnFocusId = menuId;
+    menuId = null;
+    void restoreMenuFocus();
+  }
+
+  async function renameVersion(): Promise<void> {
+    const id = renameId;
+    if (!id || previewReadOnly || busy || voiceChangesLocked || selectionUnknown || error || !validVoiceDisplayName(nameDraft)) return;
+    const expected = nameDraft.trim();
+    busy = true;
+    let observed: string | null = null;
+    try {
+      observed = await myVoiceBuildApi.renameActorVersion(id, expected);
+    } catch {
+      // A missing receipt is not proof that the mutation failed.
+    } finally {
+      busy = false;
+    }
+    if (disposed) return;
+    renameDialog?.close();
+    // The native command returns the name only after checking persisted bytes.
+    // Keep the loaded page (including rows beyond page one) on verified success.
+    if (observed === expected && versions) {
+      versions = { ...versions, items: versions.items.map(item => item.version_id === id
+        ? { ...item, display_name: observed, display_name_unverified: false } : item) };
+      onNotice("Voice renamed.");
+      try { await onMetadataChanged?.("Voice renamed."); } catch { onNotice("Voice renamed. Refresh to check the current voice label."); }
+      return;
+    }
+    // If the response was lost, re-read the library and never repeat a write.
+    await load();
+    if (disposed) return;
+    const item = versions?.items.find(entry => entry.version_id === id);
+    const verified = !error && item?.display_name === expected && !item.display_name_unverified;
+    onNotice(verified ? "Voice renamed." : "Rename could not be verified. Check the library before retrying.");
+    try { await onMetadataChanged?.(verified ? "Voice renamed." : "Check Voice Library for the saved name."); } catch { onNotice("Refresh to check the current voice name."); }
   }
 
   $effect(() => {
@@ -241,6 +310,7 @@
   });
 </script>
 
+<svelte:window onpointerdown={dismissMenu} onkeydown={escapeMenu}/>
 <section class="mt-4" aria-label="Saved voice versions">
   {#if !inline}<button type="button"
     class="inline-flex min-h-10 items-center gap-2 rounded-[var(--ti-radius-sm)] px-2 text-left text-sm font-semibold text-[var(--ti-text-muted)] hover:bg-[var(--ti-surface-soft)] hover:text-[var(--ti-text)]"
@@ -289,6 +359,7 @@
                 <span class="grid size-10 shrink-0 place-items-center rounded-[var(--ti-radius-md)] bg-[var(--ti-surface-soft)]"><AudioLines size={18} aria-hidden="true"/></span>
                 <div class="min-w-0 flex-1">
                   <p class="m-0 break-words text-[14px] font-semibold">{displayName(voice)}</p>
+                  {#if voice.display_name_unverified}<p class="m-0 text-[12px] text-[var(--ti-warning)]">Name unavailable</p>{/if}
                   <p class="m-0 mt-1 text-[13px] text-[var(--ti-text-muted)]">{voice.engine_revision === "zonos3-mini-reference-v1" ? "Reference Voice" : "Personal voice model"}</p>
                 </div>
                 {#if selectionIdentityKnown && !selectionUnknown && selectedVersionId === voice.version_id}
@@ -301,9 +372,16 @@
                     <RotateCcw size={16} aria-hidden="true"/> Use Voice
                   </button>
                 {/if}
-                <button type="button" class="ti-button ti-button-secondary"
-                  aria-label={`View details for ${displayName(voice)}`} title="View details"
-                  onclick={() => openDetails(voice.version_id)}><Info size={16} aria-hidden="true"/><span>Details</span></button>
+                <div class="relative" data-voice-row-menu>
+                  <button id={"voice-options-" + voice.version_id} type="button" class="ti-button ti-button-secondary" aria-label={`Options for ${displayName(voice)}`} aria-expanded={menuId === voice.version_id}
+                    onclick={() => { menuId = menuId === voice.version_id ? null : voice.version_id; }}><MoreHorizontal size={18} aria-hidden="true"/></button>
+                  {#if menuId === voice.version_id}
+                    <div class="absolute right-0 top-full z-20 mt-1 w-[200px] rounded-[var(--ti-radius-md)] border border-[var(--ti-border-strong)] bg-[var(--ti-surface-raised)] p-1.5 shadow-lg" role="group" aria-label="Voice options">
+                      <button type="button" class="flex min-h-9 w-full items-center gap-2 rounded px-2 text-left text-sm hover:bg-[var(--ti-surface-hover)]" disabled={previewReadOnly || busy || voiceChangesLocked || selectionUnknown || error || voice.display_name_unverified} onclick={() => openRename(voice)}><Pencil size={16} aria-hidden="true"/> Rename</button>
+                      <button type="button" class="flex min-h-9 w-full items-center gap-2 rounded px-2 text-left text-sm hover:bg-[var(--ti-surface-hover)]" onclick={() => openDetails(voice.version_id)}><Info size={16} aria-hidden="true"/> View details</button>
+                    </div>
+                  {/if}
+                </div>
               </div>
             {/each}
           </div>
@@ -341,7 +419,7 @@
 
 <dialog bind:this={detailsDialog} aria-labelledby="voice-details-heading"
   class="ti-panel fixed inset-0 m-auto w-[calc(100%_-_32px)] max-w-[520px] p-0 text-[var(--ti-text)] backdrop:bg-[var(--ti-overlay)]"
-  onclose={() => { detailsId = null; }}>
+  onclose={() => { detailsId = null; void restoreMenuFocus(); }}>
   <header class="ti-settings-panel-head">
     <h3 id="voice-details-heading" class="ti-settings-panel-title">Voice Details</h3>
     <button type="button" class="ti-button ti-button-secondary" aria-label="Close Voice Details" onclick={() => detailsDialog?.close()}>×</button>
@@ -368,5 +446,20 @@
   {/if}
   <footer class="flex justify-end border-t border-[var(--ti-border)] p-4">
     <button type="button" class="ti-button ti-button-secondary" onclick={() => detailsDialog?.close()}>Close</button>
+  </footer>
+</dialog>
+
+<dialog bind:this={renameDialog} aria-labelledby="rename-voice-heading"
+  class="ti-panel fixed inset-0 m-auto w-[calc(100%_-_32px)] max-w-[420px] p-0 text-[var(--ti-text)] backdrop:bg-[var(--ti-overlay)]"
+  oncancel={(event) => { if (busy) event.preventDefault(); }}
+  onclose={() => { renameId = null; void restoreMenuFocus(); }}>
+  <header class="ti-settings-panel-head"><h3 id="rename-voice-heading" class="ti-settings-panel-title">Rename Voice</h3></header>
+  <div class="ti-settings-panel-body">
+    <label class="grid gap-2 text-sm font-medium">Voice name<input class="ti-field" type="text" bind:value={nameDraft} maxlength={160} disabled={busy}/></label>
+    {#if !validVoiceDisplayName(nameDraft)}<p class="m-0 text-[13px] text-[var(--ti-warning)]">Enter a name of 1–80 characters without control characters.</p>{/if}
+  </div>
+  <footer class="flex justify-end gap-2 border-t border-[var(--ti-border)] p-4">
+    <button type="button" class="ti-button ti-button-secondary" disabled={busy} onclick={() => renameDialog?.close()}>Cancel</button>
+    <button type="button" class="ti-button" disabled={busy || voiceChangesLocked || !validVoiceDisplayName(nameDraft)} onclick={() => void renameVersion()}>{busy ? "Saving..." : "Save"}</button>
   </footer>
 </dialog>

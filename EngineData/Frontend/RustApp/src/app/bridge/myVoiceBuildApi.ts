@@ -36,13 +36,24 @@ export type MyVoiceBuildStatus = {
   selected_voice_kind: "built_in" | "personal" | "none" | "unknown";
   selected_builtin_voice_id: "MaleVoice" | "FemaleVoice" | null;
   selected_personal_version_id?: string | null;
+  selected_personal_display_name?: string | null;
   saved_personal_voice_available: boolean;
 };
+
+// Presentation validation mirrors the bounded native name contract. Names
+// are data, never file paths or immutable version identities.
+export function validVoiceDisplayName(name: string): boolean {
+  const value = name.trim();
+  return value.length > 0 && Array.from(value).length <= 80
+    && !/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(value);
+}
 
 export type ActorVersionItem = {
   version_id: string;
   engine_revision: string;
   model_bytes: number;
+  display_name?: string | null;
+  display_name_unverified?: boolean;
   verification_required: boolean;
 };
 
@@ -85,6 +96,7 @@ function unavailableStatus(): MyVoiceBuildStatus {
     selected_voice_kind: "unknown",
     selected_builtin_voice_id: null,
     selected_personal_version_id: null,
+    selected_personal_display_name: null,
     saved_personal_voice_available: false,
   };
 }
@@ -157,10 +169,15 @@ export const myVoiceBuildApi = {
       : unavailableAction("My Voice could not confirm that creation stopped.");
   },
 
-  async approve(saveConfirmed: boolean, reviewId: string): Promise<MyVoiceBuildActionResult> {
+  async renameActorVersion(versionId: string, displayName: string): Promise<string | null> {
+    if (!/^[0-9a-f]{64}$/.test(versionId) || !validVoiceDisplayName(displayName)) return null;
+    return runCommand<string>("rename_product_voice_version", { versionId, displayName: displayName.trim() });
+  },
+  async approve(saveConfirmed: boolean, reviewId: string, displayName: string): Promise<MyVoiceBuildActionResult> {
     const action = await runCommand<MyVoiceBuildActionResult>("approve_product_voice_candidate", {
       saveConfirmed,
       reviewId,
+      displayName,
     });
     return action
       ? normalizeAction(action)

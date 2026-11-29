@@ -57,7 +57,7 @@ test("native save keeps the current Meeting actor unchanged and refreshes the li
   const ui = readFileSync(new URL("../../src/components/my-voice/MyVoiceBuild.svelte", import.meta.url), "utf8");
   const page = readFileSync(new URL("../../src/pages/MyVoice.svelte", import.meta.url), "utf8");
   assert.match(build, /result\(true, "native_saved", message\)/);
-  assert.match(ui, /result\.ok && result\.state === "native_saved"/);
+  assert.match(ui, /result\.ok && \(result\.state === "native_saved" \|\| result\.state === "native_saved_name_attention"\)/);
   assert.match(ui, /await onSaved\(productMessage\(result\)\)/);
   assert.match(ui, /Voice saved\. Refresh Voice Library/);
   assert.match(page, /onSaved=\{async \(message\) => \{[\s\S]*?selectedWorkspace = "library";[\s\S]*?versionsRefreshRevision \+= 1/);

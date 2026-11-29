@@ -1479,6 +1479,7 @@
     selectedVersionId={previewReadOnly ? initialPreview?.build.selected_personal_version_id ?? null : meetingVoice?.status?.selected_personal_version_id ?? null}
     selectionIdentityKnown={previewReadOnly ? Boolean(initialPreview && initialPreview.build.selected_voice_kind !== "unknown" && (initialPreview.build.selected_voice_kind !== "personal" || initialPreview.build.selected_personal_version_id)) : Boolean(meetingVoice?.verified && !meetingVoice.loading && (meetingVoice.status?.selected_voice_kind !== "personal" || meetingVoice.status?.selected_personal_version_id))}
     onOperationChange={(blocked) => { versionActionBusy = blocked; }}
+    onMetadataChanged={async (message) => { await onMeetingVoiceChanged(message); }}
     voiceChangesLocked={voiceChangesLocked || busy || backupActionBusy || !selectedVoiceVerified || buildStatusUnavailable ||
       buildSnapshot?.active === true || buildSnapshot?.preview_active === true ||
       recordingStatusUnknown || isRecording || pendingLineId !== null}

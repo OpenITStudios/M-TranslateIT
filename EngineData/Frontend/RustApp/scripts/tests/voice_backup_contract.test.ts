@@ -72,3 +72,11 @@ test("backup UI labels verification honestly, requires consent and does not auto
   assert.match(child, /status is unknown|status is unknown|Couldn't confirm/);
   assert.match(page, /VoiceBackupRestore/);
 });
+
+test("backup includes valid display names without overwriting an existing local name", () => {
+  const backup = rust("voice_lab/storage/backup.rs");
+  assert.match(backup, /display-name\.json/);
+  assert.match(backup, /display_name_reference_invalid/);
+  assert.match(backup, /read_display_name_at/);
+  assert.match(backup, /else if sha != entry\.sha256 \|\| bytes != entry\.bytes/);
+});

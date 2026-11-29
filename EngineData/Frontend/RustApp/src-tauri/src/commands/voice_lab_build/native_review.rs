@@ -413,12 +413,18 @@ mod tests {
         let version = original.saved_root.join("VoiceVersions").join(&id[..2]).join(&id);
         assert_eq!(fs::read_dir(&version).unwrap().count(), 3);
         assert!(!original.approved_actor_dir.exists());
+        use super::super::super::voice_lab::rename_actor_version;
+        rename_actor_version(&original, &id, "First name").unwrap();
         let target = root.join("backup");
         fs::create_dir_all(&target).unwrap();
         let backup = create_voice_backup(&original, target.to_str().unwrap()).unwrap().backup_folder.unwrap();
         assert!(check_voice_backup(&backup).unwrap().ok);
         assert!(restore_voice_backup(&restored, &backup).unwrap().ok);
         assert!(version_is_native(&restored, &id).unwrap());
+        assert_eq!(actor_version_page(&restored, None).unwrap().items[0].display_name.as_deref(), Some("First name"));
+        rename_actor_version(&restored, &id, "Local name").unwrap();
+        assert!(restore_voice_backup(&restored, &backup).unwrap().ok);
+        assert_eq!(actor_version_page(&restored, None).unwrap().items[0].display_name.as_deref(), Some("Local name"));
         assert!(!restored.approved_actor_dir.exists());
         fs::write(version.join("reference.wav"), b"changed").unwrap();
         assert!(preserve_native_version(&original, &profile, &reference).is_err());

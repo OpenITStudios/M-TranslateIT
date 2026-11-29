@@ -3,6 +3,7 @@
   import { onMount, untrack } from "svelte";
   import {
     myVoiceBuildApi,
+    validVoiceDisplayName,
     type MyVoiceBuildActionResult,
     type MyVoiceBuildStatus,
     type MyVoiceEvaluationSample,
@@ -92,9 +93,10 @@
   // review changes, switching playback or component disposal.
   let audioRequestVersion = 0;
   let otherSamplesOpen = $state(false);
+  let voiceName = $state("My Voice");
   const saveBlocked = $derived(previewReadOnly || busy || statusCheckUnavailable || voiceChangesLocked ||
     !playbackEnabled || build.active || build.preview_active || quickPreviewBusy || !build.evaluation_ready ||
-    !build.evaluation_review_id || build.evaluation_samples.length === 0);
+    !build.evaluation_review_id || build.evaluation_samples.length === 0 || !validVoiceDisplayName(voiceName));
   $effect(() => {
     const active = busy || quickPreviewBusy;
     untrack(() => onOperationChange?.(active));
@@ -162,6 +164,7 @@
     if (disposed) return;
     if (build.evaluation_review_id !== next.evaluation_review_id) {
       otherSamplesOpen = false;
+      voiceName = "My Voice";
       stopAudio();
     }
     build = next;
@@ -217,6 +220,7 @@
         return "Select Save Voice to confirm saving this model.";
       case "evaluation_candidate_mismatch":
         return "The voice review changed or could not be verified. Create Voice again.";
+      case "native_saved_name_attention":
       case "native_saved":
         return result.message;
       case "approved":
@@ -444,9 +448,9 @@
     busy = true;
     try {
       // This explicit Save Voice action confirms storage, not a listening or quality claim.
-      const result = await myVoiceBuildApi.approve(true, reviewId);
+      const result = await myVoiceBuildApi.approve(true, reviewId, voiceName.trim());
       await applyResult(result);
-      if (!disposed && result.ok && result.state === "native_saved") {
+      if (!disposed && result.ok && (result.state === "native_saved" || result.state === "native_saved_name_attention")) {
         authorized = false;
         try {
           await onSaved(productMessage(result));
@@ -599,6 +603,12 @@
         </button>
       </div>
     {:else if build.evaluation_ready}
+      <label class="grid gap-2 text-sm font-medium">
+        Voice name
+        <input class="ti-field" type="text" bind:value={voiceName} maxlength={160} disabled={previewReadOnly || busy}/>
+      </label>
+      {#if !validVoiceDisplayName(voiceName)}<p class="m-0 text-[13px] text-[var(--ti-warning)]">Enter a name of 1–80 characters without control characters.</p>{/if}
+      <div class="border-t border-[var(--ti-border)]"></div>
       <h5 class="m-0 text-sm font-semibold">Voice Preview</h5>
       {#each build.evaluation_samples.slice(0, 1) as sample (sample.line_id)}
         {@render samplePreview(sample)}

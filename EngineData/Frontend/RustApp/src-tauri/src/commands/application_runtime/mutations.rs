@@ -82,10 +82,20 @@ pub fn approve_product_voice_candidate(
     app: tauri::AppHandle,
     save_confirmed: bool,
     review_id: String,
+    display_name: String,
 ) -> super::super::voice_lab_build::VoiceLabBuildActionResult {
     emit_after(&app, "approve_voice_candidate", || {
-        super::super::voice_lab_build::approve_voice_lab_candidate(save_confirmed, review_id)
+        super::super::voice_lab_build::approve_voice_lab_candidate(save_confirmed, review_id, display_name)
     })
+}
+
+#[tauri::command]
+pub async fn rename_product_voice_version(app: tauri::AppHandle, version_id: String, display_name: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        emit_after(&app, "rename_voice_version", || {
+            super::super::voice_lab_build::rename_saved_voice_version(version_id, display_name)
+        })
+    }).await.map_err(|_| "Voice rename worker was interrupted.".to_string())?
 }
 
 // Installing a selected built-in voice can copy/checkpoint substantial local

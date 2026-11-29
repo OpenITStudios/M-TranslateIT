@@ -15,6 +15,71 @@ use super::{
     REFERENCE_WAV_FILE, SOVITS_WEIGHT_FILE, VOICE_ACTOR_ENGINE_REVISION,
 };
 const HISTORY_SCHEMA: u32 = 1;
+pub(super) const DISPLAY_NAME_FILE: &str = "display-name.json";
+pub(super) const DISPLAY_NAME_LIMIT: u64 = 1024;
+
+pub(crate) fn validate_voice_name(name: &str) -> Result<String, String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() || trimmed.chars().count() > 80 || trimmed.chars().any(|c|
+        c.is_control() || ('\u{202a}'..='\u{202e}').contains(&c)
+        || ('\u{2066}'..='\u{2069}').contains(&c)) {
+        return Err("voice_lab:invalid_voice_name".into());
+    }
+    Ok(trimmed.to_owned())
+}
+
+pub(super) fn read_display_name_at(dir: &Path) -> Result<Option<String>, String> {
+    let path = dir.join(DISPLAY_NAME_FILE);
+    match fs::symlink_metadata(&path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err("voice_lab:display_name_unavailable".into()),
+        Ok(_) => {}
+    }
+    let bytes = read_regular_bounded(&path, DISPLAY_NAME_LIMIT)?;
+    let name: String = serde_json::from_slice(&bytes)
+        .map_err(|_| "voice_lab:display_name_invalid")?;
+    let normalized = validate_voice_name(&name)?;
+    if normalized != name { return Err("voice_lab:display_name_invalid".into()); }
+    Ok(Some(name))
+}
+
+pub(crate) fn actor_display_name(storage: &VoiceLabStoragePaths, id: &str) -> Result<Option<String>, String> {
+    read_display_name_at(&version_directory(storage, id)?)
+}
+
+/// Mutable presentation metadata only. Never change version.json, weights,
+/// reference audio, the version ID, or the selected actor.
+pub(crate) fn rename_actor_version(storage: &VoiceLabStoragePaths, id: &str, name: &str) -> Result<String, String> {
+    let name = validate_voice_name(name)?;
+    let _lock = VOICE_HISTORY_LOCK.get_or_init(|| Mutex::new(())).lock()
+        .map_err(|_| "voice_lab:version_lock_unavailable")?;
+    let dir = version_directory(storage, id)?;
+    // Receipt validation only, not an expensive second package verification.
+    version_is_native(storage, id)?;
+    let target = dir.join(DISPLAY_NAME_FILE);
+    let bytes = serde_json::to_vec(&name).map_err(|_| "voice_lab:display_name_invalid")?;
+    let pending = dir.join(".display-name.pending");
+    let current = read_display_name_at(&dir)?;
+    match fs::symlink_metadata(&pending) {
+        Ok(_) => {
+            if read_regular_bounded(&pending, DISPLAY_NAME_LIMIT)? != bytes {
+                return Err("voice_lab:display_name_pending_needs_recovery".into());
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            if current.as_deref() == Some(name.as_str()) { return Ok(name); }
+            write_new_synced(&pending, &bytes)?;
+        }
+        Err(_) => return Err("voice_lab:display_name_pending_unavailable".into()),
+    }
+    // Replace only the presentation file. Never remove the previous file as
+    // a fallback; failed replacement leaves the prior committed name intact.
+    fs::rename(&pending, &target).map_err(|_| "voice_lab:display_name_commit_failed")?;
+    if read_display_name_at(&dir)?.as_deref() != Some(name.as_str()) {
+        return Err("voice_lab:display_name_unverified".into());
+    }
+    Ok(name)
+}
 pub(super) const NATIVE_REVISION: &str = "zonos3-mini-reference-v1";
 const NATIVE_PROFILE: &str = "native-profile.json";
 const MAX_NATIVE_PROFILE_BYTES: u64 = 128 * 1024;
@@ -244,6 +309,16 @@ fn version_directory(storage: &VoiceLabStoragePaths, id: &str) -> Result<PathBuf
     if !meta.is_dir() || meta.file_type().is_symlink() {
         return Err("voice_lab:version_directory_untrusted".into());
     }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        for ancestor in [&root, &shard, &dir] {
+            if fs::symlink_metadata(ancestor).map_err(|_| "voice_lab:version_directory_unavailable")?
+                .file_attributes() & 0x400 != 0 {
+                return Err("voice_lab:version_directory_untrusted".into());
+            }
+        }
+    }
     Ok(dir)
 }
 
@@ -303,6 +378,8 @@ pub(crate) struct ActorVersionItem {
     /// Sum of the payload byte counts in the validated immutable receipt.
     /// Not a storage inventory, runtime verification, or shared model size.
     pub model_bytes: u64,
+    pub display_name: Option<String>,
+    pub display_name_unverified: bool,
     // Listing is receipt-only. Full large-weight verification happens
     // immediately before activation, never pretended by the list UI.
     pub verification_required: bool,
@@ -399,11 +476,19 @@ pub(crate) fn actor_version_page(
         .collect();
     let has_more = candidates.len() > PAGE_SIZE;
     let items: Vec<ActorVersionItem> = candidates.iter().take(PAGE_SIZE)
-        .map(|(id, revision, model_bytes)| ActorVersionItem {
-            version_id: id.clone(),
-            engine_revision: revision.clone(),
-            model_bytes: *model_bytes,
-            verification_required: true,
+        .map(|(id, revision, model_bytes)| {
+            let (display_name, display_name_unverified) = match actor_display_name(storage, id) {
+                Ok(name) => (name, false),
+                Err(_) => (None, true),
+            };
+            ActorVersionItem {
+                version_id: id.clone(),
+                engine_revision: revision.clone(),
+                model_bytes: *model_bytes,
+                display_name,
+                display_name_unverified,
+                verification_required: true,
+            }
         })
         .collect();
     let next_cursor = if has_more { items.last().map(|v| v.version_id.clone()) } else { None };
@@ -496,6 +581,17 @@ mod tests {
         assert_eq!(page1.items.len(), PAGE_SIZE);
         assert!(page1.items.iter().all(|entry| entry.verification_required));
         assert!(page1.items.iter().all(|entry| entry.model_bytes > 0));
+        let named = &page1.items[0].version_id;
+        let named_dir = version_directory(&paths, named).unwrap();
+        let receipt_before = fs::read(named_dir.join("version.json")).unwrap();
+        assert_eq!(rename_actor_version(&paths, named, "My first voice").unwrap(), "My first voice");
+        assert_eq!(rename_actor_version(&paths, named, "Renamed voice").unwrap(), "Renamed voice");
+        assert_eq!(actor_display_name(&paths, named).unwrap().as_deref(), Some("Renamed voice"));
+        assert_eq!(fs::read(named_dir.join("version.json")).unwrap(), receipt_before);
+        assert!(rename_actor_version(&paths, named, " ").is_err());
+        assert!(rename_actor_version(&paths, named, "bad\nname").is_err());
+        assert_eq!(actor_display_name(&paths, named).unwrap().as_deref(), Some("Renamed voice"));
+        assert!(verify_actor_version(&paths, named).is_ok());
         let page2 = actor_version_page(&paths, page1.next_cursor.as_deref()).unwrap();
         assert_eq!(page2.items.len(), 2);
         assert!(page2.next_cursor.is_none());

@@ -9,7 +9,7 @@ mod storage;
 
 pub use storage::VoiceLabStoragePaths;
 pub(crate) use storage::selected_actor_can_replace;
-pub(crate) use storage::version_is_native;
+pub(crate) use storage::{version_is_native, rename_actor_version, validate_voice_name};
 #[cfg(windows)]
 pub(crate) use storage::preserve_native_version;
 #[cfg(windows)]
