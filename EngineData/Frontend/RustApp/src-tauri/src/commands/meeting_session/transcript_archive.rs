@@ -161,12 +161,24 @@ fn stored_turn_paths(dir: &Path) -> io::Result<Vec<PathBuf>> {
     Ok(scan_stored_turns(dir, true)?.paths)
 }
 
+// Never truncate an existing staging file or replace a linked destination.
+// A failed staged write remains visible as incomplete archive evidence.
+fn create_archive_stage(temporary: &Path, destination: &Path) -> io::Result<File> {
+    match fs::symlink_metadata(destination) {
+        Ok(meta) if meta.is_file() && !linked(&meta) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+        _ => return Err(io::Error::other("Archive destination ownership unverified")),
+    }
+    File::create_new(temporary)
+}
+
 fn atomic_turn_write(dir: &Path, turn: &MeetingCommittedTurn) -> io::Result<()> {
     // The writer is the only updater for this session. An interrupted .tmp is
     // never mistaken for an archived turn by listing/export.
     let destination = dir.join(turn_name(turn.sequence));
     let temporary = dir.join(format!("turn_{:020}.tmp", turn.sequence));
-    let mut file = File::create(&temporary)?;
+    let mut file = create_archive_stage(&temporary, &destination)?;
     // Stream JSON into the temporary file instead of materializing an
     // additional encoded Vec, which can be many times the original text
     // size for long or heavily escaped utterances.
@@ -188,7 +200,7 @@ fn write_atomic_marker(dir: &Path, marker: &str, contents: &[u8]) -> io::Result<
     // counterpart. A crash before rename leaves an untrusted *.tmp.
     let temporary = dir.join(format!("{marker}.tmp"));
     let final_path = dir.join(marker);
-    let mut file = File::create(&temporary)?;
+    let mut file = create_archive_stage(&temporary, &final_path)?;
     file.write_all(contents)?;
     file.sync_all()?;
     drop(file);
@@ -237,6 +249,7 @@ fn finished_receipt_count(dir: &Path) -> io::Result<Option<usize>> {
 }
 
 fn run_writer(
+    base: PathBuf,
     dir: PathBuf,
     receiver: mpsc::Receiver<Record>,
     errors: Arc<AtomicU64>,
@@ -245,11 +258,16 @@ fn run_writer(
     for record in receiver {
         match record {
             Record::Turn(record) => {
-                let result = atomic_turn_write(&dir, &record.turn);
+                let owned = matches!(owned_directory(&base, &dir), Ok(true));
+                let result = if owned {
+                    atomic_turn_write(&dir, &record.turn)
+                } else { Err(io::Error::other("Archive directory ownership unverified")) };
                 queued_bytes.fetch_sub(record.reserved_bytes, Ordering::AcqRel);
                 if result.is_err() {
                     let first_error = errors.fetch_add(1, Ordering::AcqRel) == 0;
-                    let _ = write_marker(&dir, "storage_warning");
+                    if matches!(owned_directory(&base, &dir), Ok(true)) {
+                        let _ = write_marker(&dir, "storage_warning");
+                    }
                     if first_error {
                         emit_meeting_runtime_event(
                             "transcript_storage_error",
@@ -261,14 +279,18 @@ fn run_writer(
             }
             Record::Finish(reply) => {
                 let clean = errors.load(Ordering::Acquire) == 0;
-                let marked = if clean {
+                let marked = if !matches!(owned_directory(&base, &dir), Ok(true)) {
+                    false
+                } else if clean {
                     write_finished_receipt(&dir).is_ok()
                 } else {
                     write_marker(&dir, "storage_warning").is_ok()
                 };
                 if !marked {
                     errors.fetch_add(1, Ordering::AcqRel);
-                    let _ = write_marker(&dir, "storage_warning");
+                    if matches!(owned_directory(&base, &dir), Ok(true)) {
+                        let _ = write_marker(&dir, "storage_warning");
+                    }
                 }
                 let _ = reply.send(marked);
                 break;
@@ -304,8 +326,9 @@ pub(super) fn start_session(session_id: &str) -> Result<(), String> {
     let queued_bytes = Arc::new(AtomicUsize::new(0));
     let worker_errors = Arc::clone(&errors);
     let worker_bytes = Arc::clone(&queued_bytes);
+    let base = PathBuf::from(paths.user_data_root);
     let handle = thread::Builder::new().name("translateit-transcript-storage".to_string())
-        .spawn(move || run_writer(dir, receiver, worker_errors, worker_bytes))
+        .spawn(move || run_writer(base, dir, receiver, worker_errors, worker_bytes))
         .map_err(|_| "Could not start local transcript storage.".to_string())?;
     *guard = Some(ArchiveWriter {
         session_id: session_id.to_string(), sender, thread: Some(handle), errors,
@@ -1245,10 +1268,29 @@ mod tests {
         let (sender, receiver) = mpsc::sync_channel(1);
         let (reply, receipt) = mpsc::channel();
         sender.send(Record::Finish(reply)).unwrap();
-        run_writer(dir.clone(), receiver, Arc::clone(&errors), Arc::new(AtomicUsize::new(0)));
+        run_writer(dir.clone(), dir.clone(), receiver, Arc::clone(&errors), Arc::new(AtomicUsize::new(0)));
         assert!(!receipt.recv().unwrap());
         assert_eq!(errors.load(Ordering::Acquire), 1);
         assert!(dir.join("storage_warning").is_file());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn archive_stage_refuses_existing_staging_file_without_truncation() {
+        let dir = std::env::temp_dir().join(format!(
+            "ti-stage-{}-{}", std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(),
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let stage = dir.join("turn.tmp");
+        let destination = dir.join("turn.json");
+        std::fs::write(&stage, b"retained staging").unwrap();
+        assert!(super::create_archive_stage(&stage, &destination).is_err());
+        assert_eq!(std::fs::read(&stage).unwrap(), b"retained staging");
+        std::fs::remove_file(&stage).unwrap();
+        std::fs::create_dir(&destination).unwrap();
+        assert!(super::create_archive_stage(&stage, &destination).is_err());
+        assert!(!stage.exists());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

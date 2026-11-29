@@ -5,7 +5,7 @@ use crate::engine::audio::finalized_utterance::reset_finalized_incoming_speech_b
 use crate::engine::audio::meeting_sound_capture::stop_meeting_sound_capture_runtime_for_session;
 
 use super::incoming_deferred::clear_deferred_incoming_queue_for_session;
-use super::session_state::update_incoming_status;
+use super::session_state::{resume_suppressed_incoming, update_incoming_status};
 
 struct MeetingSelfOutputSuppression {
     session_id: String,
@@ -28,9 +28,11 @@ impl Drop for SelfOutputSuppressionGuard {
             return;
         }
         // Stop/disable may retire this gate while the old playback guard unwinds.
-        let _ = self.active.compare_exchange(
+        if self.active.compare_exchange(
             self.closed_epoch, self.closed_epoch + 1, Ordering::AcqRel, Ordering::Acquire,
-        );
+        ).is_ok() {
+            resume_suppressed_incoming(&self.session_id);
+        }
     }
 }
 

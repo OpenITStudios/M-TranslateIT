@@ -74,7 +74,7 @@ test("active previous process prevents destructive stale cleanup without trustin
   assert.match(recovery, /marker_process_is_alive/);
   assert.match(recovery, /process\.start_time\(\)/);
   assert.match(recovery, /marker_matches_process_start/);
-  assert.match(recovery, /let Some\(marker\) = read_marker[\s\S]*stale_found = true/);
+  assert.match(recovery, /let Some\(marker\) = read_marker[\s\S]*stale_paths\.push\(path\)/);
   assert.match(recovery, /another_instance_detected = live_other_found/);
   assert.match(recovery, /Shared Meeting cache was left untouched|did not modify the other process's Meeting cache/);
 });
@@ -430,4 +430,11 @@ test("startup recovery reuses owned file grammar and rejects unverified director
   assert.match(recovery, /marker_filename_pid/);
   assert.match(recovery, /read_marker\(&path\)\.filter\(\|marker\| marker\.process_id == pid\)/);
   assert.match(recovery, /fs::File::create_new\(&temp\)/);
+});
+
+test("failed or deferred recovery retains startup marker evidence", () => {
+  assert.match(recovery, /fn recovery_pending\(report: &StartupRecoveryReport\)/);
+  assert.match(recovery, /if recovery_pending\(&report\) \{ return true; \}/);
+  assert.match(recovery, /if stale_found && report\.cleanup_ok && report\.cleanup_attempted/);
+  assert.match(recovery, /inspection must retain recovery evidence/);
 });

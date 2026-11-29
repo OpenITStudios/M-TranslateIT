@@ -152,6 +152,28 @@ pub(super) fn incoming_lane_enabled(session_id: &str) -> bool {
         .unwrap_or(false)
 }
 
+// The suppression guard owns reopening on every playback exit, including
+// cancellation and admission expiry. Do not overwrite a newer ASR/MT stage.
+fn project_resumed_incoming(status: &mut MeetingIncomingRuntimeStatus, capture_open: bool) {
+    if capture_open && status.stage == "suppressed" {
+        status.stage = "listening".into();
+        status.suppressed = false;
+        status.note = "Incoming Meeting Sound resumed from a fresh speech boundary.".into();
+        status.updated_unix_ms = unix_ms();
+    }
+}
+
+pub(super) fn resume_suppressed_incoming(session_id: &str) {
+    let Ok(mut status) = incoming_status_store().lock() else { return };
+    if status.session_id.as_deref() != Some(session_id)
+        || !observe_runtime_session(|snapshot| incoming_status_update_allowed(&status, session_id, snapshot))
+            .unwrap_or(false)
+    { return; }
+    let capture = meeting_sound_capture_status();
+    project_resumed_incoming(&mut status, capture.session_id.as_deref() == Some(session_id)
+        && capture.stream_active && !capture.suppression_active);
+}
+
 pub(super) fn current_incoming_status() -> MeetingIncomingRuntimeStatus {
     let mut status = incoming_status_store()
         .lock()
@@ -171,6 +193,10 @@ pub(super) fn current_incoming_status() -> MeetingIncomingRuntimeStatus {
             status.capture_active = capture_matches_session && capture.stream_active;
             status.suppressed = capture_matches_session && capture.suppression_active;
         }
+        // A transient capture observation at guard release may be unavailable.
+        // Project a verified reopened gate without changing a newer stage.
+        let capture_open = status.capture_active && !status.suppressed;
+        project_resumed_incoming(&mut status, capture_open);
         // Preserve explicit disabled/cleanup states. An ended owner is a
         // confirmed optional failure, not a required outbound failure.
         if capture_matches_session && !capture.stream_active
@@ -490,7 +516,24 @@ pub(super) fn mark_incoming_cleanup_incomplete_status(
 
 #[cfg(test)]
 mod incoming_status_terminal_tests {
-    use super::{idle_incoming_status, incoming_status_update_allowed};
+    use super::{idle_incoming_status, incoming_status_update_allowed, project_resumed_incoming};
+
+    #[test]
+    fn resumed_suppression_never_rewinds_newer_incoming_stage() {
+        let mut status = idle_incoming_status();
+        status.stage = "suppressed".into();
+        status.suppressed = true;
+        project_resumed_incoming(&mut status, false);
+        assert_eq!(status.stage, "suppressed");
+        project_resumed_incoming(&mut status, true);
+        assert_eq!(status.stage, "listening");
+        assert!(!status.suppressed);
+        for stage in ["disabled", "degraded", "transcribing", "translating"] {
+            status.stage = stage.into();
+            project_resumed_incoming(&mut status, true);
+            assert_eq!(status.stage, stage);
+        }
+    }
     use crate::engine::runtime_state::{
         RuntimeSessionSnapshot, APPLICATION_MEETING_OWNER_ID,
     };

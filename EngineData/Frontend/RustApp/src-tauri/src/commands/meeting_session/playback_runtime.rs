@@ -10,7 +10,6 @@ use crate::engine::audio::meeting_output::{
 use crate::engine::runtime_state::{runtime_generation_is_authoritative, runtime_generation_matches_epoch};
 use crate::engine::audio::{audio_thread_finished_within, AUDIO_THREAD_STOP_WAIT_BUDGET};
 use crate::engine::audio::original_voice_pcm;
-use crate::engine::audio::meeting_sound_capture::meeting_sound_capture_status;
 
 use super::super::virtual_mic_route::get_bound_virtual_mic_output_device;
 use super::committed_turns::{
@@ -19,12 +18,12 @@ use super::committed_turns::{
 };
 use super::session_state::{
     elapsed_millis, record_first_playback_timing, set_outbound_playback_activity,
-    set_outbound_timing, update_incoming_status, update_outbound_status, OutboundTimingContext,
+    set_outbound_timing, update_outbound_status, OutboundTimingContext,
 };
 use super::suppression::{
     begin_self_output_suppression, disable_optional_incoming_for_outbound,
 };
-use super::{generation_is_live, incoming_session_is_eligible};
+use super::generation_is_live;
 
 const PLAYBACK_QUEUE_CAPACITY: usize = 1;
 
@@ -323,18 +322,6 @@ fn process_playback_job(mut job: PreparedPlaybackJob, last_sequence: &mut u64) {
         false,
     );
     drop(suppression_guard);
-
-    if incoming_session_is_eligible(&job.session_id)
-        && meeting_sound_capture_status().stream_active
-    {
-        update_incoming_status(
-            &job.session_id,
-            "listening",
-            false,
-            "",
-            "Incoming Meeting Sound resumed from a fresh speech boundary after TranslateIT TTS playback ended.",
-        );
-    }
 
     cleanup_job(&mut job);
 

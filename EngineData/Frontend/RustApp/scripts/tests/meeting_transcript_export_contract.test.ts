@@ -582,3 +582,10 @@ test("Stop drains the transcript only after turn-mutating owners exit", () => {
   assert.match(lifecycle, /let writer_finished = orphan_consumers_cleanup\.is_ok\(\)\s*&& orphan_playback_cleanup\.is_ok\(\)\s*&& retain_inactive_committed_turns_for_review\(\)\s*&& super::transcript_archive::finish_writer_without_session\(\)/);
   assert.match(memory, /snapshot\.archive_write_errors\.max\(previous\.archive_write_errors\)/);
 });
+
+test("archive writes verify current directory and never truncate a staged file", () => {
+  assert.match(archive, /fn create_archive_stage\(/);
+  assert.match(archive, /File::create_new\(temporary\)/);
+  assert.match(archive, /let owned = matches!\(owned_directory\(&base, &dir\), Ok\(true\)\)/);
+  assert.match(archive, /fn archive_stage_refuses_existing_staging_file_without_truncation/);
+});

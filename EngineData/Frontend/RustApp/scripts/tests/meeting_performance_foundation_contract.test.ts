@@ -433,3 +433,12 @@ test("production Silero windows compute only clipping and adaptive-boundary leve
   assert.match(producer, /if clipping \{ Self::Uncertain \}[\s\S]*?probability >= if in_utterance \{ 0\.35 \} else \{ 0\.5 \}/);
   assert.match(producer, /adaptive_end_silence_ms\(&state\.profile, rms, peak\)/);
 });
+
+test("suppression release owns resume on every exit without rewinding incoming work", () => {
+  const suppression = source("src-tauri/src/commands/meeting_session/suppression.rs");
+  const state = source("src-tauri/src/commands/meeting_session/session_state.rs");
+  const playback = source("src-tauri/src/commands/meeting_session/playback_runtime.rs");
+  assert.match(suppression, /compare_exchange\([\s\S]*?\.is_ok\(\) \{\s*resume_suppressed_incoming\(&self\.session_id\)/);
+  assert.match(state, /capture_open && status\.stage == "suppressed"/);
+  assert.doesNotMatch(playback, /update_incoming_status\(/);
+});

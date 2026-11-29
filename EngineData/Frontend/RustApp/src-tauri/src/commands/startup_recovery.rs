@@ -90,7 +90,11 @@ fn marker_filename_pid(name: &str) -> Option<u32> {
 }
 
 fn read_marker(path: &Path) -> Option<RuntimeOpenMarker> {
-    let bytes = fs::read(path).ok()?;
+    use std::io::Read;
+    let file = fs::File::open(path).ok()?;
+    let mut bytes = Vec::new();
+    file.take(1025).read_to_end(&mut bytes).ok()?;
+    if bytes.len() > 1024 { return None; }
     serde_json::from_slice::<RuntimeOpenMarker>(&bytes).ok()
 }
 
@@ -211,18 +215,18 @@ fn inspect_previous_markers(
     paths: &ProjectPaths,
     current_pid: u32,
     system: &System,
-) -> (bool, bool) {
+) -> (Vec<PathBuf>, bool) {
     let dir = marker_dir(paths);
     match owned_directory(Path::new(&paths.user_data_root), &dir) {
-        Ok(false) => return (false, false),
+        Ok(false) => return (Vec::new(), false),
         // Unverified marker ownership must never authorize shared cleanup.
-        Err(_) => return (false, true),
+        Err(_) => return (Vec::new(), true),
         Ok(true) => {}
     }
     let Ok(entries) = fs::read_dir(&dir) else {
-        return (false, true);
+        return (Vec::new(), true);
     };
-    let mut stale_found = false;
+    let mut stale_paths = Vec::new();
     let mut live_other_found = false;
 
     for entry in entries {
@@ -242,29 +246,49 @@ fn inspect_previous_markers(
                 live_other_found = true;
                 continue;
             }
-            stale_found = true;
-            let _ = fs::remove_file(path);
+            stale_paths.push(path);
             continue;
         };
         if marker.process_id == current_pid {
-            stale_found = true;
-            let _ = fs::remove_file(path);
+            stale_paths.push(path);
             continue;
         }
         if marker_process_is_alive(system, &marker) {
             live_other_found = true;
         } else {
-            stale_found = true;
-            let _ = fs::remove_file(path);
+            stale_paths.push(path);
         }
     }
-    (stale_found, live_other_found)
+    (stale_paths, live_other_found)
+}
+
+// Keep the original evidence until cleanup succeeds and the current marker
+// is published. Removal is confined to the already observed regular files.
+fn remove_stale_marker(paths: &ProjectPaths, path: &Path) -> io::Result<()> {
+    let dir = marker_dir(paths);
+    if path.parent() != Some(dir.as_path())
+        || !matches!(owned_directory(Path::new(&paths.user_data_root), &dir), Ok(true))
+        || !path.file_name().and_then(|name| name.to_str()).and_then(marker_filename_pid).is_some()
+    {
+        return Err(io::Error::other("Startup marker ownership unverified"));
+    }
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_file() && !linked(&meta) => fs::remove_file(path),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+        _ => Err(io::Error::other("Startup marker ownership unverified")),
+    }
+}
+
+fn recovery_pending(report: &StartupRecoveryReport) -> bool {
+    report.previous_unclean_shutdown && (!report.cleanup_attempted || !report.cleanup_ok)
 }
 
 pub fn begin_startup_recovery(paths: &ProjectPaths) -> io::Result<StartupRecoveryReport> {
     let current_pid = std::process::id();
     let system = System::new_all();
-    let (stale_found, live_other_found) = inspect_previous_markers(paths, current_pid, &system);
+    let (stale_paths, live_other_found) = inspect_previous_markers(paths, current_pid, &system);
+    let stale_found = !stale_paths.is_empty();
 
     let mut report = default_report();
     report.previous_unclean_shutdown = stale_found;
@@ -287,8 +311,9 @@ pub fn begin_startup_recovery(paths: &ProjectPaths) -> io::Result<StartupRecover
             );
         }
     } else if stale_found && live_other_found {
-        report.cleanup_ok = true;
-        report.note = "An interrupted previous run was detected, but another TranslateIT process is still active. Shared Meeting cache was left untouched to avoid interfering with that live instance.".to_string();
+        report.cleanup_ok = false;
+        report.blocker = "startup_recovery:cleanup_deferred".into();
+        report.note = "An interrupted previous run was detected, but another process may own the shared cache. Shared Meeting cache was left untouched; recovery remains pending.".to_string();
     } else if live_other_found {
         report.note = "Another TranslateIT process appears to be running. This instance owns a separate startup marker and did not modify the other process's Meeting cache.".to_string();
     }
@@ -301,14 +326,32 @@ pub fn begin_startup_recovery(paths: &ProjectPaths) -> io::Result<StartupRecover
     if !owned_directory(base, &dir).map_err(io::Error::other)? {
         return Err(io::Error::other("Startup marker directory ownership unverified"));
     }
+    let current_marker = marker_path(paths, current_pid);
+    let current_temp = current_marker.with_extension("json.tmp");
+    // Only an observed stale current-PID staging file may be removed to
+    // permit exclusive creation. Keep any previous final marker until rename.
+    if stale_paths.contains(&current_temp) {
+        remove_stale_marker(paths, &current_temp)?;
+    }
     write_marker(
-        &marker_path(paths, current_pid),
+        &current_marker,
         &RuntimeOpenMarker {
             process_id: current_pid,
             started_unix_ms: unix_ms(),
         },
     )?;
 
+    if stale_found && report.cleanup_ok && report.cleanup_attempted {
+        for path in stale_paths {
+            if path != current_marker && path != current_temp
+                && remove_stale_marker(paths, &path).is_err()
+            {
+                report.cleanup_ok = false;
+                report.blocker = "startup_recovery:marker_cleanup_incomplete".into();
+                report.note = "Meeting cache cleanup completed, but previous recovery marker removal could not be verified.".into();
+            }
+        }
+    }
     report.checked_unix_ms = unix_ms();
     if report.previous_unclean_shutdown {
         let blocker = if report.blocker.is_empty() {
@@ -338,6 +381,10 @@ pub fn mark_clean_shutdown() -> bool {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return true,
         _ => return false,
     }
+    // A clean exit is allowed, but preserve the current marker as recovery
+    // evidence if the earlier shared-cache cleanup remains unresolved.
+    let Ok(report) = report_store().lock() else { return false };
+    if recovery_pending(&report) { return true; }
     match fs::remove_file(path) {
         Ok(()) => true,
         Err(error) if error.kind() == io::ErrorKind::NotFound => true,
@@ -362,7 +409,8 @@ pub fn get_startup_recovery_status() -> StartupRecoveryReport {
 mod tests {
     use super::{
         cleanup_interrupted_meeting_cache, inspect_previous_markers, marker_dir,
-        marker_matches_process_start, marker_path, ProjectPaths,
+        marker_matches_process_start, marker_path, recovery_pending, default_report,
+        remove_stale_marker, ProjectPaths,
     };
     use sysinfo::System;
     use std::fs;
@@ -442,14 +490,29 @@ mod tests {
         fs::write(markers.join("keep.json"), b"unknown").unwrap();
 
         let system = System::new_all();
-        let (stale_found, live_other_found) =
+        let (stale_paths, live_other_found) =
             inspect_previous_markers(&paths, std::process::id(), &system);
 
-        assert!(stale_found);
+        assert_eq!(stale_paths, vec![corrupt.clone()]);
         assert!(!live_other_found);
+        assert!(corrupt.exists(), "inspection must retain recovery evidence");
+        remove_stale_marker(&paths, &corrupt).unwrap();
         assert!(!corrupt.exists());
         assert!(markers.join("keep.json").exists());
         let _ = fs::remove_dir_all(&paths.user_data_root);
+    }
+
+    #[test]
+    fn clean_exit_retains_marker_when_previous_recovery_is_pending() {
+        let mut report = default_report();
+        assert!(!recovery_pending(&report));
+        report.previous_unclean_shutdown = true;
+        assert!(recovery_pending(&report));
+        report.cleanup_attempted = true;
+        report.cleanup_ok = false;
+        assert!(recovery_pending(&report));
+        report.cleanup_ok = true;
+        assert!(!recovery_pending(&report));
     }
 
     #[cfg(unix)]
