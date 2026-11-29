@@ -493,14 +493,20 @@ test("P18 atomic backup policy refuses a parseable but invalid-engine primary", 
   assert.match(settings, /"translation_engine":"apikey"/);
 });
 
-test("route admission memo reuses parsing only after a fresh exact primary read", () => {
-  const owner = settings.slice(settings.indexOf("fn meeting_engine_admission_locked("), settings.indexOf("fn missing_settings_admission("));
+test("preferences and route admission share strict parsing only after a fresh exact primary read", () => {
+  const owner = settings.slice(settings.indexOf("fn read_primary_settings"), settings.indexOf("fn meeting_engine_admission_locked("));
   const fresh = owner.indexOf("read_settings_bytes(path)");
-  const equal = owner.indexOf("if verified == &bytes");
-  const grant = owner.indexOf("return *admission;");
-  const parse = owner.indexOf("and_then(strict_settings_from_value)");
   const clear = owner.indexOf("*memo = None;");
-  const fallback = owner.indexOf("read_settings_file(&backup)");
-  assert.ok(fresh >= 0 && equal > fresh && grant > equal && parse > grant && clear > parse && fallback > clear);
+  const equal = owner.indexOf("verified == &bytes");
+  const parse = owner.indexOf("and_then(strict_settings_from_value)");
+  const borrow = owner.indexOf("memo.as_ref().map");
+  assert.ok(fresh >= 0 && clear > fresh && equal > clear && parse > equal && borrow > parse);
+  assert.match(owner, /\*memo = serde_json::from_slice\(&bytes\)\.ok\(\)\s*\.and_then\(strict_settings_from_value\)\s*\.map\(\|settings\| \(bytes, settings\)\)/);
+  const admission = settings.slice(settings.indexOf("fn meeting_engine_admission_locked("), settings.indexOf("fn missing_settings_admission("));
+  assert.match(admission, /if let Some\(settings\) = read_primary_settings\(path, memo\) \{\s*return persisted_engine\(settings\);\s*\}/);
+  assert.ok(admission.indexOf("read_settings_file(&backup)") > admission.indexOf("read_primary_settings(path, memo)"));
+  const combined = settings.slice(settings.indexOf("fn load_with_admission("), settings.indexOf("pub fn meeting_engine_admission("));
+  assert.match(combined, /if let Some\(settings\) = read_primary_settings\(path, &mut guard\)/);
+  assert.match(combined, /return \(settings\.clone\(\), persisted_engine\(settings\)\)/);
   assert.match(settings, /fn admission_memo_requires_fresh_exact_bytes_and_never_caches_fallback/);
 });

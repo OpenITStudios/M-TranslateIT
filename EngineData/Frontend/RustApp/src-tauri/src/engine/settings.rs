@@ -9,12 +9,12 @@ const MAX_SETTING_TEXT_CHARS: usize = 160;
 const MAX_SETTINGS_FILE_BYTES: usize = 64 * 1024;
 
 // One Settings IO authority for save/recovery and translated Meeting admission.
-// Memoize parsing only, never file authority. A fresh successful bounded read
-// and exact byte equality are required on every primary-file admission.
-type SettingsAdmissionMemo = Option<(Vec<u8>, MeetingEngineAdmission)>;
-static SETTINGS_IO_GATE: OnceLock<Mutex<SettingsAdmissionMemo>> = OnceLock::new();
+// Share the strict parsed primary across preferences and admission, never file
+// authority. Each use requires a fresh bounded read with exact byte equality.
+type SettingsParseMemo = Option<(Vec<u8>, RuntimeSettings)>;
+static SETTINGS_IO_GATE: OnceLock<Mutex<SettingsParseMemo>> = OnceLock::new();
 
-fn settings_io_gate() -> &'static Mutex<SettingsAdmissionMemo> {
+fn settings_io_gate() -> &'static Mutex<SettingsParseMemo> {
     SETTINGS_IO_GATE.get_or_init(|| Mutex::new(None))
 }
 
@@ -109,17 +109,16 @@ impl RuntimeSettings {
     /// One fresh locked observation for consumers needing both preferences and
     /// admission. A tolerant default must never authorize a damaged file.
     pub(crate) fn load_with_admission(path: &Path) -> (Self, MeetingEngineAdmission) {
-        let Ok(_guard) = settings_io_gate().lock() else {
+        let Ok(mut guard) = settings_io_gate().lock() else {
             return (Self::default(), MeetingEngineAdmission::Unverified);
         };
-        if let Some(settings) = read_settings_file(path) {
+        if let Some(settings) = read_primary_settings(path, &mut guard) {
             // If the replacement already committed but the process stopped before
             // cleanup, the valid primary file is authoritative. Remove stale write
             // artifacts so an older backup cannot become a future recovery source.
             let _ = fs::remove_file(path.with_extension("json.bak"));
             let _ = fs::remove_file(path.with_extension("json.tmp"));
-            let admission = persisted_engine(&settings);
-            return (settings, admission);
+            return (settings.clone(), persisted_engine(settings));
         }
 
         let backup_path = path.with_extension("json.bak");
@@ -219,22 +218,29 @@ impl RuntimeSettings {
     }
 }
 
-fn meeting_engine_admission_locked(path: &Path, memo: &mut SettingsAdmissionMemo) -> MeetingEngineAdmission {
-    if let Some(bytes) = read_settings_bytes(path) {
-        if let Some((verified, admission)) = memo.as_ref() {
-            if verified == &bytes {
-                return *admission;
-            }
-        }
-        if let Some(settings) = serde_json::from_slice(&bytes).ok().and_then(strict_settings_from_value) {
-            let admission = persisted_engine(&settings);
-            *memo = Some((bytes, admission));
-            return admission;
-        }
+// Return a borrowed strict parse only after observing the current primary.
+// Missing, unreadable, oversized or invalid content clears the old memo;
+// backup recovery and clean-install decisions remain caller-owned.
+fn read_primary_settings<'a>(
+    path: &Path, memo: &'a mut SettingsParseMemo,
+) -> Option<&'a RuntimeSettings> {
+    let Some(bytes) = read_settings_bytes(path) else {
+        *memo = None;
+        return None;
+    };
+    if !memo.as_ref().is_some_and(|(verified, _)| verified == &bytes) {
+        *memo = serde_json::from_slice(&bytes).ok()
+            .and_then(strict_settings_from_value)
+            .map(|settings| (bytes, settings));
     }
-    // Unreadable/invalid primary never reuses a previous grant. Backup and
-    // clean-install decisions are freshly observed, including temporary files.
-    *memo = None;
+    memo.as_ref().map(|(_, settings)| settings)
+}
+
+fn meeting_engine_admission_locked(path: &Path, memo: &mut SettingsParseMemo) -> MeetingEngineAdmission {
+    if let Some(settings) = read_primary_settings(path, memo) {
+        return persisted_engine(settings);
+    }
+    // Fallbacks are freshly observed and never memoized.
     let backup = path.with_extension("json.bak");
     if let Some(settings) = read_settings_file(&backup) {
         return persisted_engine(&settings);
@@ -498,6 +504,13 @@ mod tests {
         assert_eq!(valid.meeting_setup_state, "completed");
         assert_eq!(admission, MeetingEngineAdmission::Codex);
         assert!(!temporary.exists());
+        // A changed preference with the same engine must be visible to the
+        // combined read, even after a route-only observation populated the memo.
+        assert_eq!(RuntimeSettings::meeting_engine_admission(&path), admission);
+        fs::write(&path, r#"{"schema_version":14,"translation_engine":"codex","meeting_setup_state":"deferred"}"#).unwrap();
+        let (changed, admission) = RuntimeSettings::load_with_admission(&path);
+        assert_eq!(changed.meeting_setup_state, "deferred");
+        assert_eq!(admission, MeetingEngineAdmission::Codex);
         fs::write(&path, r#"{"schema_version":14,"translation_engine":"invalid"}"#).unwrap();
         let (fallback, admission) = RuntimeSettings::load_with_admission(&path);
         assert_eq!(fallback.translation_engine, "local");
@@ -575,7 +588,16 @@ mod tests {
         fs::write(&path, local).unwrap();
         assert_eq!(meeting_engine_admission_locked(&path, &mut memo), MeetingEngineAdmission::Local);
         assert_eq!(memo.as_ref().unwrap().0.as_slice(), local);
+        assert_eq!(memo.as_ref().unwrap().1.audio.noise_suppression, "off");
         assert_eq!(meeting_engine_admission_locked(&path, &mut memo), MeetingEngineAdmission::Local);
+        // Preferences use the same strict parsed primary, including non-engine changes.
+        let changed = br#"{"schema_version":14,"translation_engine":"local","audio":{"noise_suppression":"auto"}}"#;
+        fs::write(&path, changed).unwrap();
+        assert_eq!(super::read_primary_settings(&path, &mut memo).unwrap().audio.noise_suppression, "auto");
+        assert_eq!(memo.as_ref().unwrap().0.as_slice(), changed);
+        assert_eq!(meeting_engine_admission_locked(&path, &mut memo), MeetingEngineAdmission::Local);
+        fs::write(&path, local).unwrap();
+        assert_eq!(super::read_primary_settings(&path, &mut memo).unwrap().audio.noise_suppression, "off");
         // Same-size external replacement must not reuse a prior Local grant.
         fs::write(&path, codex).unwrap();
         assert_eq!(meeting_engine_admission_locked(&path, &mut memo), MeetingEngineAdmission::Codex);
