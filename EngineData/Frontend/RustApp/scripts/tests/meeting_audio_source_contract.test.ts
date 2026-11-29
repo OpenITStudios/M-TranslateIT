@@ -140,6 +140,15 @@ test("Original callback reports errors without allocating an owned blocker", () 
   assert.match(original, /Ok\(Err\(blocker\)\) => Err\(blocker\.to_string\(\)\)/);
 });
 
+test("failed live controls publish exact-generation recovery through the existing event", () => {
+  const facade = read("src-tauri/src/commands/meeting_session.rs");
+  const source = read("src-tauri/src/commands/meeting_session/audio_source.rs");
+  const refresh = facade.slice(facade.indexOf("fn live_control_requires_refresh("), facade.indexOf("pub async fn set_meeting_audio_source("));
+  assert.match(refresh, /ok \|\| expected_generation\.is_some_and[\s\S]*?session\.generation == generation[\s\S]*?session\.owner_id == APPLICATION_MEETING_OWNER_ID[\s\S]*?session\.phase == "cleanup_incomplete"[\s\S]*?!session\.authority_active/);
+  assert.equal((facade.match(/if live_control_requires_refresh\(result\.ok, expected_generation\)/g) ?? []).length, 2);
+  assert.match(source, /if let Err\(error\) = original_voice_pcm::set_output_muted\(generation, false\) \{\s*let _ = mark_runtime_session_cleanup_incomplete\(generation, true, error\);\s*super::wake_playback_waiters\(\);\s*return reply\(false/);
+});
+
 test("Both source cutovers retain Mute until verified destination and reset", () => {
   const source = read("src-tauri/src/commands/meeting_session/audio_source.rs");
   const toTranslated = source.slice(source.indexOf('if requested == "translateit" {'), source.indexOf('return finish_source_switch(generation, &session_id, "translateit", was_muted)'));

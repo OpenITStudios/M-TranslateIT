@@ -212,6 +212,8 @@ fn stale_outbound_waiter_preserves_newer_generation_and_revocation_drops_matchin
     let _ = clear_runtime_session_state();
     let current_generation = begin_meeting_generation();
     assert_ne!(stale_generation, current_generation);
+    super::original_voice_pcm::register_translated(current_generation)
+        .expect("current Meeting must own translated source admission");
 
     let session_id = "audio-contract-outbound-generation";
     reset_finalized_meeting_sequence(session_id);
@@ -226,8 +228,9 @@ fn stale_outbound_waiter_preserves_newer_generation_and_revocation_drops_matchin
         wait_take_finalized_outbound_utterance(stale_generation).is_none(),
         "a stale consumer must be rejected without touching a newer producer"
     );
-    let current = wait_take_finalized_outbound_utterance(current_generation)
+    let (current, source_epoch) = wait_take_finalized_outbound_utterance(current_generation)
         .expect("newer authoritative producer must retain its pending utterance");
+    assert!(super::original_voice_pcm::translated_epoch_matches(current_generation, source_epoch));
     assert_eq!(current.sequence, 1);
     assert_eq!(current.lane, "you");
     assert_eq!(current.generation, Some(current_generation));
@@ -244,6 +247,7 @@ fn stale_outbound_waiter_preserves_newer_generation_and_revocation_drops_matchin
         "matching producer work must be discarded once its generation loses authority"
     );
 
+    super::original_voice_pcm::stop(current_generation);
     clear_audio_contract_state();
 }
 

@@ -176,7 +176,9 @@ pub(super) fn set_muted(muted: bool, expected_generation: Option<u64>) -> Meetin
     if !muted {
         // Reopen only after the reset and exact session recheck.
         if let Err(error) = original_voice_pcm::set_output_muted(generation, false) {
-            return reply(false, Some(generation), error);
+            let _ = mark_runtime_session_cleanup_incomplete(generation, true, error);
+            super::wake_playback_waiters();
+            return reply(false, Some(generation), "Unmute could not be verified. Use Stop to recover.");
         }
     }
     reply(true, Some(generation), if muted {

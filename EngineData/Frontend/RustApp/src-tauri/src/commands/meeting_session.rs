@@ -484,6 +484,20 @@ fn current_live_control_generation() -> Option<u64> {
         .map(|session| session.generation)).flatten()
 }
 
+// Failed controls can revoke authority and require Retry Stop. Publish
+// that exact generation's recovery state to every existing window as well
+// as successful controls; ordinary rejected requests need no extra snapshot.
+fn live_control_requires_refresh(ok: bool, expected_generation: Option<u64>) -> bool {
+    ok || expected_generation.is_some_and(|generation| {
+        observe_runtime_session(|snapshot| snapshot.is_some_and(|session| {
+            session.generation == generation
+                && session.owner_id == APPLICATION_MEETING_OWNER_ID
+                && session.phase == "cleanup_incomplete"
+                && !session.authority_active
+        })).unwrap_or(false)
+    })
+}
+
 #[tauri::command]
 pub async fn set_meeting_audio_source(
     app: tauri::AppHandle, source: String,
@@ -491,7 +505,7 @@ pub async fn set_meeting_audio_source(
     let expected_generation = current_live_control_generation();
     tauri::async_runtime::spawn_blocking(move || {
         let result = audio_source::set_source(&source, expected_generation);
-        if result.ok {
+        if live_control_requires_refresh(result.ok, expected_generation) {
             crate::commands::application_runtime::notify_meeting_control_change(
                 &app, "meeting_audio_source_changed");
         }
@@ -518,7 +532,7 @@ pub async fn set_meeting_output_muted(
     let expected_generation = current_live_control_generation();
     tauri::async_runtime::spawn_blocking(move || {
         let result = audio_source::set_muted(muted, expected_generation);
-        if result.ok {
+        if live_control_requires_refresh(result.ok, expected_generation) {
             crate::commands::application_runtime::notify_meeting_control_change(
                 &app, "meeting_output_mute_changed");
         }
