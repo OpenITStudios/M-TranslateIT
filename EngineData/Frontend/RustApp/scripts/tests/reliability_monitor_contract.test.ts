@@ -110,7 +110,10 @@ test("combined reliability reuses fresh Meeting and device observations without 
   assert.doesNotMatch(combined, /get_long_session_health_status|meeting_temp_file_count|get_recent_runtime_incidents/);
   assert.match(watchdog, /let meeting = get_meeting_session_status\(\);\s*runtime_watchdog_for_meeting\(&meeting\)/);
   assert.match(guard, /let meeting = get_meeting_session_status\(\);\s*device_loss_guard_for_meeting\(&meeting\)/);
+  assert.match(guard, /device_loss_guard_for_observation\(meeting, None\)/);
   assert.equal((guard.match(/list_audio_devices\(\)/g) ?? []).length, 1);
+  assert.match(guard, /match observed \{\s*Some\(observed\) => observed,\s*None => \{[\s\S]*?list_audio_devices\(\)/);
+  assert.doesNotMatch(guard, /device\.name\.clone\(\)/);
   assert.match(guard, /get_virtual_mic_route_selection_with_devices\(&devices\)/);
   const reusedRoute = route.slice(route.indexOf("pub(super) fn get_virtual_mic_route_selection_with_devices("));
   assert.doesNotMatch(reusedRoute.slice(0, reusedRoute.indexOf("#[tauri::command]")), /list_audio_devices\(/);

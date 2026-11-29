@@ -94,7 +94,11 @@ test("support export shares Meeting, helper and incident observations through cu
     assert.equal(read.split(fn + "()").length - 1, 1, fn);
   }
   assert.match(read, /runtime_watchdog_for_observation\(&meeting, &helper\)/);
-  assert.match(read, /device_loss_guard_for_meeting\(&meeting\)/);
+  assert.equal((read.match(/list_audio_devices\(\)/g) ?? []).length, 1);
+  assert.match(read, /get_virtual_mic_route_selection_with_devices\(&audio_devices\)/);
+  assert.match(read, /device_loss_guard_for_observation\(&meeting, Some\(DeviceHealthObservation \{[\s\S]*?devices: &audio_devices, route: &route,[\s\S]*?live: &microphone_capture, incoming: &incoming_capture/);
+  assert.equal((support.match(/live_capture_status\(\)/g) ?? []).length, 1);
+  assert.equal((support.match(/meeting_sound_capture_status\(\)/g) ?? []).length, 1);
   assert.match(read, /long_session_health_for_observation\(&meeting, &incidents\)/);
   assert.doesNotMatch(read, /get_runtime_watchdog_status\(|get_device_loss_guard_status\(|get_long_session_health_status\(/);
   const watchdog = readFileSync(new URL("../../src-tauri/src/commands/runtime_watchdog.rs", import.meta.url), "utf8");

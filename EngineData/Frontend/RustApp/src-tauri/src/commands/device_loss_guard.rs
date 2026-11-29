@@ -2,16 +2,16 @@ use serde::Serialize;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use crate::engine::audio::live_capture::live_capture_status;
+use crate::engine::audio::live_capture::{live_capture_status, LiveCaptureStatusReport};
 use crate::engine::audio::meeting_output::original_voice_output_healthy;
-use crate::engine::audio::meeting_sound_capture::meeting_sound_capture_status;
+use crate::engine::audio::meeting_sound_capture::{meeting_sound_capture_status, MeetingSoundCaptureStatus};
 use crate::engine::runtime_settings::load_settings;
 use crate::engine::runtime_state::APPLICATION_MEETING_OWNER_ID;
 
-use super::audio::list_audio_devices;
+use super::audio::{list_audio_devices, AudioDeviceListReport};
 use super::incident_log::record_runtime_incident;
 use super::meeting_session::{get_meeting_session_status, MeetingSessionStatus};
-use super::virtual_mic_route::get_virtual_mic_route_selection_with_devices;
+use super::virtual_mic_route::{get_virtual_mic_route_selection_with_devices, VirtualMicRouteContractStatus};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct DeviceLossGuardStatus {
@@ -111,7 +111,7 @@ fn status(
     }
 }
 
-fn selected_device_present(selected: Option<&str>, mut names: impl Iterator<Item = String>) -> bool {
+fn selected_device_present<'a>(selected: Option<&str>, mut names: impl Iterator<Item = &'a str>) -> bool {
     let Some(selected) = selected.map(str::trim).filter(|value| !value.is_empty()) else {
         return true;
     };
@@ -178,7 +178,22 @@ pub fn get_device_loss_guard_status() -> DeviceLossGuardStatus {
     device_loss_guard_for_meeting(&meeting)
 }
 
+// Borrow a single operation's existing observations, never a cross-poll cache.
+pub(super) struct DeviceHealthObservation<'a> {
+    pub(super) devices: &'a AudioDeviceListReport,
+    pub(super) route: &'a VirtualMicRouteContractStatus,
+    pub(super) live: &'a LiveCaptureStatusReport,
+    pub(super) incoming: &'a MeetingSoundCaptureStatus,
+}
+
 pub(super) fn device_loss_guard_for_meeting(meeting: &MeetingSessionStatus) -> DeviceLossGuardStatus {
+    device_loss_guard_for_observation(meeting, None)
+}
+
+pub(super) fn device_loss_guard_for_observation(
+    meeting: &MeetingSessionStatus,
+    observed: Option<DeviceHealthObservation<'_>>,
+) -> DeviceLossGuardStatus {
     if !meeting.has_session
         || meeting.owner_id.as_deref() != Some(APPLICATION_MEETING_OWNER_ID)
     {
@@ -196,10 +211,22 @@ pub(super) fn device_loss_guard_for_meeting(meeting: &MeetingSessionStatus) -> D
     }
 
     let settings = load_settings();
-    let devices = list_audio_devices();
-    let live = live_capture_status();
-    let incoming = meeting_sound_capture_status();
-    let route = get_virtual_mic_route_selection_with_devices(&devices);
+    // The ordinary health poll keeps fresh observations. Explicit support
+    // export already owns these values and must not enumerate/copy them twice.
+    let owned;
+    let DeviceHealthObservation { devices, route, live, incoming } = match observed {
+        Some(observed) => observed,
+        None => {
+            let devices = list_audio_devices();
+            let live = live_capture_status();
+            let incoming = meeting_sound_capture_status();
+            let route = get_virtual_mic_route_selection_with_devices(&devices);
+            owned = (devices, route, live, incoming);
+            DeviceHealthObservation {
+                devices: &owned.0, route: &owned.1, live: &owned.2, incoming: &owned.3,
+            }
+        }
+    };
 
     if !live.stream_active {
         return record_if_needed(status(
@@ -270,7 +297,7 @@ pub(super) fn device_loss_guard_for_meeting(meeting: &MeetingSessionStatus) -> D
     if settings.audio.input_device_id.is_some()
         && !selected_device_present(
             settings.audio.input_device_id.as_deref(),
-            devices.input_devices.iter().map(|device| device.name.clone()),
+            devices.input_devices.iter().map(|device| device.name.as_str()),
         )
     {
         return record_if_needed(status(
@@ -318,7 +345,7 @@ pub(super) fn device_loss_guard_for_meeting(meeting: &MeetingSessionStatus) -> D
     let explicit_meeting_sound_missing = settings.audio.output_device_id.is_some()
         && !selected_device_present(
             settings.audio.output_device_id.as_deref(),
-            devices.output_devices.iter().map(|device| device.name.clone()),
+            devices.output_devices.iter().map(|device| device.name.as_str()),
         );
     if explicit_meeting_sound_missing {
         return record_if_needed(status(
@@ -420,18 +447,18 @@ mod tests {
 
     #[test]
     fn default_device_selection_does_not_require_name_identity() {
-        assert!(selected_device_present(None, Vec::<String>::new().into_iter()));
+        assert!(selected_device_present(None, std::iter::empty::<&str>()));
     }
 
     #[test]
     fn explicit_device_requires_exact_presence() {
         assert!(selected_device_present(
             Some("Mic A"),
-            vec!["Mic A".to_string(), "Mic B".to_string()].into_iter(),
+            ["Mic A", "Mic B"].into_iter(),
         ));
         assert!(!selected_device_present(
             Some("Mic A"),
-            vec!["Mic B".to_string()].into_iter(),
+            ["Mic B"].into_iter(),
         ));
     }
 }
