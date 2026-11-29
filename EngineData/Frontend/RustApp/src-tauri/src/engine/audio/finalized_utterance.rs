@@ -1076,24 +1076,38 @@ fn finalize_current_utterance(state: &mut FinalizedProducerState) -> Result<bool
     }
 
     let captured_samples = state.current_samples.len();
-    let mut source_samples = std::mem::take(&mut state.current_samples);
     // The only permitted truncation is excess *trailing silence* from the
     // bounded finalization overhang, never recognized speech or pre-roll.
-    source_samples.truncate(max_source_samples);
+    state.current_samples.truncate(max_source_samples);
     // Bind provenance to the actual retained WAV samples, excluding any
     // discarded quiet suffix. Verify continuity against the full captured
     // callback range before shortening the endpoint.
     let native_range = state.current_input_start.and_then(|start| {
         (start.checked_add(captured_samples as u64) == Some(state.input_sample_cursor))
-            .then_some((start, start + source_samples.len() as u64))
+            .then_some((start, start + state.current_samples.len() as u64))
     });
     let target_samples = if state.sample_rate_hz == TARGET_SAMPLE_RATE_HZ {
-        source_samples
+        // No resampling: transfer the existing allocation to the ASR queue.
+        std::mem::take(&mut state.current_samples)
     } else {
         let resampler = state.resampler.as_mut()
             .ok_or_else(|| "asr:finalized_resampler_missing".to_string())?;
-        resampler.process(&source_samples)
-            .map_err(|error| format!("asr:finalized_{error}"))?
+        // The FFT produces an independent owned output. Reuse the native
+        // input allocation for ordinary clips instead of reallocating it
+        // every utterance. The existing profile size is a retention hint
+        // only, not a speech limit or a forced segmentation boundary.
+        let result = resampler.process(&state.current_samples)
+            .map_err(|error| format!("asr:finalized_{error}"));
+        let retention_capacity = samples_for_duration(
+            state.sample_rate_hz,
+            state.profile.maximum_segment_duration_ms.saturating_add(state.profile.pre_roll_audio_ms),
+        );
+        if state.current_samples.capacity() > retention_capacity {
+            state.current_samples = Vec::new();
+        } else {
+            state.current_samples.clear();
+        }
+        result?
     };
     if target_samples.is_empty() {
         reset_current_utterance(state);

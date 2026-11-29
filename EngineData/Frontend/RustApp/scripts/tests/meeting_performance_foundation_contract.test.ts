@@ -212,6 +212,9 @@ test("finalization checks only the required signal and clipping evidence before 
   const gate = finalize.indexOf("finalized_speech_rejected(&state.current_samples[..speech_end], state.profile.gate.max_clipping_ratio)");
   const transfer = finalize.indexOf("std::mem::take(&mut state.current_samples)");
   assert.ok(gate >= 0 && gate < transfer);
+  assert.match(finalize, /if state\.sample_rate_hz == TARGET_SAMPLE_RATE_HZ \{[\s\S]*?std::mem::take\(&mut state\.current_samples\)/);
+  assert.match(finalize, /resampler\.process\(&state\.current_samples\)/);
+  assert.match(finalize, /if state\.current_samples\.capacity\(\) > retention_capacity \{[\s\S]*?state\.current_samples = Vec::new\(\);[\s\S]*?else \{[\s\S]*?state\.current_samples\.clear\(\)/);
   assert.doesNotMatch(finalize, /AudioEvidenceReport::from_samples/);
   const check = evidence.slice(evidence.indexOf("pub(super) fn finalized_speech_rejected("), evidence.indexOf("pub(super) fn noise_suppression_threshold("));
   assert.match(check, /safe_sample\(sample\)\.abs\(\)/);

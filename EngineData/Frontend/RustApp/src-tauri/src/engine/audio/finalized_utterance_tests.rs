@@ -207,6 +207,67 @@ fn incoming_lane_segmentation_eviction_and_overflow_are_observable() {
 }
 
 #[test]
+fn finalization_reuses_only_ordinary_resampling_input_and_moves_native_rate_pcm() {
+    let _serial = crate::engine::runtime_state::runtime_test_guard();
+    let sync = FinalizedProducerSync {
+        ingress: RwLock::new(None), transport_loss: AtomicU64::new(0),
+        state: Mutex::new(None), ready: Condvar::new(),
+        callback_lock_observations: AtomicU64::new(0),
+        callback_lock_wait_max_ns: AtomicU64::new(0),
+    };
+    let session = "finalizer-buffer-ownership";
+    reset_finalized_meeting_sequence(session);
+    for rate in [48_000, TARGET_SAMPLE_RATE_HZ] {
+        reset_producer(&sync, session, None, LANE_INCOMING, rate).unwrap();
+        let mut guard = sync.state.lock().unwrap();
+        let state = guard.as_mut().unwrap();
+        let speech = rate as usize / 5;
+        let quiet = rate as usize / 10;
+        for oversized in [false, true] {
+            let cap = if oversized {
+                samples_for_duration(rate, state.profile.maximum_segment_duration_ms
+                    .saturating_add(state.profile.pre_roll_audio_ms)) + 1
+            } else { speech + quiet };
+            // Oversized allocation with a short clip tests release policy,
+            // not a different speech boundary or quality condition.
+            state.current_samples = Vec::with_capacity(cap);
+            state.current_samples.extend((0..speech).map(|i| if i % 2 == 0 { 0.2 } else { -0.2 }));
+            state.current_samples.resize(speech + quiet, 0.0);
+            state.in_utterance = true;
+            state.speech_samples = speech;
+            state.trailing_silence_samples = quiet;
+            state.current_input_start = Some(0);
+            state.input_sample_cursor = (speech + quiet) as u64;
+            let ptr = state.current_samples.as_ptr();
+            let capacity = state.current_samples.capacity();
+            let expected = if rate == TARGET_SAMPLE_RATE_HZ {
+                state.current_samples.clone()
+            } else {
+                finalized_resampler(rate).unwrap().unwrap().process(&state.current_samples).unwrap()
+            };
+            assert!(finalize_current_utterance(state).unwrap());
+            let completed = state.pending.pop_front().unwrap();
+            assert_eq!(completed.frame.samples, expected);
+            assert_eq!(completed.capture_provenance.unwrap().input_end_sample, (speech + quiet) as u64);
+            assert!(state.current_samples.is_empty());
+            if rate == TARGET_SAMPLE_RATE_HZ {
+                assert_eq!(completed.frame.samples.as_ptr(), ptr);
+                assert_eq!(state.current_samples.capacity(), 0);
+            } else if oversized {
+                assert_eq!(state.current_samples.capacity(), 0);
+            } else {
+                assert_eq!(state.current_samples.capacity(), capacity);
+                assert_eq!(state.current_samples.as_ptr(), ptr);
+                assert_ne!(completed.frame.samples.as_ptr(), ptr);
+            }
+        }
+        drop(guard);
+        assert!(clear_producer(&sync));
+    }
+    clear_finalized_meeting_sequence();
+}
+
+#[test]
 fn preroll_bound_resample_and_safe_retention_are_deterministic() {
     let profile = runtime_vad_profile();
     let mut state = FinalizedProducerState {
