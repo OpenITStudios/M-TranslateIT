@@ -62,6 +62,7 @@ use super::playback_runtime::{
 };
 use super::preflight::{
     blocked_result, build_preflight, build_preflight_with_route, status_from_report, status_for_report,
+    required_resource_failure,
 };
 use super::session_state::{
     clear_all_start_preflight, clear_incoming_status, clear_outbound_status,
@@ -195,7 +196,8 @@ fn rollback_starting_meeting_resources(
     let playback = stop_meeting_playback_runtime(generation);
     // Preserve the old session's sequence identity until scoped temp-file
     // cleanup and all CPU/consumer owners confirm release.
-    let suppression_ok = clear_self_output_suppression_for_session(session_id);
+    // Keep suppression ownership while incoming capture exit is uncertain.
+    let suppression_ok = sound.ok && clear_self_output_suppression_for_session(session_id);
     let transcript_ok = clear_committed_turns_for_session(session_id);
     // A failed bounded consumer Stop still owns its thread and may be
     // writing a temporary ASR WAV. Do not sweep a file before its writer
@@ -474,6 +476,21 @@ fn start_meeting_impl(original_requested: bool) -> MeetingSessionActionResult {
                     status: status_for_report(current),
                 };
             }
+            if let Some(reason) = required_resource_failure(
+                snapshot.generation, &snapshot.session_id, original_requested, false,
+            ) {
+                let mut status = status_for_report(current);
+                status.blocker = "meeting_session:required_resource_failed".into();
+                status.note = format!("Required Meeting resource unavailable: {reason}. Stop the Meeting before restarting.");
+                status.outbound.stage = "attention_needed".into();
+                status.outbound.last_stage_ok = false;
+                status.outbound.blocker = reason.into();
+                status.outbound.note = status.note.clone();
+                return MeetingSessionActionResult {
+                    ok: false, state: "required_resource_failed".into(),
+                    message: status.note.clone(), status,
+                };
+            }
             return MeetingSessionActionResult {
                 ok: true,
                 state: "already_live".to_string(),
@@ -723,6 +740,12 @@ fn start_meeting_impl(original_requested: bool) -> MeetingSessionActionResult {
             return blocked_result(rollback_completion_state(),
                 format!("Original Microphone could not start: {blocker}"));
         }
+        if let Some(reason) = required_resource_failure(generation, &session_id, true, true) {
+            let _ = revoke_runtime_session_authority(generation, "Original Meeting lost a required resource before Live.");
+            let _ = rollback_starting_meeting_resources(generation, &session_id);
+            return blocked_result(rollback_completion_state(),
+                format!("Original Microphone could not enter Live: {reason}."));
+        }
         let committed = commit_application_meeting_session_live(
             generation, true,
             "Original microphone capture and native virtual output are active. AI was not required.",
@@ -864,6 +887,12 @@ fn start_meeting_impl(original_requested: bool) -> MeetingSessionActionResult {
                 helper_cleanup, consumer_cleanup
             ),
         );
+    }
+    if let Some(reason) = required_resource_failure(generation, &session_id, false, true) {
+        let _ = revoke_runtime_session_authority(generation, "Translation lost a required resource before Live.");
+        let _ = rollback_starting_meeting_resources(generation, &session_id);
+        return blocked_result(rollback_completion_state(),
+            format!("Translation could not enter Live: {reason}."));
     }
     remember_start_preflight(generation, prepared_preflight.clone());
 
@@ -1155,7 +1184,8 @@ pub(super) fn stop_meeting_translation_impl() -> MeetingSessionActionResult {
     let incoming_cleanup = stop_consumer_after_capture(incoming_capture_stop.ok,
         || stop_meeting_incoming_consumer(&session_id));
 
-    let suppression_cleanup_ok = clear_self_output_suppression_for_session(&session_id);
+    let suppression_cleanup_ok = incoming_capture_stop.ok
+        && clear_self_output_suppression_for_session(&session_id);
     // Keep the original session's file identity through failed Stop.
     let transcript_cleanup_ok = clear_transcript_only_after_retention(
         transcript_retained_for_review,

@@ -105,6 +105,16 @@ test("Quick Access distinguishes first Stop from recovery without changing nativ
   assert.match(quickAccess, /stop_meeting/);
 });
 
+test("required owner checks guard both Live commits and duplicate Start", () => {
+  assert.match(rustPreflight, /fn required_resource_failure\([\s\S]*?require_verified && health\.is_none\(\)/);
+  assert.match(rustPreflight, /required_resource_failure\(snapshot\.generation, &snapshot\.session_id,[\s\S]*?false\)/);
+  assert.match(rustLifecycle, /required_resource_failure\(generation, &session_id, true, true\)[\s\S]*?rollback_starting_meeting_resources[\s\S]*?commit_application_meeting_session_live/);
+  assert.match(rustLifecycle, /required_resource_failure\(generation, &session_id, false, true\)[\s\S]*?rollback_starting_meeting_resources[\s\S]*?commit_application_meeting_session_live/);
+  assert.match(rustLifecycle, /required_resource_failure\(\s*snapshot\.generation, &snapshot\.session_id, original_requested, false,[\s\S]*?ok: false, state: "required_resource_failed"/);
+  assert.match(rustLifecycle, /let suppression_ok = sound\.ok && clear_self_output_suppression_for_session/);
+  assert.match(rustLifecycle, /let suppression_cleanup_ok = incoming_capture_stop\.ok\s*&& clear_self_output_suppression_for_session/);
+});
+
 test("Rust preserves no-session cleanup until Stop succeeds and blocks Start meanwhile", () => {
   assert.match(rustLifecycle, /STOP_CLEANUP_PENDING\.store\(true, Ordering::Release\)/);
   assert.match(rustLifecycle, /STOP_CLEANUP_PENDING\.store\(false, Ordering::Release\)/);

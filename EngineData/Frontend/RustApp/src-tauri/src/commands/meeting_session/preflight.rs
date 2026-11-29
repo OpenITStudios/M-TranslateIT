@@ -222,23 +222,30 @@ fn required_live_resource_failure(snapshot: &crate::engine::runtime_state::Runti
     }
     let _stable = super::lifecycle::try_settings_mutation_guard().ok()?;
     if !super::generation_is_live(snapshot.generation) { return None; }
-    let generation = snapshot.generation;
-    let session_id = snapshot.session_id.as_str();
-    if crate::engine::audio::live_capture::meeting_capture_owner_healthy(session_id) == Some(false) {
+    required_resource_failure(snapshot.generation, &snapshot.session_id,
+        original_voice_pcm::is_original_active(snapshot.generation), false)
+}
+
+// Caller owns the existing lifecycle gate. Start requires verified owners;
+// routine Live observations do not turn temporary lock contention into faults.
+pub(super) fn required_resource_failure(
+    generation: u64, session_id: &str, original: bool, require_verified: bool,
+) -> Option<&'static str> {
+    let failed = |health: Option<bool>| health == Some(false) || (require_verified && health.is_none());
+    if failed(crate::engine::audio::live_capture::meeting_capture_owner_healthy(session_id)) {
         return Some("live_capture:required_owner_failed");
     }
-    let original = original_voice_pcm::is_original_active(generation);
     if original {
-        return (crate::engine::audio::meeting_output::original_voice_output_healthy(generation) == Some(false))
+        return failed(crate::engine::audio::meeting_output::original_voice_output_healthy(generation))
             .then_some("original_voice:required_owner_failed");
     }
-    if crate::engine::audio::finalized_utterance::finalized_outbound_owner_healthy(session_id, generation) == Some(false) {
+    if failed(crate::engine::audio::finalized_utterance::finalized_outbound_owner_healthy(session_id, generation)) {
         return Some("silero:required_owner_failed");
     }
-    if super::consumer_runtime::outbound_consumer_healthy(generation, session_id) == Some(false) {
+    if failed(super::consumer_runtime::outbound_consumer_healthy(generation, session_id)) {
         return Some("meeting_outbound:required_owner_failed");
     }
-    if super::playback_runtime::playback_owner_healthy(generation, session_id) == Some(false) {
+    if failed(super::playback_runtime::playback_owner_healthy(generation, session_id)) {
         return Some("meeting_playback:required_owner_failed");
     }
     None
