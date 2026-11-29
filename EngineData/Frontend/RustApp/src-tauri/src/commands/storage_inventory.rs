@@ -1,4 +1,4 @@
-//! Read-only inventory of owned TranslateIT data roots. No deletion or mutation.
+//! Read-only inventory and explicit open-folder action for owned TranslateIT data. No deletion or mutation.
 use std::fs;
 use std::path::{Path, PathBuf};
 use serde::Serialize;
@@ -23,7 +23,20 @@ pub struct StorageInventory {
 
 const MAX_VISITS: usize = 250_000;
 
-fn measure(name: &'static str, root: &Path, excluded: Option<&Path>) -> StorageCategory {
+fn linked(metadata: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if metadata.file_attributes() & 0x400 != 0 { return true; }
+    }
+    metadata.file_type().is_symlink()
+}
+
+fn unknown(name: &'static str, note: &str) -> StorageCategory {
+    StorageCategory { name, bytes: None, files: 0, directories: 0, complete: false, note: note.into() }
+}
+
+fn measure(name: &'static str, root: &Path, excluded: &[&Path]) -> StorageCategory {
     let mut result = StorageCategory {
         name, bytes: Some(0), files: 0, directories: 0, complete: true, note: String::new(),
     };
@@ -33,7 +46,7 @@ fn measure(name: &'static str, root: &Path, excluded: Option<&Path>) -> StorageC
     // In particular, canonicalizing a symlink root would otherwise bless its
     // external target as the new ownership boundary.
     match fs::symlink_metadata(root) {
-        Ok(metadata) if metadata.file_type().is_symlink() => {
+        Ok(metadata) if linked(&metadata) => {
             result.complete = false;
             result.bytes = None;
             result.note = "Storage root is linked; ownership could not be verified.".into();
@@ -63,7 +76,7 @@ fn measure(name: &'static str, root: &Path, excluded: Option<&Path>) -> StorageC
     // If a directory changes while scanning, prefer an unknown total over a false zero.
     while let Some(path) = stack.pop() {
         // Exclude an entire owned subtree before opening or counting it.
-        if excluded.is_some_and(|excluded| path == excluded) { continue; }
+        if excluded.iter().any(|excluded| path.as_path() == *excluded) { continue; }
         visited += 1;
         if visited > MAX_VISITS {
             result.complete = false;
@@ -90,7 +103,7 @@ fn measure(name: &'static str, root: &Path, excluded: Option<&Path>) -> StorageC
             result.note = "A path changed or escaped the storage root; total is unknown.".into();
             continue;
         }
-        if metadata.file_type().is_symlink() {
+        if linked(&metadata) {
             result.complete = false;
             result.note = "Linked entries were skipped; total is unknown.".into();
         } else if metadata.is_file() {
@@ -126,27 +139,103 @@ fn measure(name: &'static str, root: &Path, excluded: Option<&Path>) -> StorageC
     result
 }
 
-#[tauri::command]
-pub fn get_storage_inventory() -> StorageInventory {
-    let paths = ProjectPaths::discover();
-    let saved = PathBuf::from(paths.user_saved_dir);
-    let cache = PathBuf::from(paths.user_cache_dir);
-    let sessions = saved.join("Transcripts").join("Sessions");
+// Inspect every component inside the established app data root before
+// measuring a nested category. Never bless a linked parent as an owned root.
+fn owned_directory(base: &Path, root: &Path) -> Result<bool, &'static str> {
+    let relative = root.strip_prefix(base).map_err(|_| "Storage path is outside the app data root.")?;
+    let mut path = base.to_path_buf();
+    let check = |path: &Path| match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_dir() && !linked(&meta) => Ok(true),
+        Ok(_) => Err("Storage directory is linked or not a directory."),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(_) => Err("Storage directory could not be verified."),
+    };
+    if !check(&path)? { return Ok(false); }
+    for component in relative.components() {
+        if !matches!(component, std::path::Component::Normal(_)) {
+            return Err("Invalid storage directory.");
+        }
+        path.push(component);
+        if !check(&path)? { return Ok(false); }
+    }
+    Ok(true)
+}
+
+fn measure_owned(name: &'static str, base: &Path, root: &Path, excluded: &[&Path]) -> StorageCategory {
+    match owned_directory(base, root) {
+        Ok(true) => measure(name, root, excluded),
+        Ok(false) => StorageCategory { name, bytes: Some(0), files: 0, directories: 0, complete: true, note: String::new() },
+        Err(note) => unknown(name, note),
+    }
+}
+
+fn combine(name: &'static str, a: StorageCategory, b: StorageCategory) -> StorageCategory {
+    let bytes = a.bytes.zip(b.bytes).and_then(|(a, b)| a.checked_add(b));
+    let complete = a.complete && b.complete && bytes.is_some();
+    StorageCategory {
+        name, bytes: if complete { bytes } else { None },
+        files: a.files.saturating_add(b.files), directories: a.directories.saturating_add(b.directories),
+        complete, note: if complete { String::new() } else { "Some storage could not be measured.".into() },
+    }
+}
+
+fn inventory_at(base: &Path, saved: &Path, cache: &Path) -> StorageInventory {
+    let meetings = saved.join("Transcripts");
+    let voices = saved.join("VoiceLab");
+    let selected = voices.join("MyVoice");
+    let voice_workspace = cache.join("VoiceLab");
     let categories = vec![
-        measure("Meeting Transcripts", &sessions, None),
-        measure("Other Saved Data (includes exports)", &saved, Some(&sessions)),
-        measure("Cache Data", &cache, None),
+        measure_owned("Meetings", base, &meetings, &[]),
+        combine("Voice Models",
+            measure_owned("Voice Models", base, &voices, &[selected.as_path()]),
+            measure_owned("Voice Models", base, &voice_workspace, &[])),
+        // The selected actor workspace can be a built-in selection.
+        // Shipped assets and external copies are outside these measured roots.
+        combine("Other Saved Data",
+            measure_owned("Other Saved Data", base, saved, &[meetings.as_path(), voices.as_path()]),
+            measure_owned("Other Saved Data", base, &selected, &[])),
     ];
-    // Categories do not overlap. Unknown sizes must not be included in totals.
     let ok = categories.iter().all(|category| category.complete);
     StorageInventory {
         ok, categories,
-        message: if ok {
-            "Read-only inventory of non-overlapping categories; no files were modified.".into()
-        } else {
-            "Storage inventory is incomplete. Unknown sizes are not reported as zero.".into()
-        },
+        message: if ok { "Measured local data only.".into() }
+            else { "Storage inventory is incomplete. Unknown sizes are not reported as zero.".into() },
     }
+}
+
+#[tauri::command]
+pub fn get_storage_inventory() -> StorageInventory {
+    let paths = ProjectPaths::discover();
+    if !paths.packaged_context_initialized && !paths.development_root_verified {
+        return StorageInventory { ok: false, categories: vec![], message: "Local storage root could not be verified.".into() };
+    }
+    inventory_at(Path::new(&paths.user_data_root), Path::new(&paths.user_saved_dir), Path::new(&paths.user_cache_dir))
+}
+
+#[derive(Serialize)]
+pub struct StorageFolderResult {
+    pub ok: bool,
+    pub message: String,
+}
+
+#[tauri::command]
+pub fn open_storage_folder() -> StorageFolderResult {
+    let paths = ProjectPaths::discover();
+    let root = Path::new(&paths.user_data_root);
+    let result = |ok, message: &str| StorageFolderResult { ok, message: message.into() };
+    if (!paths.packaged_context_initialized && !paths.development_root_verified)
+        || !root.is_absolute() || !matches!(owned_directory(root, root), Ok(true)) {
+        return result(false, "Local storage folder is unavailable or could not be verified.");
+    }
+    #[cfg(windows)]
+    {
+        match std::process::Command::new("explorer.exe").arg(root).spawn() {
+            Ok(_) => result(true, "Windows was asked to open the local storage folder."),
+            Err(_) => result(false, "Windows could not open the local storage folder."),
+        }
+    }
+    #[cfg(not(windows))]
+    result(false, "Open Folder is available on Windows.")
 }
 
 #[cfg(test)]
@@ -155,7 +244,7 @@ mod tests {
     #[test]
     fn missing_root_is_empty() {
         let path = std::env::temp_dir().join(format!("translateit-missing-inventory-{}", std::process::id()));
-        let result = measure("missing", &path, None);
+        let result = measure("missing", &path, &[]);
         assert!(result.complete);
         assert_eq!(result.bytes, Some(0));
     }
@@ -163,7 +252,7 @@ mod tests {
     fn excluded_root_is_not_counted() {
         let path = std::env::temp_dir().join(format!("translateit-excluded-inventory-{}", std::process::id()));
         fs::write(&path, b"abc").unwrap();
-        let result = measure("excluded", &path, Some(&path));
+        let result = measure("excluded", &path, &[path.as_path()]);
         assert!(result.complete);
         assert_eq!(result.bytes, Some(0));
         let _ = fs::remove_file(path);
@@ -175,7 +264,7 @@ mod tests {
         fs::create_dir_all(&excluded).unwrap();
         fs::write(excluded.join("transcript.txt"), b"12345").unwrap();
         fs::write(root.join("other.txt"), b"abc").unwrap();
-        let result = measure("other", &root, Some(&excluded));
+        let result = measure("other", &root, &[excluded.as_path()]);
         assert!(result.complete);
         assert_eq!(result.files, 1);
         assert_eq!(result.bytes, Some(3));
@@ -187,7 +276,7 @@ mod tests {
         use std::os::unix::fs::symlink;
         let root = std::env::temp_dir().join(format!("translateit-inventory-root-link-{}", std::process::id()));
         symlink(std::env::temp_dir(), &root).unwrap();
-        let result = measure("linked-root", &root, None);
+        let result = measure("linked-root", &root, &[]);
         assert!(!result.complete);
         assert_eq!(result.bytes, None);
         let _ = fs::remove_file(root);
@@ -199,16 +288,55 @@ mod tests {
         let root = std::env::temp_dir().join(format!("translateit-inventory-link-{}", std::process::id()));
         fs::create_dir_all(&root).unwrap();
         symlink(std::env::temp_dir(), root.join("outside")).unwrap();
-        let result = measure("linked", &root, None);
+        let result = measure("linked", &root, &[]);
         assert!(!result.complete);
         assert_eq!(result.bytes, None);
         let _ = fs::remove_dir_all(root);
     }
     #[test]
+    fn inventory_partitions_owned_data_without_counting_cache_as_disposable() {
+        let root = std::env::temp_dir().join(format!("translateit-inventory-partitions-{}", std::process::id()));
+        let saved = root.join("SavedProject");
+        let cache = root.join("CacheData");
+        for (path, bytes) in [
+            ("SavedProject/Transcripts/Sessions/meeting_a/turn.json", 3),
+            ("SavedProject/Transcripts/Exports/meeting_a/Transcript_1.html", 5),
+            ("SavedProject/VoiceLab/VoiceVersions/v/model", 7),
+            ("SavedProject/VoiceLab/MyVoice/current", 11),
+            ("SavedProject/settings.json", 13),
+            ("CacheData/VoiceLab/Takes/take.wav", 17),
+            ("CacheData/other-cache", 19),
+        ] {
+            let file = root.join(path);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, vec![0_u8; bytes]).unwrap();
+        }
+        let report = inventory_at(&root, &saved, &cache);
+        assert!(report.ok);
+        assert_eq!(report.categories.iter().map(|c| (c.name, c.bytes)).collect::<Vec<_>>(),
+            vec![("Meetings", Some(8)), ("Voice Models", Some(24)), ("Other Saved Data", Some(24))]);
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[cfg(unix)]
+    #[test]
+    fn nested_category_does_not_trust_a_linked_parent() {
+        use std::os::unix::fs::symlink;
+        let root = std::env::temp_dir().join(format!("translateit-inventory-parent-{}", std::process::id()));
+        let outside = root.join("outside");
+        fs::create_dir_all(outside.join("Transcripts")).unwrap();
+        fs::write(outside.join("Transcripts").join("private"), b"outside").unwrap();
+        symlink(&outside, root.join("SavedProject")).unwrap();
+        let report = inventory_at(&root, &root.join("SavedProject"), &root.join("CacheData"));
+        assert!(!report.ok);
+        assert_eq!(report.categories[0].bytes, None);
+        assert_eq!(report.categories[1].bytes, None);
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
     fn regular_file_is_counted() {
         let path = std::env::temp_dir().join(format!("translateit-inventory-file-{}", std::process::id()));
         fs::write(&path, b"abc").unwrap();
-        let result = measure("file", &path, None);
+        let result = measure("file", &path, &[]);
         assert!(result.complete);
         assert_eq!(result.bytes, Some(3));
         let _ = fs::remove_file(path);

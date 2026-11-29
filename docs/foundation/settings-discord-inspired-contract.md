@@ -32,7 +32,10 @@ Current source groups device selection and Virtual Microphone in a single Device
 - Do not bind Start/Stop Meeting by default. Global shortcut registration and conflict handling require explicit native support.
 - Never intercept OS-reserved combinations.
 
-## Saved Data (proposed)
+## Saved Data (partially source-authored)
+
+Data now shows measured Meetings and Voice Models, remaining saved bytes when present, a separate unavailable Cache cleanup control and an explicit Open Folder action for the verified app data root. VoiceLab creation/recovery data is not treated as disposable; selected voice workspace is separated from personal model sizes. Selective deletion remains pending; no destructive controls are exposed here until their owner can verify eligibility and scope. Native verification remains NOT_EXECUTED.
+
 - Show real on-disk sizes only when backend supplies verified data.
 - Distinguish transcripts, export files, cache, diagnostics and settings.
 - Per-channel HTML export and delete stay in channel Menu; bulk actions are separate.

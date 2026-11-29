@@ -496,6 +496,13 @@ export const runtimeApi = {
     );
   },
 
+  async openStorageFolder(): Promise<SavedMeetingActionResult> {
+    return invokeOr<SavedMeetingActionResult>(
+      "open_storage_folder", undefined,
+      { ok: false, message: "Local storage folder could not be opened." },
+    );
+  },
+
   async listSavedMeetingTranscripts(): Promise<SavedMeetingSessions> {
     return invokeOr<SavedMeetingSessions>(
       "list_saved_meeting_transcripts", undefined,

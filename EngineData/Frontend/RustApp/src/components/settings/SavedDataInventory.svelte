@@ -1,9 +1,29 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { Database, FolderOpen, HardDrive, RefreshCw } from "@lucide/svelte";
   import { runtimeApi, type StorageInventory } from "../../app/bridge/runtimeApi";
 
   let report = $state<StorageInventory | null>(null);
   let loading = $state(false);
+  let opening = $state(false);
+  let folderMessage = $state("");
+  const meetings = $derived(report?.categories.find(category => category.name === "Meetings"));
+  const voices = $derived(report?.categories.find(category => category.name === "Voice Models"));
+  const other = $derived(report?.categories.find(category => category.name === "Other Saved Data"));
+
+  async function openFolder(): Promise<void> {
+    if (opening) return;
+    opening = true;
+    folderMessage = "";
+    try {
+      const result = await runtimeApi.openStorageFolder();
+      if (mounted) folderMessage = result.message;
+    } catch {
+      if (mounted) folderMessage = "Local storage folder could not be opened.";
+    } finally {
+      if (mounted) opening = false;
+    }
+  }
   let mounted = true;
 
   async function refresh(): Promise<void> {
@@ -20,7 +40,7 @@
   }
 
   function sizeLabel(bytes: number | null): string {
-    if (bytes === null || !Number.isFinite(bytes) || bytes < 0) return "Unknown";
+    if (bytes === null || !Number.isFinite(bytes) || bytes < 0) return "Unavailable";
     if (bytes < 1024) return `${bytes} B`;
     const units = ["KB", "MB", "GB", "TB"];
     let value = bytes / 1024;
@@ -36,39 +56,66 @@
   });
 </script>
 
-<section class="ti-panel overflow-hidden" aria-label="Saved Data storage inventory">
-  <header class="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--ti-border)] bg-[var(--ti-surface-soft)] px-5 py-4">
-    <div>
-      <h3 class="m-0 text-[16px] font-semibold">Storage overview</h3>
-      <p class="mb-0 mt-1 text-[13px] leading-5 text-[var(--ti-text-muted)]">Read-only storage overview. No files are changed or deleted.</p>
-    </div>
-    <button type="button" class="ti-button ti-button-secondary min-h-9 px-3 text-[12px]" disabled={loading} onclick={() => void refresh()}>
-      {loading ? "Checking..." : "Refresh storage"}
+<section class="ti-panel ti-settings-panel" aria-labelledby="storage-heading" aria-busy={loading}>
+  <header class="ti-settings-panel-head">
+    <h3 id="storage-heading" class="ti-settings-panel-title"><HardDrive size={18} strokeWidth={1.8} aria-hidden="true"/> Storage</h3>
+    <button type="button" class="ti-button ti-button-secondary" disabled={loading} onclick={() => void refresh()}>
+      <RefreshCw size={16} strokeWidth={1.8} aria-hidden="true"/> {loading ? "Checking..." : "Refresh"}
     </button>
   </header>
-  {#if report?.categories.length}
-    <dl class="divide-y divide-[var(--ti-border)]">
-      {#each report.categories as category (category.name)}
-        <div class="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
-          <div class="min-w-0">
-            <dt class="text-[13px] font-semibold">{category.name}</dt>
-            <dd class="m-0 mt-1 text-[12px] text-[var(--ti-text-muted)]">
-              {category.complete ? `${category.files} files` : "Scan incomplete"}
-              {#if category.note} · {category.note}{/if}
-            </dd>
-          </div>
-          <span class="text-[14px] font-semibold tabular-nums" aria-label={`${category.name} size ${sizeLabel(category.bytes)}`}>
-            {sizeLabel(category.bytes)}
-          </span>
+  <div class="ti-settings-panel-body">
+    {#each [{ name: "Meetings", description: "Local transcripts and exports.", category: meetings },
+      { name: "Voice Models", description: "Personal voices, recordings and creation data.", category: voices }] as row, index (row.name)}
+      <div class:ti-settings-group-separator={index > 0} class="flex flex-wrap items-center justify-between gap-3">
+        <div class="min-w-0">
+          <h4 class="m-0 text-[14px] font-semibold">{row.name}</h4>
+          <p class="m-0 mt-1 text-[13px] text-[var(--ti-text-muted)]">{row.description}</p>
         </div>
-      {/each}
-    </dl>
-  {:else}
-    <p class="m-0 px-5 py-4 text-[13px] text-[var(--ti-text-muted)]" role="status">
-      {loading ? "Checking storage..." : report?.message ?? "Storage information is not yet available."}
-    </p>
-  {/if}
-  {#if report}
-    <p class="m-0 border-t border-[var(--ti-border)] px-5 py-3 text-[12px] text-[var(--ti-text-muted)]" role="status">{report.message}</p>
-  {/if}
+        <span class="text-[14px] font-semibold tabular-nums">{loading ? "Checking..." : sizeLabel(row.category?.bytes ?? null)}</span>
+      </div>
+    {/each}
+    {#if other && (!other.complete || (other.bytes ?? 0) > 0)}
+      <div class="ti-settings-group-separator flex flex-wrap items-center justify-between gap-3">
+        <div class="min-w-0">
+          <h4 class="m-0 text-[14px] font-semibold">Other Saved Data</h4>
+          <p class="m-0 mt-1 text-[13px] text-[var(--ti-text-muted)]">Local settings and current voice workspace.</p>
+        </div>
+        <span class="text-[14px] font-semibold tabular-nums">{loading ? "Checking..." : sizeLabel(other.bytes)}</span>
+      </div>
+    {/if}
+    {#if report && !report.ok && !loading}
+      <p class="m-0 text-[13px] text-[var(--ti-warning)]" role="status">{report.message}</p>
+    {/if}
+  </div>
+</section>
+
+<section class="ti-panel ti-settings-panel" aria-labelledby="cache-heading">
+  <header class="ti-settings-panel-head">
+    <h3 id="cache-heading" class="ti-settings-panel-title"><Database size={18} strokeWidth={1.8} aria-hidden="true"/> Cache</h3>
+  </header>
+  <div class="ti-settings-panel-body">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div class="min-w-0">
+        <h4 class="m-0 text-[14px] font-semibold">Temporary Files</h4>
+        <p id="cache-safety-note" class="m-0 mt-1 text-[13px] text-[var(--ti-text-muted)]">Safe cleanup is unavailable; cached data may be needed for recovery.</p>
+      </div>
+      <div class="flex flex-wrap items-center gap-3">
+        <span class="text-[14px] font-semibold">Unavailable</span>
+        <button type="button" class="ti-button ti-button-secondary" disabled aria-describedby="cache-safety-note">Clear</button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="ti-panel ti-settings-panel" aria-labelledby="data-location-heading">
+  <header class="ti-settings-panel-head">
+    <h3 id="data-location-heading" class="ti-settings-panel-title"><FolderOpen size={18} strokeWidth={1.8} aria-hidden="true"/> Data Location</h3>
+  </header>
+  <div class="ti-settings-panel-body">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <p class="m-0 text-[13px] text-[var(--ti-text-muted)]">Local storage folder.</p>
+      <button type="button" class="ti-button ti-button-secondary" disabled={opening} onclick={() => void openFolder()}>{opening ? "Opening..." : "Open Folder"}</button>
+    </div>
+    {#if folderMessage}<p class="m-0 text-[13px] text-[var(--ti-text-muted)]" role="status">{folderMessage}</p>{/if}
+  </div>
 </section>
