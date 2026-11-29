@@ -210,6 +210,14 @@ pub(super) fn device_loss_guard_for_observation(
         ));
     }
 
+    // Capture may legitimately be absent while Start/Stop owns the lifecycle.
+    // A revoked generation (including suspend/resume) is also not a Live device observation.
+    if meeting.lifecycle != "live" || !meeting.authority_active {
+        clear_capture_progress();
+        return status("observing", true, false, false, false, "", "",
+            "Meeting is transitioning. Device-loss checks do not classify transitional resource state.");
+    }
+
     let settings = load_settings();
     // The ordinary health poll keeps fresh observations. Explicit support
     // export already owns these values and must not enumerate/copy them twice.
@@ -228,6 +236,17 @@ pub(super) fn device_loss_guard_for_observation(
         }
     };
 
+    // Enumeration and capture reads are not transactional with Meeting status.
+    // Never attribute another owner's capture receipt to this Meeting.
+    if live.blocker == "live_capture:state_lock_failed"
+        || (live.session_id.is_some()
+            && (live.session_id != meeting.session_id
+                || live.owner_id.as_deref() != Some(APPLICATION_MEETING_OWNER_ID)))
+    {
+        return status("unverified", false, false, false, false, "microphone",
+            "device_loss:microphone_observation_unverified",
+            "Microphone ownership could not be confirmed for this Meeting. Check again.");
+    }
     if !live.stream_active {
         return record_if_needed(status(
             "required_device_lost",
@@ -260,7 +279,7 @@ pub(super) fn device_loss_guard_for_observation(
             ),
             Err(_) => {
                 return record_if_needed(status(
-                    "unverified", false, true, true, false, "microphone",
+                    "unverified", false, true, false, false, "microphone",
                     "device_loss:microphone_progress_unavailable",
                     "Microphone callback progress could not be inspected safely.",
                 ));
@@ -275,7 +294,7 @@ pub(super) fn device_loss_guard_for_observation(
         }
     } else {
         return record_if_needed(status(
-            "unverified", false, true, true, false, "microphone",
+            "unverified", false, true, false, false, "microphone",
             "device_loss:microphone_progress_identity_missing",
             "Active microphone capture is missing its session/start identity.",
         ));
@@ -334,11 +353,12 @@ pub(super) fn device_loss_guard_for_observation(
                 "virtual_microphone", "device_loss:original_output_callback_failed",
                 "Original Microphone output reported a native stream failure. Stop Microphone to recover; no alternate audio source was selected.",
             )),
-            None => return record_if_needed(status(
-                "unverified", false, true, true, false,
+            // None is an unavailable nonblocking observation, not a failed stream.
+            None => return status(
+                "unverified", false, false, false, false,
                 "virtual_microphone", "device_loss:original_output_unverified",
-                "Original Microphone output cannot be verified. Stop Microphone before attempting recovery.",
-            )),
+                "Original Microphone output status is not confirmed yet. Check again.",
+            ),
         }
     }
 
@@ -360,7 +380,9 @@ pub(super) fn device_loss_guard_for_observation(
         ));
     }
 
-    let incoming_issue = incoming.stream_active.then(|| capture_issue_status(
+    let incoming_issue = (incoming.stream_active
+        && incoming.session_id == meeting.session_id
+        && meeting.session_id.is_some()).then(|| capture_issue_status(
         true, incoming.callback_error_count, incoming.pcm_drop_count, &incoming.blocker,
     )).flatten();
     if let Some(issue) = incoming_issue.as_ref().filter(|issue| issue.state != "capture_degraded") {

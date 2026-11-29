@@ -9,6 +9,17 @@ test("device-loss guard never changes device selection or starts recovery automa
   assert.match(guard, /will not silently switch/i);
 });
 
+test("device health ignores transitional authority, foreign capture and temporary Original contention", () => {
+  const read = guard.slice(guard.indexOf("pub(super) fn device_loss_guard_for_observation("));
+  const transition = read.indexOf('if meeting.lifecycle != "live" || !meeting.authority_active');
+  const enumerate = read.indexOf("let settings = load_settings()");
+  assert.ok(transition >= 0 && transition < enumerate);
+  const foreign = read.indexOf("live.session_id != meeting.session_id");
+  assert.ok(foreign >= 0 && foreign < read.indexOf("if !live.stream_active"));
+  assert.match(read, /None => return status\(\s*"unverified", false, false, false, false,\s*"virtual_microphone", "device_loss:original_output_unverified"/);
+  assert.match(read, /incoming\.stream_active\s*&& incoming\.session_id == meeting\.session_id\s*&& meeting\.session_id\.is_some\(\)/);
+});
+
 test("required and optional audio losses remain semantically separate", () => {
   assert.match(guard, /required_device_lost/);
   assert.match(guard, /optional_device_lost/);
