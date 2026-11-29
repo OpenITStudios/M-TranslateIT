@@ -141,6 +141,35 @@ struct TrainingLineage {
     dataset_snapshot_id: String,
 }
 
+/// Read the existing immutable lineage once per management page. Unknown
+/// or interrupted metadata protects versions instead of guessing references.
+pub(super) fn lineage_actor_ids(base: &std::path::Path, storage: &VoiceLabStoragePaths)
+    -> Result<std::collections::HashSet<String>, String>
+{
+    use crate::commands::storage_inventory::{linked, owned_directory};
+    let root = storage.saved_root.join("TrainingLineage");
+    let mut ids = std::collections::HashSet::new();
+    if !owned_directory(base, &root)? { return Ok(ids); }
+    for (index, entry) in fs::read_dir(&root).map_err(|_| "Training lineage is unavailable.")?.enumerate() {
+        if index >= 4096 { return Err("Training lineage limit reached · Protected".into()); }
+        let entry = entry.map_err(|_| "Training lineage is unavailable.")?;
+        let name = entry.file_name();
+        let id = name.to_str().and_then(|name| name.strip_suffix(".json"))
+            .filter(|id| valid_id(id)).ok_or("Training lineage needs recovery · Protected")?;
+        let meta = fs::symlink_metadata(entry.path()).map_err(|_| "Training lineage is unavailable.")?;
+        if linked(&meta) || !meta.is_file() { return Err("Training lineage is untrusted · Protected".into()); }
+        let bytes = read_regular_bounded(&entry.path(), 512 * 1024)?;
+        if hash_bytes(&bytes) != id { return Err("Training lineage is unverified · Protected".into()); }
+        let lineage: TrainingLineage = serde_json::from_slice(&bytes).map_err(|_| "Training lineage is invalid.")?;
+        if lineage.schema_version != 1 || lineage.engine_revision != VOICE_ACTOR_ENGINE_REVISION
+            || !valid_id(&lineage.actor_version_id) || !valid_id(&lineage.dataset_snapshot_id) {
+            return Err("Training lineage is invalid · Protected".into());
+        }
+        ids.insert(lineage.actor_version_id);
+    }
+    Ok(ids)
+}
+
 /// Executed after human approval gates but before actor promotion. This record
 /// ties the content-hashed reviewed candidate to its frozen training dataset.
 /// An older build without a snapshot stays an explicitly unlinked legacy build.

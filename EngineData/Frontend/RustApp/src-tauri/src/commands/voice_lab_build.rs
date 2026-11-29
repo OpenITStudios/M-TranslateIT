@@ -645,6 +645,57 @@ pub fn select_stored_personal_voice() -> VoiceLabBuildActionResult {
     }
 }
 
+
+fn managed_voice_busy() -> bool {
+    meeting_blocks_voice_change() || voice_lab_build_blocks_meeting() || voice_backup_active()
+        || super::voice_lab_recording::voice_lab_recording_blocks_app_exit()
+        || super::voice_lab_preview::quick_voice_preview_active()
+}
+
+fn managed_voice_paths() -> Result<(PathBuf, VoiceLabStoragePaths), String> {
+    let paths = ProjectPaths::discover();
+    if !paths.packaged_context_initialized && !paths.development_root_verified {
+        return Err("Local voice storage root could not be verified.".into());
+    }
+    Ok((PathBuf::from(&paths.user_data_root), VoiceLabStoragePaths::from_project_paths(&paths)))
+}
+
+#[tauri::command]
+pub async fn list_managed_voice_models(after: Option<String>, version_id: Option<String>)
+    -> crate::commands::storage_inventory::ManagedStoragePage
+{
+    use crate::commands::storage_inventory::ManagedStoragePage;
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let (base, storage) = managed_voice_paths()?;
+        let busy = managed_voice_busy();
+        super::voice_lab::managed_voice_page(&base, &storage, after.as_deref(), version_id.as_deref(), busy)
+    }).await;
+    match result {
+        Ok(Ok(page)) => page,
+        Ok(Err(message)) => ManagedStoragePage::failure(message),
+        Err(_) => ManagedStoragePage::failure("Voice storage listing was interrupted.".into()),
+    }
+}
+
+#[tauri::command]
+pub async fn delete_managed_voice_model(version_id: String, delete_confirmed: bool)
+    -> crate::commands::storage_inventory::StorageFolderResult
+{
+    use crate::commands::storage_inventory::StorageFolderResult;
+    let result = tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+        if !delete_confirmed { return Err("Confirm deletion of the selected voice first.".into()); }
+        let _guard = voice_selection_guard().map_err(|_| "Voice selection is busy.")?;
+        if managed_voice_busy() { return Err("Finish the current Meeting or My Voice operation first.".into()); }
+        let (base, storage) = managed_voice_paths()?;
+        super::voice_lab::delete_managed_voice(&base, &storage, &version_id)
+    }).await;
+    match result {
+        Ok(Ok(())) => StorageFolderResult { ok: true, message: "Voice version deleted. Recordings and backups were retained.".into() },
+        Ok(Err(message)) => StorageFolderResult { ok: false, message },
+        Err(_) => StorageFolderResult { ok: false, message: "Voice deletion could not be confirmed. Refresh the library.".into() },
+    }
+}
+
 pub fn rename_saved_voice_version(version_id: String, display_name: String) -> Result<String, String> {
     let _guard = voice_selection_guard()
         .map_err(|_| "voice_lab:voice_selection_unavailable".to_string())?;

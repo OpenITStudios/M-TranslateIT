@@ -1,6 +1,8 @@
 <script lang="ts">
-  import { AudioLines, Check, ChevronDown, History, Info, MoreHorizontal, Pencil, RotateCcw } from "@lucide/svelte";
+  import { AudioLines, Check, ChevronDown, History, Info, MoreHorizontal, Pencil, RotateCcw, Trash2 } from "@lucide/svelte";
   import { onMount, tick, untrack } from "svelte";
+  import ManageStoredData from "../settings/ManageStoredData.svelte";
+  import { runtimeApi } from "../../app/bridge/runtimeApi";
   import { myVoiceBuildApi, validVoiceDisplayName, type ActorVersionPage, type ActorVersionItem } from "../../app/bridge/myVoiceBuildApi";
 
   let {
@@ -43,6 +45,7 @@
   let disclosureButton: HTMLButtonElement | undefined;
   let confirmationPanel = $state<HTMLDivElement>();
   let detailsDialog = $state<HTMLDialogElement>();
+  let deleteDialog = $state<ManageStoredData>();
   let detailsId = $state<string | null>(null);
   let menuId = $state<string | null>(null);
   let renameDialog = $state<HTMLDialogElement>();
@@ -55,8 +58,8 @@
     return item.display_name || `My Voice · ${item.version_id.slice(0, 10)}`;
   }
 
-  function modelSize(bytes: number): string {
-    if (!Number.isSafeInteger(bytes) || bytes <= 0) return "Unavailable";
+  function modelSize(bytes: number | null): string {
+    if (bytes === null || !Number.isSafeInteger(bytes) || bytes <= 0) return "Unavailable";
     if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(2)} GiB`;
     if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(1)} MiB`;
     if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
@@ -74,6 +77,13 @@
     if (!versions?.items.some(item => item.version_id === id)) return;
     detailsId = id;
     detailsDialog?.showModal();
+  }
+
+  function openDelete(item: ActorVersionItem): void {
+    if (previewReadOnly || busy || voiceChangesLocked || selectionUnknown || error) return;
+    returnFocusId = item.version_id;
+    menuId = null;
+    deleteDialog?.open(item.version_id);
   }
 
   function openRename(item: ActorVersionItem): void {
@@ -379,6 +389,7 @@
                     <div class="absolute right-0 top-full z-20 mt-1 w-[200px] rounded-[var(--ti-radius-md)] border border-[var(--ti-border-strong)] bg-[var(--ti-surface-raised)] p-1.5 shadow-lg" role="group" aria-label="Voice options">
                       <button type="button" class="flex min-h-9 w-full items-center gap-2 rounded px-2 text-left text-sm hover:bg-[var(--ti-surface-hover)]" disabled={previewReadOnly || busy || voiceChangesLocked || selectionUnknown || error || voice.display_name_unverified} onclick={() => openRename(voice)}><Pencil size={16} aria-hidden="true"/> Rename</button>
                       <button type="button" class="flex min-h-9 w-full items-center gap-2 rounded px-2 text-left text-sm hover:bg-[var(--ti-surface-hover)]" onclick={() => openDetails(voice.version_id)}><Info size={16} aria-hidden="true"/> View details</button>
+                      <button type="button" class="flex min-h-9 w-full items-center gap-2 rounded px-2 text-left text-sm text-[var(--ti-danger)] hover:bg-[var(--ti-surface-hover)]" disabled={previewReadOnly || busy || voiceChangesLocked || selectionUnknown || error || selectedVersionId === voice.version_id} onclick={() => openDelete(voice)}><Trash2 size={16} aria-hidden="true"/> Delete</button>
                     </div>
                   {/if}
                 </div>
@@ -416,6 +427,12 @@
     </div>
   {/if}
 </section>
+
+<ManageStoredData bind:this={deleteDialog} showTrigger={false} title="Manage Voice Models" noun="voice model"
+  description="Select unused models to delete."
+  confirmation="Selected saved voice versions will be permanently deleted. Your active voice, recordings, datasets and backups will remain."
+  loadPage={runtimeApi.listManagedVoiceModels} deleteItem={runtimeApi.deleteManagedVoiceModel}
+  onChanged={() => load()} onClose={restoreMenuFocus} sizeLabel={modelSize}/>
 
 <dialog bind:this={detailsDialog} aria-labelledby="voice-details-heading"
   class="ti-panel fixed inset-0 m-auto w-[calc(100%_-_32px)] max-w-[520px] p-0 text-[var(--ti-text)] backdrop:bg-[var(--ti-overlay)]"

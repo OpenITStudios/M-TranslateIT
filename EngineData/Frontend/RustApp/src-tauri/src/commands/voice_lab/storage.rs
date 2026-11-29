@@ -19,7 +19,7 @@ pub(crate) use backup::BackupReport;
 mod archive_dataset;
 pub(crate) use archive_dataset::{choose_archived_takes, ArchivedSelection};
 pub(crate) use dataset_history::archived_frozen_review_matches;
-pub(crate) use actor_history::{actor_version_page, ActorVersionPage, version_is_native, rename_actor_version, validate_voice_name};
+pub(crate) use actor_history::{actor_version_page, ActorVersionPage, version_is_native, rename_actor_version, validate_voice_name, managed_voice_page, delete_managed_voice};
 #[cfg(windows)]
 pub(crate) use actor_history::preserve_native_version;
 pub(crate) use recording_archive::{

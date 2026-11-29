@@ -1,6 +1,6 @@
 //! Immutable, content-addressed legacy and native personal voice history.
 //! A version is a *saved inference package*, NOT an optimizer training checkpoint.
-//! No deletion, no activation, and no implicit change to the Meeting voice.
+//! Explicit deletion of eligible native versions only; no implicit Meeting selection change.
 use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
 use std::path::{Path, PathBuf};
@@ -10,6 +10,7 @@ use super::immutable_store::{
     checked_directory, hash_bytes, hash_regular_file, read_regular_bounded, valid_id,
     write_new_synced,
 };
+use crate::commands::storage_inventory::{linked, owned_directory, ManagedStorageItem, ManagedStoragePage};
 use super::{
     validate_actor_package, VoiceLabStoragePaths, ACTOR_MANIFEST_FILE, GPT_WEIGHT_FILE,
     REFERENCE_WAV_FILE, SOVITS_WEIGHT_FILE, VOICE_ACTOR_ENGINE_REVISION,
@@ -413,7 +414,7 @@ pub(crate) fn actor_version_page(
         Ok(_) => {
             let info = fs::symlink_metadata(&root)
                 .map_err(|_| "voice_lab:version_library_unavailable")?;
-            if !info.is_dir() || info.file_type().is_symlink() {
+            if !info.is_dir() || linked(&info) {
                 return Err("voice_lab:version_library_untrusted".into());
             }
         }
@@ -428,7 +429,7 @@ pub(crate) fn actor_version_page(
             .map_err(|_| "voice_lab:version_shard_metadata_unavailable")?;
         if label.len() != 2
             || !label.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-            || !info.is_dir() || info.file_type().is_symlink()
+            || !info.is_dir() || linked(&info)
         {
             attention += 1;
             continue;
@@ -447,7 +448,7 @@ pub(crate) fn actor_version_page(
             // A symlinked version directory cannot expose external files.
             let info = fs::symlink_metadata(item.path())
                 .map_err(|_| "voice_lab:version_entry_metadata_unavailable")?;
-            if !info.is_dir() || info.file_type().is_symlink() {
+            if !info.is_dir() || linked(&info) {
                 attention += 1;
                 continue;
             }
@@ -493,6 +494,148 @@ pub(crate) fn actor_version_page(
         .collect();
     let next_cursor = if has_more { items.last().map(|v| v.version_id.clone()) } else { None };
     Ok(ActorVersionPage { items, next_cursor, attention_entries: attention })
+}
+
+
+#[cfg(test)]
+#[test]
+fn managed_version_rejects_unknown_files() {
+    let root = std::env::temp_dir().join(format!("translateit-managed-voice-{}", std::process::id()));
+    let dir = root.join("version");
+    fs::create_dir_all(&dir).unwrap();
+    for name in [NATIVE_PROFILE, REFERENCE_WAV_FILE, "version.json"] {
+        fs::write(dir.join(name), b"fixture").unwrap();
+    }
+    assert_eq!(managed_version_files(&root, &dir).unwrap().1, 21);
+    fs::write(dir.join(".display-name.pending"), b"pending").unwrap();
+    assert!(managed_version_files(&root, &dir).is_err());
+    assert!(dir.join(".display-name.pending").exists());
+    fs::remove_dir_all(root).unwrap();
+}
+
+const MANAGED_FILES: [&str; 4] = [NATIVE_PROFILE, REFERENCE_WAV_FILE, DISPLAY_NAME_FILE, "version.json"];
+
+fn managed_version_files(base: &Path, dir: &Path) -> Result<(Vec<PathBuf>, u64), String> {
+    if !owned_directory(base, dir)? { return Err("Voice folder is unavailable.".into()); }
+    let mut files = Vec::new();
+    let mut bytes = 0_u64;
+    for entry in fs::read_dir(dir).map_err(|_| "Voice files could not be listed.")? {
+        let entry = entry.map_err(|_| "Voice file could not be inspected.")?;
+        let name = entry.file_name();
+        let name = name.to_str().ok_or("Unknown voice file.")?;
+        if !MANAGED_FILES.contains(&name) { return Err("Voice has unfinished or unrecognized files · Protected".into()); }
+        let meta = fs::symlink_metadata(entry.path()).map_err(|_| "Voice file is unavailable.")?;
+        if !meta.is_file() || linked(&meta) { return Err("Linked voice file · Protected".into()); }
+        bytes = bytes.checked_add(meta.len()).ok_or("Voice size is unavailable.")?;
+        files.push(entry.path());
+    }
+    if !MANAGED_FILES.iter().filter(|&&name| name != DISPLAY_NAME_FILE)
+        .all(|name| files.iter().any(|path| path.file_name().and_then(|n| n.to_str()) == Some(*name))) {
+        return Err("Incomplete voice version · Protected".into());
+    }
+    // Keep the receipt until last so an interrupted deletion is visible as
+    // an incomplete version rather than a silently missing library entry.
+    files.sort_by_key(|path| path.file_name().and_then(|name| name.to_str()) == Some("version.json"));
+    Ok((files, bytes))
+}
+
+fn managed_voice_dependencies(base: &Path, storage: &VoiceLabStoragePaths)
+    -> Result<std::collections::HashSet<String>, String>
+{
+    let mut protected = super::dataset_history::lineage_actor_ids(base, storage)?;
+    for name in [".MyVoice.previous", ".MyVoice.next", ".MyVoice.builtin-next",
+        ".MyVoice.builtin-previous", ".PersonalVoice.next", ".PersonalVoice.previous"] {
+        match fs::symlink_metadata(storage.saved_root.join(name)) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {},
+            _ => return Err("Voice selection recovery pending · Protected".into()),
+        }
+    }
+    for path in [&storage.approved_actor_dir, &storage.stored_personal_actor_dir] {
+        if !owned_directory(base, path)? { continue; }
+        // Native selections have exact IDs. A legacy actor cannot reference a
+        // native receipt, but an unreadable actor must never be guessed absent.
+        match super::actor_kind(path) {
+            super::ActorKind::Native(id) => {
+                if !version_is_native(storage, &id)? { return Err("Selected voice identity is unavailable.".into()); }
+                protected.insert(id);
+            }
+            super::ActorKind::Builtin(_) | super::ActorKind::Personal => {},
+            _ => return Err("Selected or stored voice identity unverified · Protected".into()),
+        }
+    }
+    Ok(protected)
+}
+
+fn inspect_managed_voice(base: &Path, storage: &VoiceLabStoragePaths, id: &str,
+    dependencies: &Result<std::collections::HashSet<String>, String>, busy: bool,
+) -> Result<(Vec<PathBuf>, u64), String> {
+    if !valid_id(id) { return Err("Invalid voice version identity.".into()); }
+    if busy { return Err("Voice resources in use · Protected".into()); }
+    if dependencies.as_ref().map_err(|message| message.clone())?.contains(id) {
+        return Err("Selected or referenced voice · Protected".into());
+    }
+    let dir = version_directory(storage, id)?;
+    if !owned_directory(base, &dir)? { return Err("Voice folder is unavailable.".into()); }
+    if !version_is_native(storage, id)? { return Err("Legacy voice version · Protected".into()); }
+    let result = managed_version_files(base, &dir)?;
+    read_display_name_at(&dir)?;
+    // Native reference packages are small and self-contained. Verify actual
+    // bytes and review identity before presenting an eligible delete target.
+    verify_native_version(storage, id)?;
+    Ok(result)
+}
+
+pub(crate) fn managed_voice_page(base: &Path, storage: &VoiceLabStoragePaths,
+    after: Option<&str>, only_id: Option<&str>, busy: bool,
+) -> Result<ManagedStoragePage, String> {
+    if !owned_directory(base, &storage.saved_root)? {
+        return Ok(ManagedStoragePage { ok: true, items: vec![], next_cursor: None, message: String::new() });
+    }
+    owned_directory(base, &voice_root(storage))?;
+    let (versions, next_cursor, attention) = if let Some(id) = only_id {
+        if !valid_id(id) { return Err("Invalid voice version identity.".into()); }
+        let dir = voice_root(storage).join(&id[..2]).join(id);
+        if !owned_directory(base, &dir)? {
+            return Ok(ManagedStoragePage { ok: true, items: vec![], next_cursor: None, message: "Voice is no longer in the library.".into() });
+        }
+        let name = read_display_name_at(&dir).ok().flatten();
+        (vec![(id.to_owned(), name)], None, 0)
+    } else {
+        let page = actor_version_page(storage, after)?;
+        (page.items.into_iter().map(|item| (item.version_id, item.display_name)).collect(),
+            page.next_cursor, page.attention_entries)
+    };
+    let dependencies = managed_voice_dependencies(base, storage);
+    let items = versions.into_iter().map(|(id, display_name)| {
+        let (bytes, protected_reason) = match inspect_managed_voice(base, storage, &id, &dependencies, busy) {
+            Ok((_, bytes)) => (Some(bytes), None),
+            Err(message) => (None, Some(message)),
+        };
+        ManagedStorageItem { name: display_name.unwrap_or_else(|| format!("My Voice · {}", &id[..10])),
+            id, bytes, created_unix_ms: None, protected_reason }
+    }).collect();
+    Ok(ManagedStoragePage { ok: true, items, next_cursor, message: if attention > 0 {
+        "Unverified versions are retained and not listed.".into()
+    } else { String::new() } })
+}
+
+pub(crate) fn delete_managed_voice(base: &Path, storage: &VoiceLabStoragePaths, id: &str) -> Result<(), String> {
+    let _history = VOICE_HISTORY_LOCK.get_or_init(|| Mutex::new(())).lock()
+        .map_err(|_| "Voice history is unavailable.")?;
+    if !owned_directory(base, &storage.saved_root)? { return Err("Voice storage is unavailable.".into()); }
+    let dependencies = managed_voice_dependencies(base, storage);
+    let (files, _) = inspect_managed_voice(base, storage, id, &dependencies, false)?;
+    let dir = version_directory(storage, id)?;
+    // Only the exact verified package files are removed. Never remove source
+    // recordings, datasets, checkpoints, selected workspaces or backup data.
+    for path in files {
+        if !owned_directory(base, &dir)? { return Err("Voice folder changed; deletion may be partial.".into()); }
+        let meta = fs::symlink_metadata(&path).map_err(|_| "Voice file changed; deletion may be partial.")?;
+        if !meta.is_file() || linked(&meta) { return Err("Voice file changed; deletion may be partial.".into()); }
+        fs::remove_file(path).map_err(|_| "Voice deletion may be partial. Refresh the library.")?;
+    }
+    if !owned_directory(base, &dir)? { return Err("Voice folder changed; deletion may be partial.".into()); }
+    fs::remove_dir(dir).map_err(|_| "Voice folder could not be removed; check remaining data.".into())
 }
 
 /// Copy a specific verified actor into the caller's staging directory. Both

@@ -1,9 +1,11 @@
 <script lang="ts">
   import type { ManagedStorageItem, ManagedStoragePage, SavedMeetingActionResult } from "../../app/bridge/runtimeApi";
 
-  let { title, noun, description, confirmation, loadPage, deleteItem, onChanged, sizeLabel }: {
+  let { title, noun, description, confirmation, loadPage, deleteItem, onChanged, sizeLabel, showTrigger = true, onClose }: {
     title: string; noun: string; description: string; confirmation: string;
-    loadPage: (after: string | null) => Promise<ManagedStoragePage>;
+    loadPage: (after: string | null, versionId?: string | null) => Promise<ManagedStoragePage>;
+    showTrigger?: boolean;
+    onClose?: () => void | Promise<void>;
     deleteItem: (id: string, deleteConfirmed: boolean) => Promise<SavedMeetingActionResult>;
     onChanged: () => void | Promise<void>;
     sizeLabel: (bytes: number | null) => string;
@@ -19,6 +21,7 @@
   let confirming = $state(false);
   let message = $state("");
   let readRevision = 0;
+  let targetId: string | null = null;
   const headingId = $props.id();
   function isEligible(item: ManagedStorageItem): boolean {
     return item.protected_reason === null && item.bytes !== null && Number.isSafeInteger(item.bytes) && item.bytes >= 0;
@@ -40,12 +43,13 @@
     loading = true;
     if (!more) { items = []; next = null; selected = []; }
     try {
-      const page = await loadPage(more ? next : null);
+      const page = await loadPage(more ? next : null, targetId);
       if (revision !== readRevision) return;
       if (!page.ok) { message = page.message; return; }
       const known = new Set(items.map(item => item.id));
       items = [...items, ...page.items.filter(item => !known.has(item.id))];
       next = page.next_cursor;
+      if (!more && targetId && items.some(item => item.id === targetId && isEligible(item))) selected = [targetId];
       if (page.message) message = [message, page.message].filter(Boolean).join(" ");
     } catch {
       if (revision === readRevision) message = "Storage could not be listed.";
@@ -54,7 +58,8 @@
     }
   }
 
-  function open(): void {
+  export function open(versionId: string | null = null): void {
+    targetId = versionId;
     message = "";
     confirming = false;
     dialog?.showModal();
@@ -68,7 +73,9 @@
     items = [];
     selected = [];
     next = null;
-    trigger?.focus();
+    targetId = null;
+    if (showTrigger) trigger?.focus();
+    else void onClose?.();
   }
 
   function toggle(id: string, checked: boolean): void {
@@ -102,7 +109,7 @@
   }
 </script>
 
-<button bind:this={trigger} type="button" class="ti-button ti-button-secondary" onclick={open}>Manage</button>
+{#if showTrigger}<button bind:this={trigger} type="button" class="ti-button ti-button-secondary" onclick={() => open()}>Manage</button>{/if}
 
 <dialog bind:this={dialog} aria-labelledby={headingId}
   class="ti-panel fixed inset-0 m-auto max-h-[calc(100%_-_32px)] w-[calc(100%_-_32px)] max-w-[620px] overflow-auto p-0 text-[var(--ti-text)] backdrop:bg-[var(--ti-overlay)]"

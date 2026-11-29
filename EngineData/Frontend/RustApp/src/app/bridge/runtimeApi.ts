@@ -520,6 +520,16 @@ export const runtimeApi = {
       { ok: false, message: "Deletion could not be confirmed. Check the remaining Meeting data." });
   },
 
+  async listManagedVoiceModels(after: string | null = null, versionId: string | null = null): Promise<ManagedStoragePage> {
+    return invokeOr<ManagedStoragePage>("list_managed_voice_models", { after, versionId },
+      { ok: false, items: [], next_cursor: null, message: "Voice storage could not be listed." });
+  },
+
+  async deleteManagedVoiceModel(versionId: string, deleteConfirmed: boolean): Promise<SavedMeetingActionResult> {
+    return invokeOr<SavedMeetingActionResult>("delete_managed_voice_model", { versionId, deleteConfirmed },
+      { ok: false, message: "Voice deletion could not be confirmed. Refresh the library." });
+  },
+
   async openStorageFolder(): Promise<SavedMeetingActionResult> {
     return invokeOr<SavedMeetingActionResult>(
       "open_storage_folder", undefined,

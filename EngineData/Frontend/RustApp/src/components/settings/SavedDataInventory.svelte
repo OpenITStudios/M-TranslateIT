@@ -84,6 +84,11 @@
               confirmation="Selected local transcripts and app-owned HTML exports will be permanently deleted. External copies will remain."
               loadPage={runtimeApi.listManagedMeetings} deleteItem={runtimeApi.deleteManagedMeeting}
               onChanged={reconcileMeetingData} {sizeLabel}/>
+          {:else}
+            <ManageStoredData title="Manage Voice Models" noun="voice model" description="Select unused models to delete."
+              confirmation="Selected saved voice versions will be permanently deleted. Your active voice, recordings, datasets and backups will remain."
+              loadPage={runtimeApi.listManagedVoiceModels} deleteItem={runtimeApi.deleteManagedVoiceModel}
+              onChanged={refresh} {sizeLabel}/>
           {/if}
         </div>
       </div>
