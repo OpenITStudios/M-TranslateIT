@@ -6,7 +6,7 @@
 
   let { onMeetingDataChanged }: { onMeetingDataChanged?: () => void | Promise<void> } = $props();
   async function reconcileMeetingData(): Promise<void> {
-    try { await onMeetingDataChanged?.(); } finally { await refresh(); }
+    try { await onMeetingDataChanged?.(); } finally { await refresh(true); }
   }
 
   let report = $state<StorageInventory | null>(null);
@@ -31,17 +31,19 @@
     }
   }
   let mounted = true;
+  let readRevision = 0;
 
-  async function refresh(): Promise<void> {
-    if (loading) return;
+  async function refresh(afterMutation = false): Promise<void> {
+    if (!mounted || (loading && !afterMutation)) return;
+    const revision = ++readRevision;
     loading = true;
     try {
       const result = await runtimeApi.getStorageInventory();
-      if (mounted) report = result;
+      if (mounted && revision === readRevision) report = result;
     } catch {
-      if (mounted) report = { ok: false, categories: [], message: "Storage inventory could not be verified." };
+      if (mounted && revision === readRevision) report = { ok: false, categories: [], message: "Storage inventory could not be verified." };
     } finally {
-      if (mounted) loading = false;
+      if (mounted && revision === readRevision) loading = false;
     }
   }
 
@@ -88,7 +90,7 @@
             <ManageStoredData disabled={loading} title="Manage Voice Models" noun="voice model" description="Select unused models to delete."
               confirmation="Selected saved voice versions will be permanently deleted. Your active voice, recordings, datasets and backups will remain."
               loadPage={runtimeApi.listManagedVoiceModels} deleteItem={runtimeApi.deleteManagedVoiceModel}
-              onChanged={refresh} {sizeLabel}/>
+              onChanged={() => refresh(true)} {sizeLabel}/>
           {/if}
         </div>
       </div>

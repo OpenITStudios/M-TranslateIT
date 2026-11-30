@@ -63,9 +63,10 @@ export async function clearLatestMeetingOverlay(): Promise<void> {
 
 // A reset or Hide may revoke a caption while native IPC is in flight.
 async function emitCurrentCaption(caption: TranslationOverlayPayload): Promise<boolean> {
-  if (latestPresented !== caption) return false;
+  if (latestPresented !== caption || !mayPresentOverlayCaption(readOverlayPreferences(), caption)) return false;
   await emitTo(OVERLAY_WINDOW_LABEL, TRANSLATION_OVERLAY_EVENT, caption);
-  if (latestPresented === caption) return true;
+  if (latestPresented === caption && mayPresentOverlayCaption(readOverlayPreferences(), caption)) return true;
+  if (latestPresented === caption) latestPresented = null;
   // Compensate for a late update without clearing a newer caption revision.
   if (latestPresented?.revision !== caption.revision) {
     const payload: TranslationOverlayClearPayload = { onlyRevision: caption.revision };
@@ -148,7 +149,10 @@ export async function subscribeOverlayReady(): Promise<UnlistenFn> {
 }
 
 export async function notifyOverlayPreferencesChanged(preferences: TranslationOverlayPreferences): Promise<void> {
-  try { await emitPreferences(preferences); } catch { }
+  // Disabling Meeting captions revokes the main owner's cached private text.
+  // The receiving window also reads the persisted policy before displaying.
+  if (!preferences.meetingEnabled) await clearLatestMeetingOverlay();
+  await emitPreferences(preferences);
 }
 
 export async function showTranslationOverlay(): Promise<boolean> {
@@ -159,7 +163,7 @@ export async function showTranslationOverlay(): Promise<boolean> {
     const window = await overlayWindow();
     if (!window) throw new Error("Floating caption window is unavailable.");
     await emitPreferences(preferences);
-    if (latestPresented) await emitCurrentCaption(latestPresented);
+    if (latestPresented && mayPresentOverlayCaption(readOverlayPreferences(), latestPresented)) await emitCurrentCaption(latestPresented);
     else await emitTo(OVERLAY_WINDOW_LABEL, TRANSLATION_OVERLAY_CLEAR_EVENT, {});
     await requestNativeOverlayVisible(true);
     if (readOverlayPreferences().visibility === "hidden") return false;

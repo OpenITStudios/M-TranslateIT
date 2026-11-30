@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from "svelte";
   import type { ManagedStorageItem, ManagedStoragePage, SavedMeetingActionResult } from "../../app/bridge/runtimeApi";
 
   let { title, noun, description, confirmation, loadPage, deleteItem, onChanged, sizeLabel, showTrigger = true, disabled = false, onClose }: {
@@ -21,7 +22,10 @@
   let deleting = $state(false);
   let confirming = $state(false);
   let message = $state("");
+  let readError = $state("");
   let readRevision = 0;
+  let disposed = false;
+  onDestroy(() => { disposed = true; readRevision++; });
   let targetId: string | null = null;
   const headingId = $props.id();
   function isEligible(item: ManagedStorageItem): boolean {
@@ -38,22 +42,30 @@
     return new Date(ms).toLocaleDateString();
   }
 
-  async function load(more = false): Promise<void> {
-    if (loading || (more && !next)) return;
+  async function load(more = false, preselect = false): Promise<void> {
+    if (disposed || loading || (more && (!next || readError))) return;
     const revision = ++readRevision;
     loading = true;
+    readError = "";
     if (!more) { items = []; next = null; selected = []; }
     try {
       const page = await loadPage(more ? next : null, targetId);
       if (revision !== readRevision) return;
-      if (!page.ok) { message = [message, page.message].filter(Boolean).join(" "); return; }
+      if (!page.ok) {
+        selected = [];
+        readError = page.message || "Storage could not be listed.";
+        return;
+      }
       const known = new Set(items.map(item => item.id));
       items = [...items, ...page.items.filter(item => !known.has(item.id))];
       next = page.next_cursor;
-      if (!more && targetId && items.some(item => item.id === targetId && isEligible(item))) selected = [targetId];
+      if (preselect && !more && targetId && items.some(item => item.id === targetId && isEligible(item))) selected = [targetId];
       if (page.message) message = [message, page.message].filter(Boolean).join(" ");
     } catch {
-      if (revision === readRevision) message = [message, "Storage could not be listed."].filter(Boolean).join(" ");
+      if (revision === readRevision) {
+        selected = [];
+        readError = "Storage could not be listed.";
+      }
     } finally {
       if (revision === readRevision) loading = false;
     }
@@ -65,7 +77,7 @@
     message = "";
     confirming = false;
     dialog?.showModal();
-    void load();
+    void load(false, true);
   }
 
   function close(): void {
@@ -76,6 +88,7 @@
     selected = [];
     next = null;
     targetId = null;
+    readError = "";
     if (showTrigger) trigger?.focus();
     else void onClose?.();
   }
@@ -85,13 +98,18 @@
   }
 
   async function deleteChosen(): Promise<void> {
-    if (deleting || !confirming || chosen.length === 0) return;
+    if (disposed || disabled || deleting || loading || readError || !confirming || chosen.length === 0) return;
     const ids = chosen.map(item => item.id);
     deleting = true;
     let deleted = 0;
     let failure = "";
     try {
       for (const id of ids) {
+        // A closed/unmounted dialog must not start another destructive item.
+        if (disposed || !dialog?.open) {
+          failure = "Remaining items were not requested.";
+          break;
+        }
         const result = await deleteItem(id, true);
         if (!result.ok) {
           failure = result.message || "Deletion could not be confirmed.";
@@ -105,7 +123,7 @@
       confirming = false;
       message = [`${deleted} of ${ids.length} deleted.`, failure].filter(Boolean).join(" ");
       try { await onChanged(); } catch { message += " Refresh storage to verify the remaining data."; }
-      await load();
+      if (!disposed) await load();
       deleting = false;
     }
   }
@@ -126,14 +144,14 @@
     {:else}
       <p class="m-0 text-[13px] text-[var(--ti-text-muted)]">{description}</p>
       <label class="flex items-center gap-2 text-sm">
-        <input type="checkbox" checked={allShown} disabled={loading || deleting || eligible.length === 0}
+        <input type="checkbox" checked={allShown} disabled={loading || deleting || Boolean(readError) || eligible.length === 0}
           onchange={(event) => { selected = event.currentTarget.checked ? eligible.map(item => item.id) : []; }}/>
         Select all eligible shown
       </label>
       <div class="max-h-[320px] overflow-y-auto divide-y divide-[var(--ti-border)] border-y border-[var(--ti-border)]" aria-busy={loading}>
         {#each items as item (item.id)}
           <label class="grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-3 py-3">
-            <input class="mt-1" type="checkbox" checked={selectedIds.has(item.id)} disabled={loading || deleting || !isEligible(item)}
+            <input class="mt-1" type="checkbox" checked={selectedIds.has(item.id)} disabled={loading || deleting || Boolean(readError) || !isEligible(item)}
               onchange={(event) => toggle(item.id, event.currentTarget.checked)}/>
             <span class="min-w-0">
               <span class="block break-words text-[14px] font-medium">{item.name}</span>
@@ -143,17 +161,23 @@
             <span class="text-[13px] tabular-nums">{sizeLabel(item.bytes)}</span>
           </label>
         {:else}
-          <p class="m-0 py-3 text-[13px] text-[var(--ti-text-muted)]">{loading ? "Checking storage..." : message || "No saved items available."}</p>
+          <p class="m-0 py-3 text-[13px] text-[var(--ti-text-muted)]">{loading ? "Checking storage..." : readError ? "Storage unavailable." : "No saved items available."}</p>
         {/each}
       </div>
-      {#if next}<button type="button" class="ti-button ti-button-secondary justify-self-start" disabled={loading || deleting} onclick={() => void load(true)}>{loading ? "Checking..." : "Load more"}</button>{/if}
+      {#if readError}
+        <p class="m-0 break-words text-[13px] text-[var(--ti-warning)]" role="alert">{readError}</p>
+        <button type="button" class="ti-button ti-button-secondary justify-self-start" disabled={loading || deleting}
+          onclick={() => void load()}>Retry storage</button>
+      {:else if next}
+        <button type="button" class="ti-button ti-button-secondary justify-self-start" disabled={loading || deleting} onclick={() => void load(true)}>{loading ? "Checking..." : "Load more"}</button>
+      {/if}
     {/if}
     <p class="m-0 text-[13px] font-medium" role="status">{chosen.length} selected · {sizeLabel(Number.isSafeInteger(total) ? total : null)}</p>
-    {#if message && items.length}<p class="m-0 break-words text-[13px]" role="status">{message}</p>{/if}
+    {#if message}<p class="m-0 break-words text-[13px]" role="status">{message}</p>{/if}
   </div>
   <footer class="flex flex-wrap justify-end gap-2 border-t border-[var(--ti-border)] p-4">
     <button type="button" class="ti-button ti-button-secondary" disabled={deleting} onclick={() => { if (confirming) confirming = false; else dialog?.close(); }}>Cancel</button>
-    <button type="button" class="ti-button ti-button-danger" disabled={deleting || loading || chosen.length === 0}
+    <button type="button" class="ti-button ti-button-danger" disabled={disabled || deleting || loading || Boolean(readError) || chosen.length === 0}
       onclick={() => { if (confirming) void deleteChosen(); else confirming = true; }}>{deleting ? "Deleting..." : confirming ? "Confirm Delete" : "Delete"}</button>
   </footer>
 </dialog>

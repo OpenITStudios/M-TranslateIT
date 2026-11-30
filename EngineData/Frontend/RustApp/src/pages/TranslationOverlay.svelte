@@ -138,9 +138,13 @@
       await getCurrentWindow().hide();
       return;
     }
+    if (!next.meetingEnabled) clearCaption();
     await scheduleLayout();
     await resizeCaption();
-    try { await getCurrentWindow().setIgnoreCursorEvents(next.clickThrough); }
+    // Layout may await native DPI/position. Apply only the current setting.
+    const current = readOverlayPreferences();
+    if (disposed || current.visibility === "hidden") return;
+    try { await getCurrentWindow().setIgnoreCursorEvents(current.clickThrough); }
     catch { preferences = updateOverlayPreferences({ clickThrough: false }); }
   }
   async function setVisibility(visibility: "expanded" | "collapsed"): Promise<void> {

@@ -136,9 +136,9 @@ test("Meeting end and reset revoke the previous caption without clearing a newer
 
 test("caption publication rechecks existing ownership before IPC and compensates for revocation during IPC", () => {
   const helper = overlayRuntime.slice(overlayRuntime.indexOf("async function emitCurrentCaption("), overlayRuntime.indexOf("async function overlayWindow("));
-  const before = helper.indexOf("if (latestPresented !== caption) return false;");
+  const before = helper.indexOf("if (latestPresented !== caption || !mayPresentOverlayCaption(readOverlayPreferences(), caption)) return false;");
   const send = helper.indexOf("await emitTo(OVERLAY_WINDOW_LABEL, TRANSLATION_OVERLAY_EVENT, caption)");
-  const after = helper.indexOf("if (latestPresented === caption) return true;");
+  const after = helper.indexOf("if (latestPresented === caption && mayPresentOverlayCaption(readOverlayPreferences(), caption)) return true;");
   assert.ok(before >= 0 && before < send && send < after);
   assert.match(helper, /if \(latestPresented\?\.revision !== caption\.revision\) \{\s*const payload: TranslationOverlayClearPayload = \{ onlyRevision: caption\.revision \}/);
   assert.equal((overlayRuntime.match(/await emitCurrentCaption\(latestPresented\)/g) ?? []).length, 2);
@@ -159,4 +159,11 @@ test("Caption popup Show/Hide controls the native window, not just a child webvi
   assert.match(runtime, /import \{ Window \} from "@tauri-apps\/api\/window"/);
   assert.match(runtime, /Window\.getByLabel\(OVERLAY_WINDOW_LABEL\)/);
   assert.doesNotMatch(runtime, /WebviewWindow\.getByLabel/);
+});
+
+test("disabling Meeting captions revokes cached and displayed text", () => {
+  assert.match(overlayRuntime, /if \(!preferences\.meetingEnabled\) await clearLatestMeetingOverlay\(\);\s*await emitPreferences\(preferences\)/);
+  assert.match(overlayPage, /if \(!next\.meetingEnabled\) clearCaption\(\)/);
+  assert.match(overlayRuntime, /latestPresented !== caption \|\| !mayPresentOverlayCaption\(readOverlayPreferences\(\), caption\)/);
+  assert.match(overlayPage, /const current = readOverlayPreferences\(\);\s*if \(disposed \|\| current\.visibility === "hidden"\) return/);
 });
