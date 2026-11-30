@@ -1,6 +1,6 @@
 <script lang="ts">
   import { ArrowLeft, Check, ChevronRight, Circle, Mic, Play, RotateCcw, SkipForward, Square } from "@lucide/svelte";
-  import { onMount, tick } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import {
     myVoiceApi,
     type GuidedRecordingActionResult,
@@ -710,6 +710,10 @@
     // BEFORE the native microphone is allowed to acquire capture ownership.
     stopAllMyVoiceAudio();
     busy = true;
+    // Native capture can start before its IPC receipt arrives. Keep the
+    // existing shell recording/navigation lock until readback resolves it.
+    recordingReadVersion++;
+    onRecordingChange(true);
     try {
       selectedPane = "record";
       await applyResult(await myVoiceApi.startTake(selectedLineId, authorized));
@@ -883,7 +887,14 @@
   function stopAllMyVoiceAudio(): void {
     stopReplay();
     buildPlaybackOwner?.stopPlayback();
+    meetingVoice?.stopPreview();
   }
+
+  $effect(() => {
+    if (voiceChangesLocked || recordingStatusUnknown || buildStatusUnavailable) {
+      untrack(stopAllMyVoiceAudio);
+    }
+  });
 
   async function focusWorkspaceAfterSelection(destination: VoiceWorkspace): Promise<void> {
     // Only an explicit user task switch (or successful explicit Improve) moves focus.
@@ -962,7 +973,7 @@
   }
 
   async function replayTake(startMs: number | null = null): Promise<void> {
-    if (busy || recordingStatusUnknown || loadingReplay || isRecording
+    if (previewReadOnly || busy || voiceChangesLocked || buildStatusUnavailable || recordingStatusUnknown || loadingReplay || isRecording
       || selectedLineId === null || (replaying && startMs === null)) return;
     const lineId = selectedLineId;
     const review = recordingState.pending_review;
@@ -973,13 +984,13 @@
     if (pendingForThisLine && !expectedReviewId) return;
     if (startMs !== null && (!review || !pendingForThisLine || !expectedReviewId
       || !Number.isInteger(startMs) || startMs < 0 || startMs >= review.duration_ms)) return;
-    stopReplay();
+    stopAllMyVoiceAudio();
     const requestRevision = replayRevision;
     loadingReplay = true;
     try {
       const bytes = await myVoiceApi.getTakeAudio(lineId, expectedReviewId);
       if (disposed || requestRevision !== replayRevision || selectedLineId !== lineId
-        || recordingStatusUnknown || recordingState.recording_line_id !== null
+        || voiceChangesLocked || buildStatusUnavailable || recordingStatusUnknown || recordingState.recording_line_id !== null
         || recordingState.pending_review_id !== expectedReviewId) return;
       if (!bytes) {
         onNotice("This recording isn't available for replay yet.");
@@ -1235,7 +1246,7 @@
                     <div class="mt-2 flex flex-wrap gap-2">
                       {#each recordingState.pending_review.warning_intervals as warning (warning.code + ":" + warning.start_ms + ":" + warning.end_ms)}
                         <button type="button" class="ti-button ti-button-secondary text-[13px]"
-                          disabled={busy || recordingStatusUnknown || loadingReplay}
+                          disabled={busy || voiceChangesLocked || buildStatusUnavailable || recordingStatusUnknown || loadingReplay}
                           aria-label={`Replay from ${formatReviewTime(warning.start_ms)}: ${reviewWarningLabel(warning.code)}`}
                           onclick={() => void replayTake(warning.start_ms)}>
                           <Play size={13} />
@@ -1257,7 +1268,7 @@
                 </button>
                 <span role="status" class="flex items-center gap-2 text-sm text-[var(--ti-danger)]"><span class="size-2 animate-pulse rounded-full bg-current"></span>Recording</span>
               {:else if recordingState.pending_review && pendingLineId === currentLine.line_id}
-                <button type="button" class="ti-button ti-button-secondary" bind:this={reviewReplayButton} disabled={busy || recordingStatusUnknown || replaying || loadingReplay} onclick={() => void replayTake()}>
+                <button type="button" class="ti-button ti-button-secondary" bind:this={reviewReplayButton} disabled={busy || voiceChangesLocked || buildStatusUnavailable || recordingStatusUnknown || replaying || loadingReplay} onclick={() => void replayTake()}>
                   <Play size={15} /><span>{loadingReplay ? "Loading audio..." : replaying ? "Playing..." : "Replay"}</span>
                 </button>
                 <button type="button" class={recordingState.pending_review.quality_blocker ? "ti-button w-full sm:w-auto" : "ti-button ti-button-secondary"} disabled={busy || recordingStatusUnknown} onclick={() => void retryTake()}>
@@ -1429,7 +1440,7 @@
       <MyVoiceBuild bind:this={buildPlaybackOwner} {onNotice}
         {previewReadOnly} previewStatus={initialPreview?.build ?? null}
         playbackEnabled={currentWorkspace === "create" && !showRecordPanel && !voiceChangesLocked && !recordingStatusUnknown}
-        onBeforePlayback={() => stopReplay()}
+        onBeforePlayback={() => { stopReplay(); meetingVoice?.stopPreview(); }}
         onOperationChange={(active) => { buildActionBusy = active; }}
         onBackToRecord={() => openCreationStage("record")}
         onSaved={async (message) => {

@@ -65,6 +65,7 @@
   let routeCheckButton = $state<HTMLButtonElement | undefined>(undefined);
   let devicesLoading = $state(false);
   let deviceSaving = $state(false);
+  let deviceSelectionUnverified = $state(false);
   let deviceMessage = $state("Loading audio devices...");
 
   const meetingResourcesLocked = $derived(snapshot.resources.audio_locked);
@@ -106,6 +107,15 @@
     devicesLoading = true;
     deviceMessage = "Loading audio devices...";
     try {
+      if (deviceSelectionUnverified) {
+        const saved = await runtimeApi.loadSettings();
+        if (!saved) {
+          deviceMessage = "Saved audio preference is unverified. Select Refresh devices to retry.";
+          return;
+        }
+        await onSettingsChange(saved);
+        deviceSelectionUnverified = false;
+      }
       devices = await runtimeProductFacade.loadProductAudioDevices();
       deviceMessage = devices.ok ? "" : "Audio devices could not be checked. Select Refresh devices to retry.";
     } catch {
@@ -145,7 +155,7 @@
   }
 
   async function changeDevice(kind: ProductAudioDeviceKind, value: string): Promise<void> {
-    if (deviceSaving) return;
+    if (deviceSaving || devicesLoading || deviceSelectionUnverified || !devices?.ok) return;
     if (meetingResourcesLocked) {
       deviceMessage = meetingResourceLockMessage;
       onNotice(meetingResourceLockMessage);
@@ -165,13 +175,17 @@
       const result = await runtimeProductFacade.selectProductAudioDevice(kind, candidate, settings);
       deviceMessage = result.message;
       onNotice(result.message);
-      if (!result.ok) return;
+      if (!result.ok) {
+        deviceSelectionUnverified = true;
+        return;
+      }
       savedByNative = true;
       await onSettingsChange(result.settings);
       await onRefresh(result.message);
       await loadDevices();
       await loadRouteStatus();
     } catch {
+      deviceSelectionUnverified = true;
       deviceMessage = savedByNative
         ? "Device preference was saved, but the display could not be refreshed. Check Again to verify it."
         : "Could not verify whether the device preference changed. Check current Settings before trying again.";
@@ -191,8 +205,13 @@
     await loadRouteStatus();
   }
 
-  function selectValue(event: Event): string {
-    return (event.currentTarget as HTMLSelectElement).value;
+  function selectValue(event: Event, kind: ProductAudioDeviceKind): string {
+    const select = event.currentTarget as HTMLSelectElement;
+    const requested = select.value;
+    // DOM selection changes immediately, even when native persistence fails.
+    // Restore the observed preference until a confirmed result updates props.
+    select.value = currentDevice(kind);
+    return requested;
   }
 
   async function refreshDiagnostics(): Promise<void> {
@@ -281,7 +300,7 @@
               <div class="grid min-w-0 content-start gap-2">
                 <label for="settings-microphone" class="text-[14px] font-semibold">Microphone</label>
                 <div class="ti-settings-select-wrap">
-                  <select id="settings-microphone" class="ti-field ti-settings-select" title="Your physical microphone" disabled={meetingResourcesLocked || devicesLoading || deviceSaving || !devices?.ok} value={currentDevice("microphone")} onchange={(event) => void changeDevice("microphone", selectValue(event))}>
+                  <select id="settings-microphone" class="ti-field ti-settings-select" title="Your physical microphone" disabled={meetingResourcesLocked || devicesLoading || deviceSaving || deviceSelectionUnverified || !devices?.ok} value={currentDevice("microphone")} onchange={(event) => void changeDevice("microphone", selectValue(event, "microphone"))}>
                     <option value="">Windows Default</option>
                     {#each devices?.input_devices ?? [] as device (deviceId(device))}
                     <option value={deviceId(device)} disabled={devices?.ambiguous_input_names.includes(device.name) || routeStatus?.selected_input_device === device.name}>{device.name}{devices?.ambiguous_input_names.includes(device.name) ? " · ambiguous" : routeStatus?.selected_input_device === device.name ? " · virtual output (not a spoken mic)" : device.is_default ? " · Windows default" : ""}</option>
@@ -301,7 +320,7 @@
               <div class="grid min-w-0 content-start gap-2">
                 <label for="settings-incoming-audio" class="text-[14px] font-semibold">Meeting Audio</label>
                 <div class="ti-settings-select-wrap">
-                  <select id="settings-incoming-audio" class="ti-field ti-settings-select" aria-describedby="meeting-audio-hint" title="Headphones or speakers used by your calling app" disabled={meetingResourcesLocked || devicesLoading || deviceSaving || !devices?.ok} value={currentDevice("meeting-sound")} onchange={(event) => void changeDevice("meeting-sound", selectValue(event))}>
+                  <select id="settings-incoming-audio" class="ti-field ti-settings-select" aria-describedby="meeting-audio-hint" title="Headphones or speakers used by your calling app" disabled={meetingResourcesLocked || devicesLoading || deviceSaving || deviceSelectionUnverified || !devices?.ok} value={currentDevice("meeting-sound")} onchange={(event) => void changeDevice("meeting-sound", selectValue(event, "meeting-sound"))}>
                     <option value="">Windows Default</option>
                     {#each devices?.output_devices ?? [] as device (deviceId(device))}
                     <option value={deviceId(device)} disabled={devices?.ambiguous_output_names.includes(device.name) || routeStatus?.selected_output_device === device.name}>{device.name}{devices?.ambiguous_output_names.includes(device.name) ? " · ambiguous" : routeStatus?.selected_output_device === device.name ? " · virtual TTS output (not meeting sound)" : device.is_default ? " · Windows default" : ""}</option>
@@ -316,7 +335,7 @@
               </div>
             </div>
             {#if !meetingResourcesLocked && deviceMessage}
-              <p class="m-0 text-[12px] leading-5 text-[var(--ti-text-muted)]" aria-live="polite" aria-atomic="true">{deviceMessage}</p>
+              <p class="m-0 text-[12px] leading-5 text-[var(--ti-text-muted)]" aria-live="polite" aria-atomic="true">{deviceMessage}{deviceSelectionUnverified ? " Select Refresh devices before another change." : ""}</p>
             {/if}
             {#if (devices?.ambiguous_input_names.length ?? 0) > 0 || (devices?.ambiguous_output_names.length ?? 0) > 0}
               <p class="m-0 text-[12px] leading-5 text-[var(--ti-warning)]" role="status">

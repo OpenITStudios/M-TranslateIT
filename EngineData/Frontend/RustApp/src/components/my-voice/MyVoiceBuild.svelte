@@ -68,6 +68,7 @@
   let previewAuthorized = $state(false);
   let quickPreviewOptionsOpen = $state(false);
   let quickPreviewBusy = $state(false);
+  let quickPreviewCancelling = $state(false);
   let quickPreviewReady = $state(false);
   let quickPreviewPlaying = $state(false);
   let quickPreviewLoading = $state(false);
@@ -98,7 +99,7 @@
     !playbackEnabled || build.active || build.preview_active || quickPreviewBusy || !build.evaluation_ready ||
     !build.evaluation_review_id || build.evaluation_samples.length === 0 || !validVoiceDisplayName(voiceName));
   $effect(() => {
-    const active = busy || quickPreviewBusy;
+    const active = busy || quickPreviewBusy || quickPreviewCancelling;
     untrack(() => onOperationChange?.(active));
   });
 
@@ -134,7 +135,7 @@
   $effect(() => {
     // The component remains mounted while its parent hides the Create/Review
     // pane. Neither a hidden pane nor an owned microphone can play old audio.
-    if (!playbackEnabled || voiceChangesLocked) untrack(stopAudio);
+    if (!playbackEnabled || voiceChangesLocked || statusCheckUnavailable) untrack(stopAudio);
   });
 
   // Collapsing the optional samples must not leave a hidden player running.
@@ -349,7 +350,8 @@
   }
 
   async function cancelQuickPreview(): Promise<void> {
-    if (previewReadOnly || (!quickPreviewBusy && !build.preview_active)) return;
+    if (previewReadOnly || quickPreviewCancelling || (!quickPreviewBusy && !build.preview_active)) return;
+    quickPreviewCancelling = true;
     invalidatePendingStatusReads();
     try {
       const result = await myVoiceBuildApi.cancelQuickPreview();
@@ -357,7 +359,8 @@
     } catch {
       if (!disposed) onNotice("Couldn't stop Quick Preview. Check its status and try again.");
     } finally {
-      await refresh();
+      try { await refresh(); }
+      finally { quickPreviewCancelling = false; }
     }
   }
 
@@ -377,7 +380,8 @@
     } finally {
       if (!disposed && requestVersion === audioRequestVersion) quickPreviewLoading = false;
     }
-    if (disposed || requestVersion !== audioRequestVersion || !quickPreviewReady) return;
+    if (disposed || requestVersion !== audioRequestVersion || !quickPreviewReady
+      || !playbackEnabled || voiceChangesLocked || statusCheckUnavailable) return;
     if (!bytes) {
       quickPreviewReady = false;
       onNotice("Quick Preview audio is unavailable.");
@@ -490,7 +494,7 @@
       if (!disposed && requestVersion === audioRequestVersion) evaluationLoadingLineId = null;
     }
     if (disposed || reviewId !== build.evaluation_review_id || requestVersion !== audioRequestVersion) return;
-    if (!playbackEnabled || voiceChangesLocked) return;
+    if (!playbackEnabled || voiceChangesLocked || statusCheckUnavailable) return;
     if (!bytes) {
       onNotice("This My Voice preview is unavailable or failed its integrity check.");
       return;
@@ -589,8 +593,8 @@
       <div role="status">
         <strong class="text-sm font-semibold">Creating Quick Preview</strong>
         <p class="m-0 mt-1 text-sm text-[var(--ti-text-muted)]">Generating a temporary local listening sample.</p>
-        <button type="button" class="ti-button ti-button-secondary mt-3" disabled={previewReadOnly} onclick={() => void cancelQuickPreview()}>
-          <Square size={14} aria-hidden="true"/> Stop Preview
+        <button type="button" class="ti-button ti-button-secondary mt-3" disabled={previewReadOnly || quickPreviewCancelling} onclick={() => void cancelQuickPreview()}>
+          <Square size={14} aria-hidden="true"/> {quickPreviewCancelling ? "Stopping..." : "Stop Preview"}
         </button>
       </div>
     {:else if build.active}

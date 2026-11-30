@@ -315,3 +315,13 @@ test("selected personal voice preview verifies exact saved identity and reuses i
   assert.match(saved, /finish_native_voice_preview\(generation\)/);
   assert.doesNotMatch(saved, /write_pcm16_wav|fs::write|fs::remove_file|select_archived_personal_voice_version/);
 });
+
+test("recording admission and replay retain ownership through asynchronous receipts", () => {
+  const page = readFileSync(new URL("../../src/pages/MyVoice.svelte", import.meta.url), "utf8");
+  const build = readFileSync(new URL("../../src/components/my-voice/MyVoiceBuild.svelte", import.meta.url), "utf8");
+  assert.match(page, /recordingReadVersion\+\+;\s*onRecordingChange\(true\);[\s\S]*?myVoiceApi\.startTake/);
+  assert.match(page, /if \(voiceChangesLocked \|\| recordingStatusUnknown \|\| buildStatusUnavailable\) \{\s*untrack\(stopAllMyVoiceAudio\)/);
+  assert.match(page, /meetingVoice\?\.stopPreview\(\)/);
+  assert.match(build, /if \(!playbackEnabled \|\| voiceChangesLocked \|\| statusCheckUnavailable\) untrack\(stopAudio\)/);
+  assert.match(build, /quickPreviewCancelling \|\| \(!quickPreviewBusy && !build\.preview_active\)/);
+});

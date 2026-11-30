@@ -47,6 +47,7 @@
   let popupMessage = $state("");
   let disposed = false;
   let deviceReadRevision = 0;
+  let popupRevision = 0;
 
   const canChangeDevice = $derived(!previewReadOnly && !deviceBusy && !devicesLoading
     && !resourcesLocked && deviceReport?.ok === true && routeReport?.ok === true);
@@ -120,6 +121,7 @@
 
   function togglePopup(target: Exclude<Popup, null>): void {
     if (popup === target) { closePopup(); return; }
+    popupRevision++;
     popup = target;
     voice.cancelConfirmation("sidebar");
     popupMessage = "";
@@ -128,7 +130,7 @@
     void focusPopup(target);
   }
 
-  function closePopup(): void { popup = null; voice.cancelConfirmation("sidebar"); popupMessage = ""; }
+  function closePopup(): void { popupRevision++; popup = null; voice.cancelConfirmation("sidebar"); popupMessage = ""; }
   async function dismissPopup(): Promise<void> {
     const opened = popup;
     closePopup();
@@ -146,11 +148,13 @@
   function openAudioSettings(): void { closePopup(); onOpenAudioSettings(); }
 
   async function chooseVoice(id: "MaleVoice" | "FemaleVoice" | "personal"): Promise<void> {
-    if (await voice.choose(id, "sidebar") && popup === "voice") closePopup();
+    const revision = popupRevision;
+    if (await voice.choose(id, "sidebar") && popup === "voice" && revision === popupRevision) closePopup();
   }
 
   async function confirmVoice(): Promise<void> {
-    if (await voice.confirm("sidebar") && popup === "voice") closePopup();
+    const revision = popupRevision;
+    if (await voice.confirm("sidebar") && popup === "voice" && revision === popupRevision) closePopup();
   }
 
   function unsafeDevice(kind: DeviceKind, device: AudioDeviceSummary, ambiguous: string[]): boolean {
@@ -169,6 +173,7 @@
       const candidate = list?.find((device) => deviceId(device) === requestedId);
       if (!candidate || unsafeDevice(kind, candidate, ambiguous ?? [])) return;
     }
+    const revision = popupRevision;
     deviceBusy = true;
     popupMessage = "Checking device...";
     let accepted = false;
@@ -179,7 +184,7 @@
       accepted = true;
       await onSettingsChange(result.settings);
       await onRefresh(result.message);
-      closePopup();
+      if (!disposed && popup === "devices" && revision === popupRevision) closePopup();
     } catch {
       if (disposed) return;
       popupMessage = accepted

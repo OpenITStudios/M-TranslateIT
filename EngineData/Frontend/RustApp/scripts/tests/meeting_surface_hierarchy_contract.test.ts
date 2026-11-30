@@ -482,3 +482,13 @@ test("library read failures preserve a read-only observed list and expose explic
   assert.match(nav, /Retry library/);
   assert.match(nav, /library\.ok \? "No recent meetings" : "Recent Meetings unavailable"/);
 });
+
+test("audio selection keeps verified value and delayed picker success cannot close a different invocation", () => {
+  const settings = readFileSync(new URL("../../src/pages/Settings.svelte", import.meta.url), "utf8");
+  const sidebar = readFileSync(new URL("../../src/components/layout/SidebarUserControls.svelte", import.meta.url), "utf8");
+  assert.match(settings, /select\.value = currentDevice\(kind\);\s*return requested/);
+  assert.match(settings, /if \(!result\.ok\) \{\s*deviceSelectionUnverified = true/);
+  assert.match(settings, /if \(deviceSelectionUnverified\) \{\s*const saved = await runtimeApi\.loadSettings\(\)/);
+  assert.match(sidebar, /popup === "devices" && revision === popupRevision\) closePopup/);
+  assert.match(sidebar, /popup === "voice" && revision === popupRevision\) closePopup/);
+});
