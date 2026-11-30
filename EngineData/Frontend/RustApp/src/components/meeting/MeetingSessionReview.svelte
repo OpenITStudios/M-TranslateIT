@@ -12,11 +12,9 @@
   let {
     sessionActive,
     openByDefault = false,
-    onNotice,
   }: {
     sessionActive: boolean;
     openByDefault?: boolean;
-    onNotice: (message: string) => void;
   } = $props();
 
   let snapshot = $state<MeetingCommittedTurnsSnapshot | null>(null);
@@ -27,6 +25,9 @@
   });
   let query = $state("");
   let copied = $state(false);
+  let feedback = $state("");
+  let loading = $state(false);
+  let readFailed = $state(false);
   let loadedForInactive = false;
   let readRevision = 0;
 
@@ -36,12 +37,17 @@
 
   async function loadReview(): Promise<void> {
     const revision = ++readRevision;
+    loading = true;
+    readFailed = false;
     try {
       const result = await runtimeApi.getRecentMeetingTranscript();
       if (revision !== readRevision || sessionActive) return;
+      readFailed = !result.ok;
       snapshot = result.ok && result.turns.length > 0 ? result : null;
     } catch {
-      if (revision === readRevision && !sessionActive) snapshot = null;
+      if (revision === readRevision && !sessionActive) { snapshot = null; readFailed = true; }
+    } finally {
+      if (revision === readRevision) loading = false;
     }
   }
 
@@ -53,10 +59,10 @@
       await navigator.clipboard.writeText(value);
       if (revision !== readRevision || sessionActive) return;
       copied = true;
-      onNotice("Session review copied.");
+      feedback = "Session review copied.";
       window.setTimeout(() => { if (revision === readRevision) copied = false; }, 1400);
     } catch {
-      if (revision === readRevision && !sessionActive) onNotice("Couldn't copy the session review.");
+      if (revision === readRevision && !sessionActive) feedback = "Couldn't copy the session review.";
     }
   }
 
@@ -66,6 +72,9 @@
       loadedForInactive = false;
       query = "";
       copied = false;
+      feedback = "";
+      loading = false;
+      readFailed = false;
       snapshot = null;
     } else if (!loadedForInactive) {
       loadedForInactive = true;
@@ -96,6 +105,7 @@
           {#if copied}<Check size={14} aria-hidden="true" />{:else}<Copy size={14} aria-hidden="true" />{/if}{copied ? "Copied" : "Copy all"}
         </button>
       </div>
+      {#if feedback}<p class="mb-3 text-[13px] leading-5" role="status">{feedback}</p>{/if}
       <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users need focus to scroll this named region.) -->
       <div class="max-h-[min(68vh,720px)] overflow-y-auto" role="region" aria-label="Last Meeting conversation" tabindex="0">
         {#each visibleTurns as turn (turn.sequence)}
@@ -109,8 +119,11 @@
       </div>
     </div>
   </section>
-{:else if openByDefault}
+{:else if openByDefault && !sessionActive}
   <p class="m-0 rounded-[var(--ti-radius-md)] border border-[var(--ti-border)] p-4 text-[13px] text-[var(--ti-text-muted)]" role="status">
-    No last Meeting transcript is available here. Earlier sessions may be in Saved Meeting.
+    {loading ? "Checking last Meeting..." : readFailed ? "Last Meeting could not be checked." : "No last Meeting transcript is available here. Earlier sessions may be in Saved Meeting."}
   </p>
+  {#if readFailed && !loading}
+    <button type="button" class="ti-button ti-button-secondary mt-3" onclick={() => void loadReview()}>Retry transcript</button>
+  {/if}
 {/if}

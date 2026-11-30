@@ -589,3 +589,14 @@ test("archive writes verify current directory and never truncate a staged file",
   assert.match(archive, /let owned = matches!\(owned_directory\(&base, &dir\), Ok\(true\)\)/);
   assert.match(archive, /fn archive_stage_refuses_existing_staging_file_without_truncation/);
 });
+
+test("saved and last transcript feedback stays in its owning view without full runtime refresh", () => {
+  assert.match(ui, /let feedback = \$state\(""\)/);
+  assert.match(ui, /\{feedback\}<\/p>/);
+  assert.match(ui, /Retry transcript/);
+  assert.match(review, /readFailed = !result\.ok/);
+  assert.match(review, /Retry transcript/);
+  assert.match(page, /<MeetingChannel session=\{selectedSession\} \{previewReadOnly\}/);
+  assert.match(page, /<MeetingSessionReview sessionActive=\{meeting\.hasSession\} openByDefault=\{true\} \/>/);
+  assert.doesNotMatch(page, /onNotice=\{\(message\) => void onRefresh\(message\)\}/);
+});

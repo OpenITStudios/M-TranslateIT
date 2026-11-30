@@ -9,15 +9,15 @@
   } from "./transcriptPreferences";
   import MeetingTurnBubble from "./MeetingTurnBubble.svelte";
 
-  let { session, onNotice, previewReadOnly = false }: {
+  let { session, previewReadOnly = false }: {
     session: MeetingLibrarySession;
-    onNotice: (message: string) => void;
     previewReadOnly?: boolean;
   } = $props();
 
   let snapshot = $state<MeetingCommittedTurnsSnapshot | null>(null);
   let loading = $state(false);
   let failed = $state("");
+  let feedback = $state("");
   let copied = $state(false);
   let exporting = $state(false);
   let exportRevision = 0;
@@ -111,6 +111,7 @@
     // A search belongs to the selected channel; never carry it into another archive.
     query = "";
     copied = false;
+    feedback = "";
     exportResult = null;
     exportRevision++;
     htmlPreviewRevision++;
@@ -132,6 +133,7 @@
     loading = true;
     copied = false;
     failed = "";
+    feedback = "";
     snapshot = null;
     try {
       const result = await runtimeApi.getSavedMeetingTranscriptPreview(id);
@@ -157,13 +159,13 @@
       const result = await runtimeApi.previewSavedMeetingTranscriptHtml(id);
       if (revision !== htmlPreviewRevision || session.session_id !== id) return;
       if (!result.ok) {
-        onNotice(result.message || "HTML document preview is unavailable.");
+        feedback = result.message || "HTML document preview is unavailable.";
         return;
       }
       htmlPreview = { html: result.html, count: result.entry_count };
     } catch {
       if (revision === htmlPreviewRevision && session.session_id === id) {
-        onNotice("HTML document preview could not be rendered.");
+        feedback = "HTML document preview could not be rendered.";
       }
     } finally {
       if (revision === htmlPreviewRevision) previewBusy = false;
@@ -179,15 +181,15 @@
       const result = await runtimeApi.exportSavedMeetingTranscriptHtml(id);
       if (session.session_id !== id || revision !== exportRevision) return;
       if (!result.ok || !result.file_path) {
-        onNotice(result.message || "HTML transcript export could not be verified.");
+        feedback = result.message || "HTML transcript export could not be verified.";
         return;
       }
       exportResult = { path: result.file_path, count: result.turn_count, incomplete: result.incomplete };
-      onNotice(result.incomplete
+      feedback = result.incomplete
         ? "HTML exported, but archive completeness could not be verified."
-        : "HTML transcript exported.");
+        : "HTML transcript exported.";
     } catch {
-      if (session.session_id === id && revision === exportRevision) onNotice("HTML transcript export failed; saved conversation was not changed.");
+      if (session.session_id === id && revision === exportRevision) feedback = "HTML transcript export failed; saved conversation was not changed.";
     } finally {
       if (revision === exportRevision) exporting = false;
     }
@@ -200,9 +202,9 @@
       await navigator.clipboard.writeText(formatMeetingTranscript(visibleTurns));
       if (revision !== readRevision || session.session_id !== id) return;
       copied = true;
-      onNotice("Matching loaded phrases copied with original and translated text.");
+      feedback = "Matching loaded phrases copied with original and translated text.";
     } catch {
-      if (revision === readRevision && session.session_id === id) onNotice("Could not copy saved Meeting entries.");
+      if (revision === readRevision && session.session_id === id) feedback = "Could not copy saved Meeting entries.";
     }
   }
 
@@ -210,14 +212,14 @@
     if (!exportResult || previewReadOnly) return;
     const id = session.session_id;
     const revision = exportRevision;
-    const fileName = exportResult.path.split("/").pop();
+    const fileName = exportResult.path.split(/[\\/]/).pop();
     if (!fileName) return;
     try {
       const result = await runtimeApi.openSavedMeetingHtml(id, fileName, folder);
       if (revision !== exportRevision || session.session_id !== id) return;
-      if (!result.ok) onNotice(result.message);
+      if (!result.ok) feedback = result.message;
     } catch {
-      if (revision === exportRevision && session.session_id === id) onNotice("Could not open the exported HTML location.");
+      if (revision === exportRevision && session.session_id === id) feedback = "Could not open the exported HTML location.";
     }
   }
 
@@ -227,9 +229,9 @@
     const revision = exportRevision;
     try {
       await navigator.clipboard.writeText(exportResult.path);
-      if (revision === exportRevision && session.session_id === id) onNotice("Transcript file location copied.");
+      if (revision === exportRevision && session.session_id === id) feedback = "Transcript file location copied.";
     } catch {
-      if (revision === exportRevision && session.session_id === id) onNotice("Could not copy the file location.");
+      if (revision === exportRevision && session.session_id === id) feedback = "Could not copy the file location.";
     }
   }
 </script>
@@ -321,10 +323,14 @@
         </div>
       </div>
     {/if}
+    {#if feedback}
+      <p class="m-0 break-words text-[13px] leading-5 text-[var(--ti-text)]" role="status" aria-live="polite">{feedback}</p>
+    {/if}
     {#if loading}
       <p class="text-[13px] text-[var(--ti-text-muted)]" role="status">Loading Meeting...</p>
     {:else if failed}
       <p class="text-[13px] text-[var(--ti-warning)]" role="alert">{failed}</p>
+      <button type="button" class="ti-button ti-button-secondary justify-self-start" disabled={previewReadOnly || loading} onclick={() => void load(session.session_id)}>Retry transcript</button>
     {:else if snapshot}
       {#if snapshot.turns.length === 0}
         <p class="text-[13px] text-[var(--ti-text-muted)]">{session.entry_count === 0 ? "No recognized phrases in this Meeting." : "No phrases could be loaded from this archive preview."}</p>

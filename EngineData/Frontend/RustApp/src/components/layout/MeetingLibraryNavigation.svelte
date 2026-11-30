@@ -47,7 +47,18 @@
   // The native archive list is newest-first. Show ALL pins plus five ordinary
   // recent sessions; never let the pin quota hide an ordinary recent meeting.
   const recent = $derived(showAllRecent ? pinnedFirst(library?.sessions ?? []) : recentMeetings(library?.sessions ?? []));
-  const uncategorized = $derived(pinnedFirst((library?.sessions ?? []).filter(session => session.project_id === null)));
+  // Group once per library observation, preserving the pinned-first order.
+  // Each Project reads its own bucket instead of scanning the entire history.
+  const sessionsByProject = $derived.by(() => {
+    const groups = new Map<string | null, MeetingLibrarySession[]>();
+    for (const session of pinnedFirst(library?.sessions ?? [])) {
+      const group = groups.get(session.project_id);
+      if (group) group.push(session);
+      else groups.set(session.project_id, [session]);
+    }
+    return groups;
+  });
+  const uncategorized = $derived(sessionsByProject.get(null) ?? []);
   function selectedIn(session: MeetingLibrarySession, surface: "recent" | "project"): boolean {
     // Recent is a shortcut to the same channel, not a second Meeting identity.
     // Keep one visible active location: the origin selected by the user.
@@ -342,7 +353,7 @@
     {/each}
   {/if}
   {#each library.projects as project (project.project_id)}
-    {@const projectSessions = library.sessions.filter(session => session.project_id === project.project_id)}
+    {@const projectSessions = sessionsByProject.get(project.project_id) ?? []}
     <div class="ti-library-popup-anchor">
     <div class="ti-library-channel">
       <button type="button" class="ti-channel-item min-w-0 flex-1"
@@ -370,7 +381,7 @@
     </div>
     {@render actionEditor("project:" + project.project_id)}
     {#if !collapsed[project.project_id]}
-      {#each pinnedFirst(projectSessions) as session (session.session_id)}
+      {#each projectSessions as session (session.session_id)}
         {@render meetingRow(session, "project")}
       {/each}
     {/if}

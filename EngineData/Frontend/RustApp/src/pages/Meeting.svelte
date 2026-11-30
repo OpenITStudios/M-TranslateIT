@@ -176,7 +176,7 @@
     </div>
   {:else if section === "session"}
     {#if selectedSession}
-      <MeetingChannel session={selectedSession} onNotice={(message) => void onRefresh(message)} {previewReadOnly}/>
+      <MeetingChannel session={selectedSession} {previewReadOnly}/>
     {:else}
       <div class="flex min-h-0 flex-1 items-center justify-center p-6 text-center text-[13px] text-[var(--ti-text-muted)]">
         This Meeting is no longer available. Choose another Meeting from Recent or Projects.
@@ -192,7 +192,7 @@
           The last-session review becomes available after Meeting stops. The current session is still running; choose Live Meeting to view its transcript.
         </p>
       {:else}
-        <MeetingSessionReview sessionActive={meeting.hasSession} openByDefault={true} onNotice={(message) => void onRefresh(message)} />
+        <MeetingSessionReview sessionActive={meeting.hasSession} openByDefault={true} />
       {/if}
     </div>
   {/if}

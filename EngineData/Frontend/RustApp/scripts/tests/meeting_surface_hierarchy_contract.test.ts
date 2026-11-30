@@ -362,7 +362,8 @@ test("HOME only shows Start Meeting and My Voice, with Recent and Projects below
   assert.match(navigation, /PROJECTS/);
   assert.match(navigation, /View All/);
   assert.match(navigation, /recentMeetings\(library\?\.sessions \?\? \[\]\)/);
-  assert.match(navigation, /pinnedFirst\(projectSessions\)/);
+  assert.match(navigation, /for \(const session of pinnedFirst\(library\?\.sessions \?\? \[\]\)\)/);
+  assert.match(navigation, /sessionsByProject\.get\(project\.project_id\)/);
   assert.match(navigation, /showAllRecent = !showAllRecent/);
   assert.match(app, /liveSessionId=\{snapshot\.meeting\.live \? meetingStatus\?\.session_id \?\? null : null\}/);
 });
