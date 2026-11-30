@@ -222,10 +222,10 @@
         <strong class="text-sm">Meeting Voice</strong>
         <button type="button" class="ti-user-popup-close" aria-label="Close Voice Actor menu" onclick={() => void dismissPopup()}>×</button>
       </header>
-      <div class="max-h-[min(420px,calc(100vh-135px))] overflow-y-auto p-2">
+      <div class="min-h-0 max-h-[420px] overflow-y-auto p-2">
         {#if voice.verified}
           <p class="ti-user-menu-heading">SELECTED VOICE</p>
-          <p class="mx-2 mb-3 mt-0 text-[12px] font-semibold text-[var(--ti-text)]">{voice.label}</p>
+          <p class="mx-2 mb-3 mt-0 break-words text-[12px] font-semibold text-[var(--ti-text)]">{voice.label}</p>
           <p class="ti-user-menu-heading">AVAILABLE VOICES</p>
         {/if}
         {#if voice.loading}
@@ -278,7 +278,7 @@
         <strong class="text-sm">Audio Devices</strong>
         <button type="button" class="ti-user-popup-close" aria-label="Close Audio Devices menu" onclick={() => void dismissPopup()}>×</button>
       </header>
-      <div class="max-h-[min(490px,calc(100vh-135px))] overflow-y-auto p-2">
+      <div class="min-h-0 max-h-[490px] overflow-y-auto p-2">
         {#if devicesLoading}
           <p class="px-2 py-3 text-xs text-[var(--ti-text-muted)]" role="status">Checking Windows audio devices...</p>
         {:else}
@@ -313,7 +313,7 @@
         {/if}
         {#if popupMessage}<p class="mx-2 my-2 text-xs leading-5 text-[var(--ti-warning)]" role="status">{popupMessage}</p>{/if}
       </div>
-      <div class="flex justify-between border-t border-[var(--ti-border)] px-2 py-2">
+      <div class="flex shrink-0 flex-wrap justify-between gap-1 border-t border-[var(--ti-border)] px-2 py-2">
         <button type="button" class="ti-user-menu-utility" disabled={devicesLoading || deviceBusy}
           onclick={() => void readDevices()}><RotateCw size={14}/> Refresh</button>
         <button type="button" class="ti-user-menu-utility" onclick={openAudioSettings}>Voice &amp; Audio Settings</button>

@@ -88,7 +88,7 @@
     {/if}
     <div>
       <div class="mb-4 flex flex-wrap items-center justify-end gap-2 border-b border-[var(--ti-border)] pb-4" role="group" aria-label="Last Meeting conversation tools">
-        <label class="relative min-w-[190px] flex-1 sm:max-w-[320px]">
+        <label class="relative min-w-0 flex-1 sm:min-w-[190px] sm:max-w-[320px]">
           <Search size={16} class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--ti-text-soft)]" aria-hidden="true" />
           <input class="ti-field min-h-9 w-full pl-10 pr-3 text-[13px]" bind:value={query} placeholder="Search conversation..." aria-label="Search last Meeting" />
         </label>

@@ -477,7 +477,7 @@
     <label class="grid gap-2 text-sm font-medium">Voice name<input class="ti-field" type="text" bind:value={nameDraft} maxlength={160} disabled={busy}/></label>
     {#if !validVoiceDisplayName(nameDraft)}<p class="m-0 text-[13px] text-[var(--ti-warning)]">Enter a name of 1–80 characters without control characters.</p>{/if}
   </div>
-  <footer class="flex justify-end gap-2 border-t border-[var(--ti-border)] p-4">
+  <footer class="flex flex-wrap justify-end gap-2 border-t border-[var(--ti-border)] p-4">
     <button type="button" class="ti-button ti-button-secondary" disabled={busy} onclick={() => renameDialog?.close()}>Cancel</button>
     <button type="button" class="ti-button" disabled={busy || voiceChangesLocked || !validVoiceDisplayName(nameDraft)} onclick={() => void renameVersion()}>{busy ? "Saving..." : "Save"}</button>
   </footer>

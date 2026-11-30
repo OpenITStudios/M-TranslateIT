@@ -157,6 +157,10 @@
 </script>
 
 <section class="flex h-full min-h-0 flex-col gap-3">
+  {#if activity.warning || status.incoming.degraded || archiveErrors > 0 || missingSpeech}
+    <!-- Keep simultaneous warnings readable without taking the whole transcript viewport. -->
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users need to scroll this named region.) -->
+    <div class="max-h-[35%] shrink-0 space-y-2 overflow-y-auto pr-1" role="region" aria-label="Meeting warnings" tabindex="0">
   {#if activity.warning}
     <p class="m-0 text-sm leading-6 text-[var(--ti-warning)]">{activity.detail}</p>
   {/if}
@@ -179,6 +183,8 @@
       These counts combine your microphone and incoming meeting audio; they do not identify a speaker.
       Important details may need repeating.
     </p>
+  {/if}
+    </div>
   {/if}
 
   <section class="flex min-h-0 flex-1 flex-col" aria-label="Translated conversation">

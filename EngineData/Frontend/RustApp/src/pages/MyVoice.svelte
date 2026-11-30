@@ -119,11 +119,11 @@
     { value: "natural", label: "Natural Conversations" },
     { value: "detailed", label: "Detailed Explanations" },
   ];
+  const browseSearch = $derived(browseQuery.trim().toLowerCase());
   const browseFiltered = $derived(recordingState.lines.filter((line) =>
     (browseLevel === "all" || line.level === browseLevel) &&
-    (browseQuery.trim() === "" ||
-      line.text.toLowerCase().includes(browseQuery.trim().toLowerCase()) ||
-      String(line.line_id).includes(browseQuery.trim())),
+    (!browseSearch || line.text.toLowerCase().includes(browseSearch) ||
+      String(line.line_id).includes(browseSearch)),
   ));
   const browseVisible = $derived(browseFiltered.slice(browsePage * browsePageSize, (browsePage + 1) * browsePageSize));
   // Focus targets are used only after explicit recording or line-selection actions.
@@ -1064,7 +1064,7 @@
         <span>{consentIntent === "improve" ? "I confirm these recordings are mine or I have permission to use them." : "I confirm this is my voice or I have permission to use it."}</span>
       </label>
     </div>
-    <footer class="flex justify-end gap-2 border-t border-[var(--ti-border)] p-4">
+    <footer class="flex flex-wrap justify-end gap-2 border-t border-[var(--ti-border)] p-4">
       <button type="button" class="ti-button ti-button-secondary" onclick={() => consentDialog?.close()}>Cancel</button>
       <button type="button" class="ti-button" disabled={!consentChecked || voiceChangesLocked || busy || libraryOperationBusy || (consentIntent === "improve" && improvementBlocked)} onclick={confirmVoicePermission}>Continue</button>
     </footer>

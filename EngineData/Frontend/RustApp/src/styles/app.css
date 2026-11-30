@@ -126,6 +126,12 @@
     background: var(--ti-surface);
   }
 
+  /* Keep native modal content and its final action reachable at short heights. */
+  dialog.ti-panel {
+    max-height: calc(100vh - 32px);
+    overflow-y: auto;
+  }
+
   /* Shared Settings presentation; native selects retain keyboard/OS behavior. */
   .ti-settings-panel {
     min-width: 0;
@@ -714,7 +720,15 @@
     box-shadow: var(--ti-shadow-dialog);
   }
 
+  /* The full anchored sidebar popup, not just its list, must fit above the dock. */
+  .ti-user-controls > .ti-user-popover {
+    display: flex;
+    flex-direction: column;
+    max-height: calc(100vh - var(--ti-bottom-dock-height) - 16px);
+  }
+
   .ti-user-popover-heading {
+    flex-shrink: 0;
     display: flex;
     min-height: 43px;
     align-items: center;
@@ -771,6 +785,7 @@
   }
 
   .ti-user-menu-footer {
+    flex-shrink: 0;
     display: block;
     min-height: 40px;
     width: 100%;

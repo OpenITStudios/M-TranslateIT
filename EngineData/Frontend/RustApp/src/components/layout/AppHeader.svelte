@@ -104,18 +104,29 @@
     moreOpen = !moreOpen;
     if (moreOpen) {
       await tick();
-      moreRoot?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus();
+      if (moreOpen) moreRoot?.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')?.focus();
     }
   }
   function handleGlobalClick(event: MouseEvent): void {
     if (moreOpen && event.target instanceof Node && !moreRoot?.contains(event.target)) closeMore();
   }
   function handleGlobalKey(event: KeyboardEvent): void {
-    if (moreOpen && event.key === "Escape") {
+    if (!moreOpen || !moreRoot?.contains(document.activeElement)) return;
+    if (event.key === "Escape") {
       event.preventDefault();
       closeMore();
       void tick().then(() => moreButton?.focus());
+      return;
     }
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+    const items = Array.from(moreRoot.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)'));
+    if (!items.length) return;
+    event.preventDefault();
+    const index = items.findIndex(item => item === document.activeElement);
+    const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1
+      : event.key === "ArrowDown" ? (index + 1) % items.length
+      : index <= 0 ? items.length - 1 : index - 1;
+    items[next]?.focus();
   }
   async function changeFloatingCaptions(): Promise<void> {
     if (captionBusy || previewReadOnly) return;

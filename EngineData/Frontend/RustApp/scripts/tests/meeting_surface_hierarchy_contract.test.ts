@@ -502,3 +502,17 @@ test("source and sidebar device controls do not show unverified requested state"
   assert.match(sidebar, /!deviceSelectionUnverified/);
   assert.match(sidebar, /if \(deviceSelectionUnverified\) \{\s*const saved = await runtimeApi\.loadSettings\(\)/);
 });
+
+test("short viewport keeps Meeting warnings, anchored menus and native dialogs scrollable", () => {
+  const live = readFileSync(new URL("../../src/components/meeting/MeetingActivity.svelte", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../../src/styles/app.css", import.meta.url), "utf8");
+  const sidebar = readFileSync(new URL("../../src/components/layout/SidebarUserControls.svelte", import.meta.url), "utf8");
+  const header = readFileSync(new URL("../../src/components/layout/AppHeader.svelte", import.meta.url), "utf8");
+  assert.match(live, /max-h-\[35%\] shrink-0 space-y-2 overflow-y-auto/);
+  assert.match(live, /aria-label="Meeting warnings" tabindex="0"/);
+  assert.match(css, /dialog\.ti-panel \{\s*max-height: calc\(100vh - 32px\);\s*overflow-y: auto/);
+  assert.match(css, /\.ti-user-controls > \.ti-user-popover \{[\s\S]*?max-height: calc\(100vh - var\(--ti-bottom-dock-height\) - 16px\)/);
+  assert.match(sidebar, /min-h-0 max-h-\[490px\] overflow-y-auto/);
+  assert.match(header, /\["ArrowDown", "ArrowUp", "Home", "End"\]/);
+  assert.match(header, /items\[next\]\?\.focus\(\)/);
+});
