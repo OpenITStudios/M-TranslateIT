@@ -177,3 +177,11 @@ test("settings admission and preferences come from the same fresh locked observa
   assert.match(audio, /get_input_status\(settings: &engine::settings::RuntimeSettings\)/);
   assert.match(audio, /inspect_input_device\(settings.audio.input_device_id.as_deref\(\)\)/);
 });
+
+test("noise suppression does not substitute a requested setting for missing native readback", () => {
+  const noise = readFileSync(new URL("../../src/components/settings/MeetingNoiseSuppression.svelte", import.meta.url), "utf8");
+  assert.doesNotMatch(noise, /loadSettings\(\)\)\s*\?\?\s*candidate/);
+  assert.match(noise, /const saved = await runtimeApi\.loadSettings\(\);\s*if \(!saved\)/);
+  assert.match(noise, /disabled=\{locked \|\| saving \|\| unverified\}/);
+  assert.match(noise, /Check setting/);
+});

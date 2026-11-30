@@ -44,13 +44,14 @@
   let routeReport = $state<VirtualMicRouteContractStatus | null>(null);
   let devicesLoading = $state(false);
   let deviceBusy = $state(false);
+  let deviceSelectionUnverified = $state(false);
   let popupMessage = $state("");
   let disposed = false;
   let deviceReadRevision = 0;
   let popupRevision = 0;
 
   const canChangeDevice = $derived(!previewReadOnly && !deviceBusy && !devicesLoading
-    && !resourcesLocked && deviceReport?.ok === true && routeReport?.ok === true);
+    && !resourcesLocked && !deviceSelectionUnverified && deviceReport?.ok === true && routeReport?.ok === true);
   const statusHint = $derived(
     presence === "Live" ? meetingMuted ? "Muted" : "Meeting is live"
       : presence === "Ready" ? "Ready" : presence === "Stop Needed" ? "Stop needed" : presence,
@@ -89,11 +90,19 @@
   });
 
   async function readDevices(): Promise<void> {
-    if (previewReadOnly) return;
+    if (previewReadOnly || deviceBusy) return;
     const revision = ++deviceReadRevision;
     devicesLoading = true;
     popupMessage = "";
     try {
+      if (deviceSelectionUnverified) {
+        const saved = await runtimeApi.loadSettings();
+        if (disposed || revision !== deviceReadRevision) return;
+        if (!saved) { popupMessage = "Saved audio preference is unverified. Select Refresh to retry."; return; }
+        await onSettingsChange(saved);
+        if (disposed || revision !== deviceReadRevision) return;
+        deviceSelectionUnverified = false;
+      }
       const [list, route] = await Promise.all([
         runtimeProductFacade.loadProductAudioDevices(),
         runtimeApi.getVirtualMicRouteStatus(),
@@ -180,13 +189,19 @@
     try {
       const result = await runtimeProductFacade.selectProductAudioDevice(kind, requestedId, settings);
       if (disposed) return;
-      if (!result.ok) { popupMessage = result.message; onNotice(result.message); return; }
+      if (!result.ok) {
+        deviceSelectionUnverified = true;
+        popupMessage = result.message + " Select Refresh before another change.";
+        onNotice(popupMessage);
+        return;
+      }
       accepted = true;
       await onSettingsChange(result.settings);
       await onRefresh(result.message);
       if (!disposed && popup === "devices" && revision === popupRevision) closePopup();
     } catch {
       if (disposed) return;
+      deviceSelectionUnverified = true;
       popupMessage = accepted
         ? "Device was accepted, but its current setting could not be refreshed."
         : "Device change could not be verified. Open Voice & Audio Settings.";

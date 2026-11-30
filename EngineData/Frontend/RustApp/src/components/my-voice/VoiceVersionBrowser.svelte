@@ -164,8 +164,9 @@
         pendingId = null;
         return;
       }
+      const known = new Set(more ? versions?.items.map(item => item.version_id) ?? [] : []);
       versions = more && versions
-        ? { ...next, items: [...versions.items, ...next.items] }
+        ? { ...next, items: [...versions.items, ...next.items.filter(item => !known.has(item.version_id))] }
         : next;
       error = false;
       if (pendingId && !versions.items.some((item) => item.version_id === pendingId)) {
@@ -183,20 +184,21 @@
 
   $effect(() => {
     const revision = openRevision;
+    const readingOrMutating = busy;
     if (inline) {
-      const show = visible;
-      untrack(() => {
-        opened = show;
-        if (show && !previewReadOnly) void load();
-      });
+      if (!visible) { opened = false; return; }
+      // A refresh requested while a read/mutation is busy must remain pending.
+      // Consume only when load can start; no new timer or queue.
+      if (readingOrMutating || (opened && revision === lastOpenRevision)) return;
+      opened = true;
+      lastOpenRevision = revision;
+      if (!previewReadOnly) untrack(() => { void load(); });
       return;
     }
-    if (revision <= lastOpenRevision) return;
+    if (readingOrMutating || revision <= lastOpenRevision) return;
     lastOpenRevision = revision;
-    if (!opened) {
-      opened = true;
-      void load();
-    }
+    opened = true;
+    untrack(() => { void load(); });
   });
 
   function toggle(): void {

@@ -236,3 +236,10 @@ test("voice display names are bounded mutable metadata and not model identities"
   assert.match(build, /bind:value=\{voiceName\}/);
   assert.match(build, /native_saved_name_attention/);
 });
+
+test("voice library defers a requested refresh until the existing operation settles", () => {
+  const browser = frontend("components/my-voice/VoiceVersionBrowser.svelte");
+  assert.match(browser, /const readingOrMutating = busy/);
+  assert.match(browser, /if \(readingOrMutating \|\| \(opened && revision === lastOpenRevision\)\) return;\s*opened = true;\s*lastOpenRevision = revision/);
+  assert.match(browser, /next\.items\.filter\(item => !known\.has\(item\.version_id\)\)/);
+});

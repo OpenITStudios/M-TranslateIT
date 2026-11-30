@@ -60,7 +60,9 @@
   const showBanner = $derived(notice.kind === "error" || notice.kind === "attention" || notice.kind === "unverified");
 
   let sourceChanging = $state(false);
-  let currentSource = $state<"original" | "translateit">("translateit");
+  const currentSource = $derived<"original" | "translateit">(
+    snapshot.meetingSession?.audio_source === "original" ? "original" : "translateit"
+  );
   let moreOpen = $state(false);
   let captionBusy = $state(false);
   let moreRoot = $state<HTMLDivElement>();
@@ -68,11 +70,12 @@
   const sourceEditable = $derived(Boolean(route === "meeting" && meetingSection === "live"
     && snapshot.meetingSession && (snapshot.meeting.live ||
       (!snapshot.meeting.hasSession && snapshot.meeting.lifecycle === "idle"))));
-  $effect(() => {
-    if (!sourceChanging && snapshot.meetingSession) {
-      currentSource = snapshot.meetingSession.audio_source === "original" ? "original" : "translateit";
-    }
-  });
+  function chooseSource(event: Event): void {
+    const select = event.currentTarget as HTMLSelectElement;
+    const requested = select.value === "original" ? "original" : "translateit";
+    select.value = currentSource;
+    void selectSource(requested);
+  }
   async function selectSource(source: "original" | "translateit"): Promise<void> {
     if (!sourceEditable || sourceChanging || currentSource === source || previewReadOnly) return;
     sourceChanging = true;
@@ -81,13 +84,12 @@
         ? await runtimeApi.selectMeetingAudioSource(source)
         : await runtimeApi.selectMeetingPreferredAudioSource(source);
       if (result?.ok) {
-        currentSource = result.source;
         await onRefresh?.(result.message);
       } else {
         await onRefresh?.(result?.message ?? "Audio Sent could not be changed.");
       }
     } catch {
-      await onRefresh?.("Audio Sent selection could not be verified. The previous source was kept.");
+      await onRefresh?.("Audio Sent selection could not be verified. Check the current Meeting source.");
     } finally { sourceChanging = false; }
   }
   // The header persists between pages. A menu from the previous page must not
@@ -159,7 +161,7 @@
           <span class="hidden text-[12px] font-medium text-[var(--ti-text-muted)] sm:inline">Send to call</span>
           <select aria-label="Audio sent to the call: translated or original microphone" title="Choose translated audio or your original microphone for the call" class="min-w-0 max-w-[138px] bg-transparent text-[12px] font-medium"
             value={currentSource} disabled={sourceChanging || snapshot.meeting.busy || previewReadOnly}
-            onchange={(event) => void selectSource(event.currentTarget.value === "original" ? "original" : "translateit")}>
+            onchange={chooseSource}>
             <option value="translateit">{MEETING_SOURCE_LABELS.translateit}</option>
             <option value="original">{MEETING_SOURCE_LABELS.original}</option>
           </select>

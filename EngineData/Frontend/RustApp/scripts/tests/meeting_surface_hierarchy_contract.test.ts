@@ -492,3 +492,13 @@ test("audio selection keeps verified value and delayed picker success cannot clo
   assert.match(sidebar, /popup === "devices" && revision === popupRevision\) closePopup/);
   assert.match(sidebar, /popup === "voice" && revision === popupRevision\) closePopup/);
 });
+
+test("source and sidebar device controls do not show unverified requested state", () => {
+  const header = readFileSync(new URL("../../src/components/layout/AppHeader.svelte", import.meta.url), "utf8");
+  const sidebar = readFileSync(new URL("../../src/components/layout/SidebarUserControls.svelte", import.meta.url), "utf8");
+  assert.match(header, /const currentSource = \$derived/);
+  assert.doesNotMatch(header, /currentSource = result\.source/);
+  assert.match(header, /select\.value = currentSource/);
+  assert.match(sidebar, /!deviceSelectionUnverified/);
+  assert.match(sidebar, /if \(deviceSelectionUnverified\) \{\s*const saved = await runtimeApi\.loadSettings\(\)/);
+});
