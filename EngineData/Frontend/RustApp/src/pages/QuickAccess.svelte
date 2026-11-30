@@ -101,12 +101,15 @@
   function syncFromNative(next: ApplicationSnapshot): void {
     // Native application snapshots carry a monotonic observation revision.
     // A delayed poll or event cannot overwrite a newer confirmed source state.
+    // A revision-bearing unavailable observation also participates in ordering.
+    if (next.revision > 0 && next.revision < lastNativeRevision) return;
     const available = next.revision > 0 && next.lifecycle !== "unavailable"
       && next.meeting.lifecycle !== "unavailable"
       && next.meeting.runtime_claim !== "frontend_bridge_unavailable";
     if (!available) {
       // Failed reads are not older valid observations. Disable native actions
       // until a new verified snapshot arrives; keep the revision high-water.
+      if (next.revision > 0) lastNativeRevision = next.revision;
       snapshot = next;
       confirmingStop = false;
       return;
@@ -197,7 +200,7 @@
       const native = await applicationRuntimeApi.getSnapshot();
       if (!disposed) syncFromNative(native);
       const actual = snapshot?.meeting ?? native.meeting;
-      if (!result?.ok || actual.audio_source !== requested
+      if (!result?.ok || !verified || actual.audio_source !== requested
         || (wasLive ? actual.lifecycle !== "live" || !actual.authority_active
           || actual.session_id !== sessionId || actual.generation !== generation
           : actual.lifecycle !== "idle" || actual.has_session)) {
@@ -255,10 +258,12 @@
       );
       if (!disposed) syncFromNative(result.snapshot);
       const actual = snapshot?.meeting ?? result.snapshot.meeting;
-      if (!result.ok
+      const receipt = result.snapshot.meeting;
+      if (!result.ok || !verified
         || (stop && (actual.has_session || actual.lifecycle !== "idle"))
         || (!stop && (actual.lifecycle !== "live"
           || !actual.authority_active || actual.owner_id !== APPLICATION_MEETING_OWNER_ID
+          || actual.session_id !== receipt.session_id || actual.generation !== receipt.generation
           || actual.audio_source !== requestedSource))) {
         errorMessage = result.message || "Meeting state was not confirmed. Try again.";
         resultMessage = "";
@@ -290,7 +295,7 @@
       const native = await applicationRuntimeApi.getSnapshot();
       if (!disposed) syncFromNative(native);
       const actual = snapshot?.meeting ?? native.meeting;
-      if (!response?.ok || actual.muted !== desired
+      if (!response?.ok || !verified || actual.muted !== desired
         || actual.lifecycle !== "live" || !actual.authority_active
         || actual.session_id !== sessionId || actual.generation !== generation) {
         errorMessage = response?.message ?? "Mute status could not be confirmed.";
@@ -359,7 +364,10 @@
     const connect = async () => {
       try {
         const unlisten = await applicationRuntimeApi.subscribe((event) => {
-          if (!disposed && !busy && event.snapshot.revision > 0) syncFromNative(event.snapshot);
+          // Busy disables local controls, not observation of another window's
+          // Stop/Start/source change. The action receipt cannot replace a newer event.
+          if (!disposed && event.snapshot.revision > 0) syncFromNative(event.snapshot);
+          else if (!disposed && !busy) syncFromNative(event.snapshot);
         });
         if (disposed) unlisten();
         else unlistenRuntime = unlisten;
@@ -368,7 +376,10 @@
     const onFocus = () => {
       cancelAutoClose();
       confirmingStop = false;
-      if (!busy) resultMessage = "";
+      if (!busy) {
+        resultMessage = "";
+        snapshot = null; // Reopened popup must obtain a current observation.
+      }
       // Preserve an unacknowledged error across close/reopen. New actions
       // explicitly clear it, so the user never loses a failed-switch reason.
       startPolling();

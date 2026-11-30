@@ -131,9 +131,9 @@ test("Quick Access owns at most one focused recovery timer and releases it on bl
 });
 
 test("Popup success from a hidden operation cannot dismiss a later invocation", () => {
-  assert.match(popup, /if \(!document\.hasFocus\(\)\) return/);
+  assert.match(popup, /if \(!document\.hasFocus\(\) \|\| startRevision !== actionRevision\) return/);
   assert.match(popup, /const token = \+\+actionRevision/);
-  assert.match(popup, /if \(!busy\) resultMessage = ""/);
+  assert.match(popup, /if \(!busy\) \{\s*resultMessage = "";\s*snapshot = null/);
 });
 
 
@@ -229,4 +229,11 @@ test("Quick Access rejects unavailable and stale snapshots, scopes Stop and conf
   assert.match(popup, /actual\.audio_source !== requestedSource/);
   assert.match(popup, /startRevision !== actionRevision/);
   assert.match(popup, /!snapshot\.resources\.audio_locked && !snapshot\.summaries\.voice\.build_active/);
+});
+
+test("Quick Access keeps native events during actions and confirms exact Start receipt", () => {
+  assert.match(popup, /if \(!disposed && event\.snapshot\.revision > 0\) syncFromNative\(event\.snapshot\)/);
+  assert.match(popup, /actual\.session_id !== receipt\.session_id \|\| actual\.generation !== receipt\.generation/);
+  assert.match(popup, /if \(!result\.ok \|\| !verified/);
+  assert.match(popup, /next\.revision > 0 && next\.revision < lastNativeRevision/);
 });
