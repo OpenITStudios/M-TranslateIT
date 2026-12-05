@@ -71,6 +71,10 @@ def evaluate_permission(
     paths = rule["scopes"].get(scope)
     if not isinstance(paths, list):
         return {"decision": "deny", "reason": "unregistered semantic scope"}
+    if path.startswith(".agent-standard/"):
+        if scope != "governance" or path not in paths:
+            return {"decision": "deny", "reason": "only exact admitted governance maintenance paths are eligible"}
+        return {"decision": "ask", "reason": "governance maintenance requires independently verified user authorization and pinned Local HEAD"}
     if _matches(path, paths):
         return {"decision": "allow", "reason": "path is within declared scope; owner and user approval still apply"}
     return {"decision": "ask", "reason": "path crosses declared semantic scope"}

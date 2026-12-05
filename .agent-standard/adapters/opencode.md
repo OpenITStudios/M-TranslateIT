@@ -6,7 +6,7 @@
 
 - Identify actual OpenCode client/session, selected primary agent (`build` or `plan` or custom), selected model/provider, current working directory, project root, Git branch/HEAD, active permissions and **where the OpenCode server executes commands**.
 - OpenCode may connect to a background service or an explicitly remote server. A local-looking UI or URL doesn't prove the server/tool executor targets the user's PC.
-- For localtest, verify local filesystem and shell are truly under user-PC control, not hosted cloud/SSH remote execution. User-selected phase and repo holds remain necessary.
+- When a check specifically needs the user PC, verify that the tools execute there. Observe the target and apply the repository profile for any check.
 
 ## OpenCode V2 source-loading facts (as checked 2026-11-13)
 
@@ -23,9 +23,9 @@ For a matching task, verify the actual native Skill load response and effective 
 
 Official references: https://opencode.ai/docs/skills and https://opencode.ai/docs/permissions . Check the actual installed host version before applying version-specific rules.
 
-## Localtest admission
+## Verification
 
-Do not run tests automatically just because `build` grants shell access. Run local checks only after the user moves the task into local validation, the host command runner is verified to target their PC, necessary fixtures are present and project holds allow it. **No GitHub Actions/cloud CI fallback**; no browser/ChatGPT control claims.
+Use the shared workflow and target repository profile. Run checks only when permitted and when this executor can provide the needed evidence. Record the actual revision, command and outcome.
 
 ## Official documentation (checked 2026-11-13)
 

@@ -214,7 +214,7 @@ def check_structure(errors: list[str]) -> None:
             expected = {entry["id"] for entry in entries}
             if registry.get("schemaVersion") != 1 or len(expected) != len(entries):
                 fail(errors, "agent skill registry version/unique identity mismatch")
-            shared = {"oits-agent-quality-review", "oits-development-brief", "oits-repository-audit"}
+            shared = {"oits-developing", "oits-design"}
             if actual != expected | shared:
                 fail(errors, f"agent skill inventory mismatch: expected={sorted(expected | shared)} actual={sorted(actual)}")
             for skill in shared:
@@ -269,17 +269,19 @@ def check_development_foundation(errors: list[str]) -> None:
     if "Unified Windows developer routing" not in ownership:
         fail(errors, "source ownership must identify the developer router owner")
     github_rules = text("GITHUB_RULES.md")
-    if "## Commit quality and cross-chat continuity" not in github_rules or "Surface" not in github_rules:
+    continuity = text(".agent-standard/core/commit-continuity-and-recovery.md")
+    if "## Commit quality and cross-chat continuity" not in github_rules or "Surface" not in continuity:
         fail(errors, "shared GitHub commit continuity contract missing")
     if "Short-prompt and session recovery" not in agents:
         fail(errors, "Local project policy lost source-grounded cold-start recovery")
-    if "source/version control only" not in agents or "CHATGPT_GITHUB" not in github_rules:
+    work_surfaces = text(".agent-standard/core/work-surfaces-and-phase-gates.md")
+    if "source/version control only" not in agents or "CHATGPT_GITHUB" not in work_surfaces:
         fail(errors, "ChatGPT source-only execution boundary missing")
-    if "LOCAL_PC_AGENT" not in github_rules or "do not run" not in github_rules.lower():
+    if "LOCAL_PC_AGENT" not in work_surfaces or "NOT_EXECUTED" not in github_rules:
         fail(errors, "shared no-PC-host and no-unexecuted-test proof boundary missing")
     if "Development preflight:" not in discipline or "Completion review:" not in discipline:
         fail(errors, "development discipline lost mandatory preflight/completion review")
-    for marker in ("Never trade away selected-branch authority", "Do not treat a GitHub commit as running code"):
+    for marker in ("Never trade away selected-branch authority", "No build/test/native proof without a real executor"):
         if marker not in github_rules:
             fail(errors, f"shared GitHub rules missing source/proof integrity: {marker}")
 
@@ -655,7 +657,9 @@ def check_chatgpt_execution_policy(errors: list[str]) -> None:
                     "cursor/plugins", "google-research/harness2",
                     "deepseek-ai/deepseek-harness", "morluto/rea",
                     "nextlevelbuilder/ui-ux-pro-max-skill", "mattpocock/skills"}
-        observed = {m["provenance"]["repository"] for m in registry["methods"]}
+        if {m["id"] for m in registry["methods"]} != {"minimal-complete-solution", "evidence-led-analysis", "adaptive-optimization"}:
+            fail(errors, "shared active method identity drift")
+        observed = {m["repository"] for m in registry["provenance"]}
         if observed != expected:
             for missing in sorted(expected - observed):
                 fail(errors, f"Agent Rules missing reviewed source: {missing}")

@@ -1,6 +1,6 @@
 # Codex CLI / IDE — Actual Local-PC Host Adapter
 
-**Scope:** use only after an actual Codex CLI or IDE session is verified to execute tools against the user's local PC. This is a **host-specific loader and proof guide**, not a separate AGENTS.md or permission override. User preference: source architecture is completed in ChatGPT+GitHub before the planned localtest phase.
+**Scope:** Codex instruction discovery and execution evidence. Use the target repository rules in any workspace.
 
 ## What to observe
 
@@ -14,13 +14,13 @@
 
 In an authenticated Codex CLI/IDE session, inspect which Skill descriptions are **advertised** from effective global/project/nested discovery paths, and verify the selected Skill's identity and content source. A GitHub `SKILL.md` is not proof Codex discovered it. Examine relevant instruction overrides before trusting the shared route.
 
-For matching tasks, record the actual **selected Skill**, whether its `SKILL.md` was **read**, and whether the procedure was followed. Record correct abstention for bounded tasks and `NOT_VERIFIED` when the Skill was unavailable or no load trace exists. No automatic installation, localtest, CI or cloud executor is authorized.
+For matching tasks, record the actual **selected Skill**, whether its `SKILL.md` was **read**, and whether the procedure was followed. Record correct abstention for bounded tasks and `NOT_VERIFIED` when the Skill was unavailable or no load trace exists. Installation and execution follow the target repository policy and current authorization.
 
 Official references: https://developers.openai.com/api/docs/guides/tools-skills and https://developers.openai.com/plugins/concepts/skills . Local Codex behavior is version/config dependent and was not executed in ChatGPT/GitHub.
 
-## Localtest admission
+## Verification
 
-The local host **may** perform local checks only after user-selected move to `LOCAL_VALIDATION`, using the source-ready handoff, available real tools, safe test fixtures and project-specific test permissions. Never use GitHub Actions, Codex Cloud or cloud CI as substitute. Report actual commands, exits and target SHA; no PASS from test code being present.
+Use the shared workflow and target repository profile. Run checks only when permitted and when this executor can provide the needed evidence. Record the actual revision, command and outcome.
 
 ## Do not infer
 

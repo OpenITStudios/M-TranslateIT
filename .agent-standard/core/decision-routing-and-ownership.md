@@ -4,19 +4,15 @@
 
 ## Decision before action
 
-For a bounded task, infer only the smallest safe contract needed. For complex work, record:
+Use the one goal and acceptance contract established in `execution-sop.md`. Routing is a decision within Understand, not a separate planning phase, form or authority check. Reuse a settled owner unless material evidence changes responsibility.
 
-`GOAL | RESULT | MODE | SCOPE/NON-GOALS | SELECTED_REPO/REF/HEAD | CURRENT_HOLDS | PRIMARY_OWNER | MATERIAL_UNKNOWN | NEXT_SAFE_ACTION | REQUIRED_PROOF | STOP`
+Distinguish the requested outcome, proposed diagnosis or solution, mandatory constraints and unresolved design choices. Treat a user's causal explanation or preferred implementation as a hypothesis unless established by evidence or explicitly required as a design constraint. A proposal is not proof; do not silently replace a required design. For a material change, check the current target's intended use and whether it already satisfies acceptance; if so, report the verified no-op without a cosmetic commit. Do not substitute a different solution for an explicitly required design without resolving the material difference. Resolve conflicting acceptance requirements before the affected write; preserve explicit non-goals and applicable safety invariants. For a material choice, first exclude options that fail mandatory acceptance, authority, safety or compatibility. Among remaining options, prefer the simplest complete supported solution, including no change or reuse where appropriate; compare actual benefits, risks, reversibility and total cost without assuming unknown values are favorable. If an unresolved trade-off could change acceptance, inspect deciding evidence or ask one consequential question before the affected action.
 
-Do not turn this into a user-facing questionnaire or a mandatory planning document. The agent should work directly when requirements and authority are already clear.
-
-**Two independent axes:**
-- **Mode** = `INSPECT`, `PLAN`, `DEVELOP`, `MAINTAIN`, `VALIDATE`, `PRODUCE`, `RELEASE`. A request to review/audit/research is read-only, regardless of how many improvements are discovered. Validation is not permission for repair; production is not permission for system development.
-- **Complexity** = bounded / standard / complex. Use a fuller development brief only when ownership, acceptance, architecture or cross-component implications are genuinely ambiguous.
+Action authority remains with the SOP and `permission-and-security.md`. A fuller brief is needed only for unresolved ownership, architecture, acceptance or cross-component implications; production does not authorize system development.
 
 ## Intent and research readiness — mandatory decision, conditional depth
 
-Before material implementation, inspect the user's actual goal, selected source/ref, current decisions, scope/non-goals, acceptance, and real permissions. Choose the **lightest** justified outcome. This decision check is mandatory; a new Skill, form or persistent checklist is not.
+Apply the **lightest** justified outcome to the current acceptance contract before material implementation. If it is already settled, proceed without repeating the readiness assessment. Do not skip updated permission or evidence checks when facts change.
 
 | Decision | When and what to do |
 | --- | --- |
@@ -49,11 +45,11 @@ An implementation technology alone does not justify a new Skill. No separate Ski
 
 ## Methods are not Skills
 
-After identifying the **one primary semantic owner**, a material source change gets the **Karpathy + Ponytail single-pass** check from `.agent-standard/methods.json`. Use a conditional lens (Pstack, Harness², DeepSeek Harness, REA, UI UX Pro Max, or Matt Pocock) only for its positive trigger, and skip it on its negative trigger. A method is **not** a new installed Skill, agent, permission, mode or alternative project router.
+Use **Minimal Complete Solution** once for material Developing or Design solutions. For an unresolved decision, select Evidence-led Analysis (cause, meaning or evidence) or Adaptive Optimization (candidate comparison) under `engineering-and-review-methods.md` and the registry; switch only when the first decision is settled and a distinct unresolved decision warrants it. Abstain for simple or settled work. Methods do not grant authority or create another workflow.
 
 ## Conditional skill selection
 
-1. Resolve mode and final output.
+1. Resolve authorized effects and final output.
 2. Determine the first wrong or necessary owner. A direct source/owner path may require **no** Skill for a bounded correction.
 3. Check positive and **negative** triggers. Select one primary Skill only where it contributes a real procedure or judgment.
 4. Read only its required source and direct references; supporting skills answer narrowly defined questions, not create parallel control planes.
@@ -61,30 +57,32 @@ After identifying the **one primary semantic owner**, a material source change g
 
 ## Activation decision table
 
-This is the **single canonical routing decision map**, not a new agent, Skill registry, or model-generated checklist. Apply it when the task's owner/Skill is non-obvious. Mode and permissions still come from root/profile. Evaluate positive and negative triggers; do not preload every Skill or method.
+Developing and Design are the only universal work categories, with overlap. They do not classify every message or establish two mandatory passes. Select by principal requested result and existing domain procedure; a mixed result keeps one accountable owner and one acceptance contract.
 
 | Route ID | Positive trigger | Primary selection | Negative trigger / abstain |
 | --- | --- | --- | --- |
-| repository-audit | Read-only repository inventory, architecture inspection, branch or rules comparison | `oits-repository-audit` | Not for repairing source, agent-behavior tuning, or creating a commit from findings |
-| agent-quality | Explicit request to improve agent routing, Skills, instructions, evaluation, or agent behavior | `oits-agent-quality-review` | Not for ordinary product fixes, design production, or general repository inventory |
-| complex-development | Authorized implementation with ambiguous ownership, architecture, contracts, or cross-component acceptance | `oits-development-brief` | Not for bounded known-owner fixes, read-only audits, or agent-rule quality tasks |
-| bounded-change | Authorized small change with clear owner, known acceptance, and no complex cross-owner uncertainty | `NONE` | If complexity is material, select complex-development instead; no mandatory meta Skill |
-| domain-production | User requests a real product, visual asset, model, map, or other domain deliverable | `DOMAIN_LOCAL` | Do not substitute central meta Skills for project-owned domain Skills, or infer uninstalled Skills exist |
-| validation-only | User asks to validate or explain evidence without authorizing repair | `NONE` | Do not mutate the target or claim executed tests from source review; use a domain validation Skill only if genuinely available and relevant |
-| release-intent | User explicitly requests an authorized release or publication workflow | `NONE` | A draft, version discussion or review alone is not release approval; follow repository release/permission gates |
+| developing | Substantive technical audit, architecture, implementation, agent quality, technical research, review or documentation lacking sufficient domain procedure | `oits-developing` | Not for bounded known-owner work, sufficient domain procedure or a primarily creative/experience deliverable |
+| design | Substantive concept, product/game/UI/UX/visual design, design research, specification, implemented-UI preview, artifact or design acceptance lacking sufficient domain procedure | `oits-design` | Not for bounded known-owner work, sufficient domain procedure or primarily technical system implementation |
+| domain-production | Existing applicable domain procedure owns the actual requested deliverable or specialized acceptance | `DOMAIN_LOCAL` | Do not substitute a universal Skill for a sufficient domain procedure or infer uninstalled Skills exist |
+| bounded-change | Authorized small change with clear owner and acceptance and no complex cross-owner uncertainty | `NONE` | No universal meta Skill; still honor required local domain procedures and baseline checks where material |
+| validation-only | Bounded status, validation, ordinary lookup or direct evidence explanation needing no substantive specialist procedure | `NONE` | No mutation from validation; substantive reviews route by subject and preserve actual proof requirements |
+| release-intent | User explicitly requests an authorized release or publication workflow | `NONE` | Draft, review or design agreement is not release authority; apply local release and permission gates |
 
-`NONE` is **deliberate Skill abstention**, not omission of applicable root safety, communication or proof rules. `DOMAIN_LOCAL` selects the existing product Skill under its actual host discovery and permissions; never shadow it with a central meta Skill. For material code, apply Karpathy + Ponytail as **one adapted method pass**, separate from the primary Skill or no-Skill decision. Optional methods require positive and negative checks of `.agent-standard/methods.json`.
+`NONE` means no universal Skill, not a waiver of domain, safety, evidence or permission checks. General standalone research or review with no meaningful Developing/Design subject may use the relevant core evidence procedure directly; do not invent a third category or force production. A mixed technical/experience result selects the principal owner (implementation-led: Developing; concept/experience-led: Design), reads only needed source-owned supporting guidance, and checks both aspects at integration. A genuinely distinct acceptance unit may hand off to another owner without restarting the workflow. Do not load two primary Skills for the same unit. Use a sufficient local domain procedure first; no second universal Skill for incidental research, review or documentation.
 
-**Activation evidence:** identify candidate → exclude negative matches/collisions → verify actual advertised Skill ID/source and host permission → load only the selected procedure → perform the authorized task → verify the outcome. When host discovery/load is inaccessible, use the applicable source-owned procedure if available but label the Skill itself `NOT_VERIFIED`. A registry URL or repo file is not proof of activation. An explicit Skill request cannot grant missing host access or override a hold.
+**Activation evidence:** check actual advertised ID, path, positive/negative trigger, permissions and effective loaded content. If loading is inaccessible, use accessible source-owned guidance and label activation `NOT_VERIFIED`; no automatic installation. Retired shared IDs are historical, not active aliases.
 
 ### Collision examples
 
-- "Amati repo" → `oits-repository-audit`, **not** development or an implicit commit.
-- "Fix a typo in existing README" → bounded owner directly, **not** the meta development Skill.
-- "Refactor contracts across engine/UI" → `oits-development-brief`, plus exact domain owners in sequence.
-- "Improve how the AI selects skills" → `oits-agent-quality-review`, **not** a domain production Skill.
-- "Create a model/map/document" → project domain Skill; core review/brief only if a separate system problem is authorized.
-- "Validate a result" → actual evidence check, **not** permission to mutate the original target.
+- Repository architecture or agent instructions audit → Developing if a specialist procedure is needed; read-only.
+- Substantive technical design brief → Developing; design-only scope does not authorize code.
+- Product concept or interaction specification → Design; existing product procedure takes priority.
+- Implement a UI redesign → Developing or sufficient domain owner; preserve approved experience, consult necessary design guidance only, verify integrated result.
+- Explicit implemented-UI preview → sufficient local UI owner first, otherwise Design and its conditional preview reference. Design-only concepts, instruction maintenance and implementation-led acceptance retain their actual owner; no second primary Skill or preview from keyword alone.
+- Substantive visual review → Design or domain QA; technical acceptance review → Developing or domain QA. Neither grants repair.
+- Compare libraries or document an established API → Developing when substantive; simple lookup or incidental docs stay with current owner.
+- Model, map or domain PRD → existing domain Skill; otherwise Design for design-led result within actual tool capabilities.
+- Fix a typo or clear bounded defect → direct owner; no universal Skill.
 
 ## Cross-owner ambiguity and handoff
 

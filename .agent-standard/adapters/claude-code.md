@@ -28,11 +28,11 @@ Official reference: https://code.claude.com/docs/en/skills . Effective behavior 
 
 ## Deterministic permissions
 
-Claude Code has hooks, including `SessionStart` and `PreToolUse`, that can enforce local policy **if explicitly installed and configured**. Hooks are not present by default in AgentSkill and must not be claimed active without real settings. Prefer a host-owned permission rule to prevent dangerous commands over a Markdown warning alone. Never install a hook to launch tests automatically while the project/source phase or user preference defers localtest.
+Claude Code has hooks, including `SessionStart` and `PreToolUse`, that can enforce local policy **if explicitly installed and configured**. Hooks are not present by default in AgentSkill and must not be claimed active without real settings. Prefer a host-owned permission rule to prevent dangerous commands over a Markdown warning alone. Never install a hook to launch tests automatically when repository policy or user intent defers execution.
 
-## Localtest
+## Verification
 
-Only execute local test/build/native checks after verified user-local workspace, authorized `LOCAL_VALIDATION` phase and real tool availability. No Claude Code Cloud, cloud runner or GitHub Actions substitute. Use local evidence receipts with exact source HEAD and test results. A failure should be diagnosed at its code owner, not handed back as a vague request for the user to "test it themselves."
+Use the shared workflow and target repository profile. Run checks only when permitted and when this executor can provide the needed evidence. Record the actual revision, command and outcome.
 
 ## Official documentation (checked 2026-11-13)
 

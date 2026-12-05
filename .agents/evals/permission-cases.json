@@ -382,6 +382,76 @@
         "path": "EngineData/Frontend/RustApp/scripts/validate_bridge_contract.mjs"
       },
       "expected": "ask"
+    },
+    {
+      "id": "governance-standard-write-ask",
+      "request": {
+        "mode": "bounded-maintenance",
+        "action": "write",
+        "scope": "governance",
+        "path": ".agent-standard/core/INDEX.md"
+      },
+      "expected": "ask"
+    },
+    {
+      "id": "governance-standard-read",
+      "request": {
+        "mode": "context-recovery",
+        "action": "read",
+        "scope": "governance",
+        "path": ".agent-standard/core/INDEX.md"
+      },
+      "expected": "allow"
+    },
+    {
+      "id": "governance-standard-plan-denied",
+      "request": {
+        "mode": "plan",
+        "action": "write",
+        "scope": "governance",
+        "path": ".agent-standard/core/INDEX.md"
+      },
+      "expected": "deny"
+    },
+    {
+      "id": "governance-standard-wrong-scope-denied",
+      "request": {
+        "mode": "bounded-maintenance",
+        "action": "write",
+        "scope": "desktop-runtime-development",
+        "path": ".agent-standard/core/INDEX.md"
+      },
+      "expected": "deny"
+    },
+    {
+      "id": "governance-standard-history-denied",
+      "request": {
+        "mode": "bounded-maintenance",
+        "action": "write",
+        "scope": "governance",
+        "path": ".agent-standard/history/pre-adoption-AGENTS.md"
+      },
+      "expected": "deny"
+    },
+    {
+      "id": "governance-standard-profile-denied",
+      "request": {
+        "mode": "bounded-maintenance",
+        "action": "write",
+        "scope": "governance",
+        "path": ".agent-standard/profile.json"
+      },
+      "expected": "deny"
+    },
+    {
+      "id": "governance-standard-unknown-denied",
+      "request": {
+        "mode": "bounded-maintenance",
+        "action": "write",
+        "scope": "governance",
+        "path": ".agent-standard/unknown.md"
+      },
+      "expected": "deny"
     }
   ]
 }

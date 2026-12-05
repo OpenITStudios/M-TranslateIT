@@ -124,7 +124,7 @@ def admit_skills(root: Path = ROOT) -> list[str]:
             problems.append("unreviewed skill-root entry: " + item.name)
         else:
             actual.add(item.name)
-    shared = {"oits-agent-quality-review", "oits-development-brief", "oits-repository-audit"}
+    shared = {"oits-developing", "oits-design"}
     if actual != set(expected) | shared:
         problems.append("skill package folders differ from canonical inventory")
     for name in shared:
